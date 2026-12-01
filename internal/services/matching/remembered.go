@@ -33,11 +33,19 @@ func RememberedMatchKey(title, artist, album string) string {
 }
 
 // BuildRememberedMatchMap builds matchPlaylist()'s remembered-match lookup
-// from a user's saved manual matches.
+// from a user's saved manual matches. Stores both the exact (title, artist,
+// album) key and an album-less fallback key so cross-source imports with empty
+// or differing album metadata still reuse the user's manual choice.
 func BuildRememberedMatchMap(manualMatches []RememberedMatch) map[string]string {
-	m := make(map[string]string, len(manualMatches))
+	m := make(map[string]string, len(manualMatches)*2)
 	for _, match := range manualMatches {
 		m[RememberedMatchKey(match.Title, match.Artist, match.Album)] = match.PlexRatingKey
+		if match.Album != "" {
+			fallbackKey := RememberedMatchKey(match.Title, match.Artist, "")
+			if _, exists := m[fallbackKey]; !exists {
+				m[fallbackKey] = match.PlexRatingKey
+			}
+		}
 	}
 	return m
 }

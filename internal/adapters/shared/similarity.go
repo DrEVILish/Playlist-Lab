@@ -7,7 +7,10 @@
 // romanization, ...).
 package shared
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+)
 
 // Similarity is a longest-common-subsequence-based string similarity
 // (0-100), ported verbatim from each adapter's own copy of this function.
@@ -15,7 +18,7 @@ func Similarity(a, b string) float64 {
 	normalize := func(s string) string {
 		var sb strings.Builder
 		for _, r := range strings.ToLower(s) {
-			if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == ' ' {
+			if unicode.IsLetter(r) || unicode.IsNumber(r) || r == ' ' {
 				sb.WriteRune(r)
 			}
 		}

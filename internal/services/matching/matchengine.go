@@ -3,6 +3,7 @@ package matching
 import (
 	"fmt"
 	"log/slog"
+	"sync"
 
 	"github.com/drevilish/playlist-lab/internal/services/limiter"
 	"github.com/drevilish/playlist-lab/internal/services/plex"
@@ -21,8 +22,8 @@ func PickEffectiveVariant(variants []Track, result plex.Track, settings Settings
 		candidateGate := EvaluateMatchGate(variant, result, settings)
 		better := (!effectiveGate.Passes && candidateGate.Passes) ||
 			(effectiveGate.Passes == candidateGate.Passes &&
-				ScorePlexCandidate(variant.Title, variant.Artist, result, settings).Score >
-					ScorePlexCandidate(effectiveTrack.Title, effectiveTrack.Artist, result, settings).Score)
+				ScorePlexCandidate(variant.Title, variant.Artist, result, settings).RankScore >
+					ScorePlexCandidate(effectiveTrack.Title, effectiveTrack.Artist, result, settings).RankScore)
 		if better {
 			effectiveTrack = variant
 			effectiveGate = candidateGate
@@ -242,20 +243,34 @@ func matchPlaylistImpl(tracks []Track, client *plex.Client, libraryID string, se
 			return nil, fmt.Errorf("import cancelled by user")
 		}
 		end := min(i+batchSize, len(tracks))
+		batchErrs := make([]error, end-i)
+		var wg sync.WaitGroup
 		for j := i; j < end; j++ {
-			track := tracks[j]
-			result, err := matchOneTrack(track, client, libraryID, effectiveSettings, remembered)
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				track := tracks[idx]
+				result, err := matchOneTrack(track, client, libraryID, effectiveSettings, remembered)
+				if err != nil {
+					if _, ok := err.(*plex.AuthError); ok {
+						batchErrs[idx-i] = err
+						return
+					}
+					if effectiveSettings.StrictSearch {
+						batchErrs[idx-i] = fmt.Errorf("Plex search failed for %q: %w", track.Title, err)
+						return
+					}
+					matched[idx] = MatchedTrack{Title: track.Title, Artist: track.Artist, Album: track.Album}
+					return
+				}
+				matched[idx] = result
+			}(j)
+		}
+		wg.Wait()
+		for _, err := range batchErrs {
 			if err != nil {
-				if _, ok := err.(*plex.AuthError); ok {
-					return nil, err
-				}
-				if effectiveSettings.StrictSearch {
-					return nil, fmt.Errorf("Plex search failed for %q: %w", track.Title, err)
-				}
-				matched[j] = MatchedTrack{Title: track.Title, Artist: track.Artist, Album: track.Album}
-				continue
+				return nil, err
 			}
-			matched[j] = result
 		}
 		processed = end
 		if progress != nil {
@@ -268,7 +283,11 @@ func matchPlaylistImpl(tracks []Track, client *plex.Client, libraryID string, se
 
 func matchOneTrack(track Track, client *plex.Client, libraryID string, settings Settings, remembered map[string]string) (MatchedTrack, error) {
 	if remembered != nil {
-		if ratingKey, ok := remembered[RememberedMatchKey(track.Title, track.Artist, track.Album)]; ok {
+		ratingKey, ok := remembered[RememberedMatchKey(track.Title, track.Artist, track.Album)]
+		if !ok && track.Album != "" {
+			ratingKey, ok = remembered[RememberedMatchKey(track.Title, track.Artist, "")]
+		}
+		if ok {
 			details, err := client.GetTrackDetails(ratingKey)
 			if err != nil {
 				if _, ok := err.(*plex.AuthError); ok || settings.StrictSearch {
