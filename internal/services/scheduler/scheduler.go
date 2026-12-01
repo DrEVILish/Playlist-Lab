@@ -186,6 +186,8 @@ func run(d Deps, s db.Schedule, dueOnly bool) (bool, error) {
 	key := taskKey{d.DB, "schedule", s.ID}
 	if s.PlaylistID.Valid {
 		key = taskKey{d.DB, "playlist", s.PlaylistID.Int64}
+	} else if s.CollectionID.Valid {
+		key = taskKey{d.DB, "collection", s.CollectionID.Int64}
 	}
 	if _, running := runningTasks.LoadOrStore(key, struct{}{}); running {
 		if dueOnly {
@@ -950,6 +952,9 @@ func diffCollectionMembership(current []plex.Track, targetKeys []string, syncMod
 	}
 	targetSet := make(map[string]bool, len(targetKeys))
 	for _, key := range targetKeys {
+		if targetSet[key] {
+			continue
+		}
 		targetSet[key] = true
 		if !currentSet[key] {
 			toAdd = append(toAdd, key)

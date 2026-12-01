@@ -64,8 +64,9 @@ type Config struct {
 }
 
 func Load() Config {
+	nodeEnv := getEnv("NODE_ENV", "development")
 	return Config{
-		NodeEnv:      getEnv("NODE_ENV", "development"),
+		NodeEnv:      nodeEnv,
 		Port:         getEnv("PORT", "3001"),
 		Host:         getEnv("HOST", "0.0.0.0"),
 		DatabasePath: getEnv("DATABASE_PATH", "./data/playlist-lab.db"),
@@ -79,7 +80,7 @@ func Load() Config {
 		// every such value permanently undecryptable.
 		SessionSecret: getEnv("SESSION_SECRET", defaultSessionSecret),
 		TrustProxy:    getBool("TRUST_PROXY", false),
-		CookieSecure:  getBool("COOKIE_SECURE", false),
+		CookieSecure:  getBool("COOKIE_SECURE", nodeEnv == "production"),
 
 		PlexClientID: getEnv("PLEX_CLIENT_ID", "playlist-lab-server"),
 

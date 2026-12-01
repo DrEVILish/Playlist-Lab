@@ -150,3 +150,29 @@ func DeleteDynamicCollection(sqlDB *sql.DB, id int64) error {
 	_, err := sqlDB.Exec("DELETE FROM dynamic_collections WHERE id = ?", id)
 	return err
 }
+
+// GetGeneratedCollectionCounts returns the number of generated collections per
+// dynamic_collection_id for userID in a single query.
+func GetGeneratedCollectionCounts(sqlDB *sql.DB, userID int64) (map[int64]int, error) {
+	rows, err := sqlDB.Query(
+		`SELECT dynamic_collection_id, COUNT(*)
+		 FROM collections
+		 WHERE user_id = ? AND dynamic_collection_id IS NOT NULL
+		 GROUP BY dynamic_collection_id`,
+		userID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[int64]int)
+	for rows.Next() {
+		var dynID int64
+		var count int
+		if err := rows.Scan(&dynID, &count); err != nil {
+			return nil, err
+		}
+		out[dynID] = count
+	}
+	return out, rows.Err()
+}

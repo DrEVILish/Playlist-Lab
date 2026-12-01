@@ -1383,7 +1383,7 @@ func (h *PlaylistsHandler) uploadCover(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cover image too large (max 5MB)", http.StatusRequestEntityTooLarge)
 		return
 	}
-	file, header, err := r.FormFile("cover")
+	file, _, err := r.FormFile("cover")
 	if err != nil {
 		http.Error(w, "No file uploaded", http.StatusBadRequest)
 		return
@@ -1398,9 +1398,10 @@ func (h *PlaylistsHandler) uploadCover(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cover image too large (max 5MB)", http.StatusRequestEntityTooLarge)
 		return
 	}
-	contentType := header.Header.Get("Content-Type")
+	contentType := plex.RasterContentType(body)
 	if contentType == "" {
-		contentType = "image/jpeg"
+		http.Error(w, "cover image must be a PNG, JPEG, GIF, or WebP file", http.StatusBadRequest)
+		return
 	}
 
 	client, userServer, err := h.client(user)
@@ -1513,7 +1514,7 @@ func (h *PlaylistsHandler) shareForm(w http.ResponseWriter, r *http.Request) {
 	}
 	var targets []db.AdminUserRow
 	for _, u := range users {
-		if u.ID != user.ID && u.HasServer {
+		if u.ID != user.ID && u.IsEnabled && u.HasServer {
 			targets = append(targets, u)
 		}
 	}
@@ -1534,7 +1535,7 @@ func (h *PlaylistsHandler) share(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	targetUser, err := db.GetUserByID(h.DB, targetUserID)
-	if err != nil || targetUser == nil {
+	if err != nil || targetUser == nil || !targetUser.IsEnabled {
 		http.Error(w, "target user not found", http.StatusBadRequest)
 		return
 	}

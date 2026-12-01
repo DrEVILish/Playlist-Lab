@@ -68,7 +68,8 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	const maxYouTubePageBytes = 10 << 20
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxYouTubePageBytes))
 	if err != nil {
 		return adapters.PlaylistInfo{}, nil, err
 	}

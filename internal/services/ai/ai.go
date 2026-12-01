@@ -100,7 +100,8 @@ func geminiGenerate(ctx context.Context, apiKey, prompt string, temperature floa
 		return "", err
 	}
 	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
+	const maxAIResponseBytes = 2 << 20
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxAIResponseBytes))
 
 	if resp.StatusCode == 400 || resp.StatusCode == 401 || resp.StatusCode == 403 {
 		return "", &AuthError{Status: resp.StatusCode, Body: string(respBody)}
@@ -194,7 +195,8 @@ func grokChat(ctx context.Context, apiKey, content string, temperature float64, 
 		return "", err
 	}
 	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
+	const maxAIResponseBytes = 2 << 20
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxAIResponseBytes))
 
 	if resp.StatusCode == 400 || resp.StatusCode == 401 || resp.StatusCode == 403 {
 		return "", &AuthError{Status: resp.StatusCode, Body: string(respBody)}

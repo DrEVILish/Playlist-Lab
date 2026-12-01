@@ -210,8 +210,9 @@ func fetchImageBytes(url string) []byte {
 	if resp.StatusCode >= 400 {
 		return nil
 	}
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
+	const maxArtworkBytes = 10 << 20
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxArtworkBytes+1))
+	if err != nil || len(data) > maxArtworkBytes {
 		return nil
 	}
 	return data

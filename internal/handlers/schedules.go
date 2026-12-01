@@ -26,6 +26,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -41,6 +42,9 @@ type SchedulesHandler struct {
 	Tmpl          *Templates
 	Deps          scheduler.Deps
 	Notifications *notifications.Store
+
+	runAllMu     sync.Mutex
+	runAllActive map[int64]bool
 }
 
 // scheduleDisplayName is a best-effort notification title for a schedule -
@@ -434,16 +438,37 @@ func (h *SchedulesHandler) runAll(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "failed to load schedules", http.StatusInternalServerError)
 		return
 	}
+	h.runAllMu.Lock()
+	if h.runAllActive == nil {
+		h.runAllActive = map[int64]bool{}
+	}
+	if h.runAllActive[user.ID] {
+		h.runAllMu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	h.runAllActive[user.ID] = true
+	h.runAllMu.Unlock()
+
 	goRecover("run all schedules", func() {
+		defer func() {
+			h.runAllMu.Lock()
+			delete(h.runAllActive, user.ID)
+			h.runAllMu.Unlock()
+		}()
 		sem := make(chan struct{}, runAllConcurrency)
+		var wg sync.WaitGroup
 		for _, s := range schedules {
 			sem <- struct{}{}
+			wg.Add(1)
 			sched := s
 			goRecover("run schedule", func() {
+				defer wg.Done()
 				defer func() { <-sem }()
 				h.runScheduleWithNotification(sched)
 			})
 		}
+		wg.Wait()
 	})
 	w.WriteHeader(http.StatusAccepted)
 }

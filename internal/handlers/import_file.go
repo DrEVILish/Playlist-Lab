@@ -58,9 +58,27 @@ func newPendingFileStore() *pendingFileStore {
 	return &pendingFileStore{items: map[string]*pendingFileImport{}}
 }
 
+const maxPendingFilesPerUser = 5
+
 func (s *pendingFileStore) New(userID int64, filename, name string, tracks []adapters.TrackInfo) string {
 	id := uuid.NewString()
 	s.mu.Lock()
+	var userCount int
+	var oldestID string
+	var oldestAt time.Time
+	for existingID, p := range s.items {
+		if p.UserID != userID {
+			continue
+		}
+		userCount++
+		if oldestID == "" || p.CreatedAt.Before(oldestAt) {
+			oldestID = existingID
+			oldestAt = p.CreatedAt
+		}
+	}
+	if userCount >= maxPendingFilesPerUser && oldestID != "" {
+		delete(s.items, oldestID)
+	}
 	s.items[id] = &pendingFileImport{UserID: userID, Filename: filename, Name: name, Tracks: tracks, CreatedAt: time.Now()}
 	s.mu.Unlock()
 	time.AfterFunc(importreview.SessionLifetime, func() { s.Delete(id) })
