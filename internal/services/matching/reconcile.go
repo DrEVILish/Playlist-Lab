@@ -2,7 +2,6 @@ package matching
 
 import (
 	"database/sql"
-	"fmt"
 	"log/slog"
 	"time"
 
@@ -29,7 +28,7 @@ type ReconcileOptions struct {
 	AlreadyDetail   string
 	MatchedDetail   string
 	ExhaustedDetail string
-	ExhaustedStatus string
+	ExhaustedStatus notifications.Status
 	WaitingProgress *int
 }
 
