@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/drevilish/playlist-lab/internal/adapters"
 	"github.com/drevilish/playlist-lab/internal/crypto"
@@ -194,7 +195,7 @@ func similarity(a, b string) float64 {
 	normalize := func(s string) string {
 		var sb strings.Builder
 		for _, r := range strings.ToLower(s) {
-			if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == ' ' {
+			if unicode.IsLetter(r) || unicode.IsNumber(r) || r == ' ' {
 				sb.WriteRune(r)
 			}
 		}

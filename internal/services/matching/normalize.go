@@ -72,11 +72,14 @@ func containsWholeWord(haystack, needle string) bool {
 		}
 	}
 
-	const wholeWordFallbackMaxLengthGap = 2
-	if abs(len(hr)-len(nr)) > wholeWordFallbackMaxLengthGap {
+	const (
+		wholeWordFallbackMaxLengthGap = 2
+		wholeWordFallbackMinLength    = 6
+	)
+	if min(len(hr), len(nr)) < wholeWordFallbackMinLength || abs(len(hr)-len(nr)) > wholeWordFallbackMaxLengthGap {
 		return false
 	}
-	return strings.HasPrefix(haystack, needle) || strings.HasSuffix(haystack, needle)
+	return strings.HasPrefix(haystack, needle) || strings.HasPrefix(needle, haystack)
 }
 
 func isLetterOrDigit(r rune) bool {

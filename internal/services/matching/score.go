@@ -139,7 +139,7 @@ func EvaluateMatchGate(track Track, result plex.Track, settings Settings) MatchG
 
 	cleanSourceTitle := normalizeForComparison(cleanTrackTitle(track.Title, settings))
 	cleanPlexTitle := normalizeForComparison(cleanTrackTitle(plexTitle, settings))
-	exactTitleMatch := cleanSourceTitle == cleanPlexTitle
+	exactTitleMatch := cleanSourceTitle != "" && cleanSourceTitle == cleanPlexTitle
 	allowTitleOnlyMatch := isCompilation && exactTitleMatch
 
 	var artistGateMatches bool
@@ -202,7 +202,7 @@ func ScorePlexCandidate(sourceTitle, sourceArtist string, result plex.Track, set
 
 	cleanSourceTitle := normalizeForComparison(cleanTrackTitle(sourceTitle, settings))
 	cleanPlexTitle := normalizeForComparison(cleanTrackTitle(plexTitle, settings))
-	exactTitleMatch := cleanSourceTitle == cleanPlexTitle
+	exactTitleMatch := cleanSourceTitle != "" && cleanSourceTitle == cleanPlexTitle
 	allowTitleOnlyMatch := isCompilation && exactTitleMatch
 
 	var plexArtist string
@@ -240,10 +240,10 @@ func ScorePlexCandidate(sourceTitle, sourceArtist string, result plex.Track, set
 	}
 
 	// A live/session album's individual track titles are usually just the
-	// plain song name - the qualifier is tagged on the ALBUM title instead,
-	// so checking plexTitle alone misses live-album tracks tagged this way.
-	plexIsAlternateVersion := hasAlternateVersionIndicator(plexTitle) || hasAlternateVersionIndicator(albumName)
-	plexIsRemix := hasRemixIndicator(plexTitle) || hasRemixIndicator(albumName)
+	// plain song name - check albumName with explicit album qualifiers so
+	// studio albums like "Live Through This" are not penalized.
+	plexIsAlternateVersion := hasAlternateVersionIndicator(plexTitle) || hasAlternateAlbumIndicator(albumName)
+	plexIsRemix := hasRemixIndicator(plexTitle) || hasRemixAlbumIndicator(albumName)
 	remixPenalty := 0.0
 	if !hasRemixIndicator(sourceTitle) && plexIsRemix {
 		remixPenalty = 30
@@ -267,22 +267,28 @@ func ScorePlexCandidate(sourceTitle, sourceArtist string, result plex.Track, set
 		score += 10
 	}
 
+	// Keep the +50 non-compilation preference on rankScore only so it breaks
+	// ties in favor of studio albums without masking version penalties (live,
+	// remix, demo, sped-up, re-recorded) against MinMatchScore.
+	rankScore := score
 	if settings.PreferNonCompilation {
 		switch {
 		case hasDistinctTrackArtist:
 			if !trackArtistMatches && !anyArtistMatches && !allowTitleOnlyMatch {
 				score -= 30
+				rankScore -= 30
 			}
 		case albumArtistMatches:
-			score += 50
+			rankScore += 50
 		case isCompilation:
 			score -= 30
+			rankScore -= 30
 		}
 	}
 
 	clamped := min(100, max(0, score))
 	return ScoredCandidate{
-		Score: clamped, RankScore: score, PlexTitle: plexTitle, PlexArtist: plexArtist, PlexAlbum: albumName,
+		Score: clamped, RankScore: rankScore, PlexTitle: plexTitle, PlexArtist: plexArtist, PlexAlbum: albumName,
 		PlexCodec: result.Codec(), PlexBitrate: firstBitrate(result),
 	}
 }
@@ -312,10 +318,12 @@ func calculateMatchScore(sourceTitle, sourceArtist, plexTitle, plexArtist string
 	default:
 		sourceWords := strings.Fields(cleanSourceTitle)
 		plexWords := strings.Fields(cleanPlexTitle)
+		used := make([]bool, len(plexWords))
 		matches := 0
 		for _, w := range sourceWords {
-			for _, pw := range plexWords {
-				if pw == w {
+			for i, pw := range plexWords {
+				if !used[i] && pw == w {
+					used[i] = true
 					matches++
 					break
 				}
