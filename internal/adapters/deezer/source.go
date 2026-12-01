@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"time"
 
@@ -38,7 +39,11 @@ func extractPlaylistID(urlOrID string) string {
 func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID int64) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
 	playlistID := extractPlaylistID(playlistURLOrID)
 
-	resp, err := s.httpClient.Get("https://api.deezer.com/playlist/" + playlistID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.deezer.com/playlist/"+url.PathEscape(playlistID), nil)
+	if err != nil {
+		return adapters.PlaylistInfo{}, nil, fmt.Errorf("failed to scrape Deezer playlist: %w", err)
+	}
+	resp, err := s.httpClient.Do(req)
 	if err != nil {
 		return adapters.PlaylistInfo{}, nil, fmt.Errorf("failed to scrape Deezer playlist: %w", err)
 	}

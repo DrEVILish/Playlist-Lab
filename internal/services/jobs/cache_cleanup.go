@@ -7,10 +7,15 @@ import (
 	"github.com/drevilish/playlist-lab/internal/db"
 )
 
-const cacheMaxAgeDays = 7
+const (
+	cacheMaxAgeDays              = 7
+	scheduleExecutionsMaxAgeDays = 90
+	deemixDownloadsMaxAgeDays    = 7
+)
 
 // RunCacheCleanup ports cache-cleanup-job.ts: removes stale
-// cached_playlists rows. SQLite's WAL mode doesn't need frequent
+// cached_playlists rows, old schedule execution history, and stale
+// deemix_downloads rows. SQLite's WAL mode doesn't need frequent
 // vacuuming, so (matching the Node job) no VACUUM runs here.
 func RunCacheCleanup(sqlDB *sql.DB) error {
 	slog.Info("starting cache cleanup job")
@@ -18,6 +23,18 @@ func RunCacheCleanup(sqlDB *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	slog.Info("cache cleanup job completed", "deletedCount", deleted)
+	execDeleted, err := db.DeleteOldScheduleExecutions(sqlDB, scheduleExecutionsMaxAgeDays)
+	if err != nil {
+		slog.Warn("failed to prune old schedule executions", "error", err)
+	}
+	dlDeleted, err := db.DeleteOldDeemixDownloads(sqlDB, deemixDownloadsMaxAgeDays)
+	if err != nil {
+		slog.Warn("failed to prune old deemix downloads", "error", err)
+	}
+	slog.Info("cache cleanup job completed",
+		"deletedCache", deleted,
+		"deletedScheduleExecutions", execDeleted,
+		"deletedDeemixDownloads", dlDeleted,
+	)
 	return nil
 }

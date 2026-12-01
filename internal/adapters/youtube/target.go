@@ -168,11 +168,11 @@ func similarity(a, b string) float64 {
 		return strings.TrimSpace(sb.String())
 	}
 	na, nb := normalize(a), normalize(b)
-	if na == nb {
-		return 100
-	}
 	if na == "" || nb == "" {
 		return 0
+	}
+	if na == nb {
+		return 100
 	}
 
 	wordsA, wordsB := strings.Fields(na), strings.Fields(nb)

@@ -46,8 +46,8 @@ func GetAISettings(sqlDB *sql.DB, userID int64) (AISettings, error) {
 	if err != nil {
 		return s, err
 	}
-	s.GeminiAPIKey = gemini.String
-	s.GrokAPIKey = grok.String
+	s.GeminiAPIKey = decryptSecret(gemini.String)
+	s.GrokAPIKey = decryptSecret(grok.String)
 	s.Provider = provider.String
 	if s.Provider == "" {
 		s.Provider = "gemini"
@@ -59,7 +59,11 @@ func SaveGeminiAPIKey(sqlDB *sql.DB, userID int64, key string) error {
 	if err := ensureUserSettingsRow(sqlDB, userID); err != nil {
 		return err
 	}
-	_, err := sqlDB.Exec("UPDATE user_settings SET gemini_api_key = ? WHERE user_id = ?", nullIfEmpty(key), userID)
+	stored, err := encryptSecret(key)
+	if err != nil {
+		return err
+	}
+	_, err = sqlDB.Exec("UPDATE user_settings SET gemini_api_key = ? WHERE user_id = ?", nullIfEmpty(stored), userID)
 	return err
 }
 
@@ -67,7 +71,11 @@ func SaveGrokAPIKey(sqlDB *sql.DB, userID int64, key string) error {
 	if err := ensureUserSettingsRow(sqlDB, userID); err != nil {
 		return err
 	}
-	_, err := sqlDB.Exec("UPDATE user_settings SET grok_api_key = ? WHERE user_id = ?", nullIfEmpty(key), userID)
+	stored, err := encryptSecret(key)
+	if err != nil {
+		return err
+	}
+	_, err = sqlDB.Exec("UPDATE user_settings SET grok_api_key = ? WHERE user_id = ?", nullIfEmpty(stored), userID)
 	return err
 }
 

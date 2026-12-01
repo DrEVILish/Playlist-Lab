@@ -1186,16 +1186,13 @@ func (h *PlaylistsHandler) sortTracks(w http.ResponseWriter, r *http.Request) {
 		sorted := onlyRealItems(tracks)
 		sort.SliceStable(sorted, func(i, j int) bool {
 			left, right := readKey(sorted[i]), readKey(sorted[j])
-			var less bool
-			if ls, ok := left.(string); ok {
-				less = strings.ToLower(ls) < strings.ToLower(right.(string))
-			} else {
-				less = left.(int64) < right.(int64)
-			}
 			if descending {
-				return !less
+				left, right = right, left
 			}
-			return less
+			if ls, ok := left.(string); ok {
+				return strings.ToLower(ls) < strings.ToLower(right.(string))
+			}
+			return left.(int64) < right.(int64)
 		})
 		if err := applyTrackOrder(client, plexID, sorted); err != nil {
 			return err

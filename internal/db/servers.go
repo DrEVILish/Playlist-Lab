@@ -43,10 +43,14 @@ func AddUserServer(sqlDB *sql.DB, userID int64, serverName, serverClientID, serv
 	}
 	isDefault := existing == 0
 
+	storedToken, err := encryptSecret(accessToken)
+	if err != nil {
+		return nil, err
+	}
 	res, err := tx.Exec(
 		`INSERT INTO user_servers (user_id, server_name, server_client_id, server_url, library_id, library_name, access_token, is_owner, is_default)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		userID, serverName, serverClientID, serverURL, nullIfEmpty(libraryID), nullIfEmpty(libraryName), nullIfEmpty(accessToken), owned, isDefault,
+		userID, serverName, serverClientID, serverURL, nullIfEmpty(libraryID), nullIfEmpty(libraryName), nullIfEmpty(storedToken), owned, isDefault,
 	)
 	if err != nil {
 		return nil, err
@@ -77,6 +81,9 @@ func GetUserServers(sqlDB *sql.DB, userID int64) ([]UserServer, error) {
 		var s UserServer
 		if err := rows.Scan(&s.ID, &s.UserID, &s.ServerName, &s.ServerClientID, &s.ServerURL, &s.LibraryID, &s.LibraryName, &s.AccessToken, &s.IsOwner, &s.IsDefault); err != nil {
 			return nil, err
+		}
+		if s.AccessToken.Valid {
+			s.AccessToken.String = decryptSecret(s.AccessToken.String)
 		}
 		out = append(out, s)
 	}
@@ -176,8 +183,12 @@ func CascadeCountsForServer(sqlDB *sql.DB, serverID int64) (collections, schedul
 
 // UpdateServerConnection keeps the Plex discovery address and credentials together.
 func UpdateServerConnection(sqlDB *sql.DB, id, userID int64, url, token string, owned bool) error {
-	_, err := sqlDB.Exec("UPDATE user_servers SET server_url = ?, access_token = ?, is_owner = ? WHERE id = ? AND user_id = ?",
-		url, nullIfEmpty(token), owned, id, userID)
+	storedToken, err := encryptSecret(token)
+	if err != nil {
+		return err
+	}
+	_, err = sqlDB.Exec("UPDATE user_servers SET server_url = ?, access_token = ?, is_owner = ? WHERE id = ? AND user_id = ?",
+		url, nullIfEmpty(storedToken), owned, id, userID)
 	return err
 }
 
@@ -189,6 +200,9 @@ func scanUserServer(row *sql.Row) (*UserServer, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if s.AccessToken.Valid {
+		s.AccessToken.String = decryptSecret(s.AccessToken.String)
 	}
 	return &s, nil
 }

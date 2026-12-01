@@ -142,9 +142,9 @@
         <!-- Row click expands the inline read-only track preview below
              (isRowActionTarget, data-table.js, lets clicks on real controls
              pass through). Right-click opens the row's "⋯" menu. -->
-        <tr data-row-menu tabindex="0"
-            hx-on:click="if(!isRowActionTarget(event)) togglePlaylistPreview('{{.PlexID}}')"
-            hx-on:keydown="if(event.key==='Enter'&&!isRowActionTarget(event)) togglePlaylistPreview('{{.PlexID}}')">
+        <tr data-row-menu data-plex-id="{{.PlexID}}" tabindex="0"
+            hx-on:click="if(!isRowActionTarget(event)) togglePlaylistPreview(this.dataset.plexId)"
+            hx-on:keydown="if(event.key==='Enter'&&!isRowActionTarget(event)) togglePlaylistPreview(this.dataset.plexId)">
           <td><input type="checkbox" name="id" value="{{.PlexID}}" class="checkbox row-select" aria-label="Select {{.Name}}"></td>
           <td data-label="Playlist">
             <span class="row is-gap-s is-items-center">

@@ -38,6 +38,9 @@ func titlesMatch(sourceTitle, plexTitle string, settings Settings) bool {
 func artistsMatch(sourceArtist, plexArtist string, settings Settings) bool {
 	cleanSource := normalizeForComparison(cleanArtistName(sourceArtist, settings))
 	cleanPlex := normalizeForComparison(cleanArtistName(plexArtist, settings))
+	if cleanSource == "" || cleanPlex == "" {
+		return false
+	}
 	if cleanSource == cleanPlex {
 		return true
 	}
@@ -342,7 +345,7 @@ func bestArtistScore(sourceArtist, plexArtist string, settings Settings) float64
 	sourceNames := normalizeList(splitArtists(sourceArtist), settings)
 	plexNames := normalizeList(splitArtists(plexArtist), settings)
 	if len(sourceNames) == 0 || len(plexNames) == 0 {
-		return artistPairScore("", "")
+		return 0
 	}
 
 	best := 0.0
@@ -366,6 +369,9 @@ func normalizeList(names []string, settings Settings) []string {
 }
 
 func artistPairScore(cleanSource, cleanPlex string) float64 {
+	if cleanSource == "" || cleanPlex == "" {
+		return 0
+	}
 	if cleanSource == cleanPlex {
 		return 100
 	}

@@ -599,13 +599,29 @@ func (h *CrossImportHandler) oauthRevoke(w http.ResponseWriter, r *http.Request)
 	h.oauthServices(w, r)
 }
 
+var trustProxyHeaders bool
+
+// SetTrustProxy controls whether forwarded proxy headers (such as
+// X-Forwarded-Proto) are trusted when constructing callback URLs.
+func SetTrustProxy(v bool) {
+	trustProxyHeaders = v
+}
+
 // schemeOf reports the scheme the client actually used, even when this
 // process itself only ever speaks plain HTTP behind a TLS-terminating
 // reverse proxy (this app's real deployment) - r.TLS is nil in that case,
-// so a proxy is expected to forward what it saw via X-Forwarded-Proto.
+// so a trusted proxy is expected to forward what it saw via X-Forwarded-Proto.
 func schemeOf(r *http.Request) string {
-	if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
-		return proto
+	if trustProxyHeaders {
+		if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
+			first, _, _ := strings.Cut(proto, ",")
+			switch strings.ToLower(strings.TrimSpace(first)) {
+			case "https":
+				return "https"
+			case "http":
+				return "http"
+			}
+		}
 	}
 	if r.TLS != nil {
 		return "https"

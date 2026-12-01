@@ -74,10 +74,18 @@ func saveImageFile(dir, name string, raw []byte, format string) error {
 			data = converted
 		}
 	}
+	name = sanitizeName(name, "_")
+	if name == "" {
+		name = "cover"
+	}
+	dest := filepath.Join(dir, name+ext)
+	if !withinDir(dir, dest) {
+		return fmt.Errorf("refusing to write artwork outside download directory: %s", dest)
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, name+ext), data, 0o644)
+	return os.WriteFile(dest, data, 0o644)
 }
 
 // fetchArtistImage downloads a track's main artist image at the given

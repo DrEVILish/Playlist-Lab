@@ -328,7 +328,18 @@ func (h *SchedulesHandler) update(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	cfg := configJSON(r)
+	var cfgObj db.ScheduleConfig
+	if sched.Config.Valid && sched.Config.String != "" {
+		_ = json.Unmarshal([]byte(sched.Config.String), &cfgObj)
+	}
+	cfgObj.RunTime = r.FormValue("runTime")
+	if mode := r.FormValue("updateMode"); mode != "" {
+		cfgObj.UpdateMode = mode
+	} else if cfgObj.UpdateMode == "" {
+		cfgObj.UpdateMode = "replace"
+	}
+	cfgBytes, _ := json.Marshal(cfgObj)
+	cfg := string(cfgBytes)
 	u := db.ScheduleUpdate{Config: &cfg}
 	if frequency != "" {
 		u.Frequency = &frequency
@@ -403,7 +414,9 @@ func (h *SchedulesHandler) runOne(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "schedule not found", http.StatusNotFound)
 		return
 	}
-	go h.runScheduleWithNotification(*sched)
+	goRecover("run schedule", func() {
+		h.runScheduleWithNotification(*sched)
+	})
 	w.WriteHeader(http.StatusAccepted)
 }
 
@@ -421,15 +434,16 @@ func (h *SchedulesHandler) runAll(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "failed to load schedules", http.StatusInternalServerError)
 		return
 	}
-	go func() {
+	goRecover("run all schedules", func() {
 		sem := make(chan struct{}, runAllConcurrency)
 		for _, s := range schedules {
 			sem <- struct{}{}
-			go func(s db.Schedule) {
+			sched := s
+			goRecover("run schedule", func() {
 				defer func() { <-sem }()
-				h.runScheduleWithNotification(s)
-			}(s)
+				h.runScheduleWithNotification(sched)
+			})
 		}
-	}()
+	})
 	w.WriteHeader(http.StatusAccepted)
 }

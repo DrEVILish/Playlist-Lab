@@ -28,8 +28,6 @@ type Config struct {
 	TrustProxy    bool
 	CookieSecure  bool
 
-	AdminPlexIDs []string
-
 	PlexClientID string
 
 	SpotifyClientID     string

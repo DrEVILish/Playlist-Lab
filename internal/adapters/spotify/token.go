@@ -202,6 +202,8 @@ func GetClientCredentialsToken(ctx context.Context, sqlDB *sql.DB, secret string
 	return tokens.AccessToken, nil
 }
 
+var spotifyHTTPClient = &http.Client{Timeout: 15 * time.Second}
+
 func requestToken(ctx context.Context, clientID, clientSecret string, form url.Values) (*tokenResponse, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://accounts.spotify.com/api/token", strings.NewReader(form.Encode()))
 	if err != nil {
@@ -210,7 +212,7 @@ func requestToken(ctx context.Context, clientID, clientSecret string, form url.V
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(clientID+":"+clientSecret)))
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := spotifyHTTPClient.Do(req)
 	if err != nil {
 		return nil, err
 	}

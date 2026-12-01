@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"time"
 
@@ -106,9 +107,10 @@ func (s *Source) getJSON(ctx context.Context, url, token string, out any) (statu
 // client-credentials paths in FetchTracks below, which differ only in how
 // they got that token.
 func (s *Source) fetchWithToken(ctx context.Context, playlistID, token string) (adapters.PlaylistInfo, []adapters.TrackInfo, int, error) {
+	escapedID := url.PathEscape(playlistID)
 	var meta spotifyPlaylistMeta
 	status, err := s.getJSON(ctx,
-		"https://api.spotify.com/v1/playlists/"+playlistID+"?fields=id,name,tracks(total),images", token, &meta)
+		"https://api.spotify.com/v1/playlists/"+escapedID+"?fields=id,name,tracks(total),images", token, &meta)
 	if err != nil {
 		return adapters.PlaylistInfo{}, nil, status, err
 	}
@@ -118,7 +120,7 @@ func (s *Source) fetchWithToken(ctx context.Context, playlistID, token string) (
 		var page spotifyTracksPage
 		pageURL := fmt.Sprintf(
 			"https://api.spotify.com/v1/playlists/%s/tracks?limit=100&offset=%d&fields=items(track(name,artists,album))",
-			playlistID, offset)
+			escapedID, offset)
 		if status, err := s.getJSON(ctx, pageURL, token, &page); err != nil {
 			return adapters.PlaylistInfo{}, nil, status, err
 		}

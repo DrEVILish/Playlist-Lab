@@ -466,6 +466,7 @@ func (s *Service) GenerateCustomMix(serverURL, plexToken, libraryID string, sett
 			processed += len(batch)
 			emit(progress, "fetching_artists", fmt.Sprintf("Processed %d/%d artists...", processed, len(settings.ArtistNames)), 10+int(float64(processed)/float64(len(settings.ArtistNames))*70))
 		}
+		tracks = applyClientSideFilters(tracks, settings)
 
 	case usePopularOptimization:
 		emit(progress, "fetching_artists", "Fetching popular artists from Last.fm...", 10)

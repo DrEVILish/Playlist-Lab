@@ -61,3 +61,13 @@ func DeleteDeemixDownload(sqlDB *sql.DB, id int64) error {
 	_, err := sqlDB.Exec("DELETE FROM deemix_downloads WHERE id = ?", id)
 	return err
 }
+
+// DeleteOldDeemixDownloads removes stale tracking rows older than maxAgeDays.
+func DeleteOldDeemixDownloads(sqlDB *sql.DB, maxAgeDays int) (int64, error) {
+	cutoff := time.Now().AddDate(0, 0, -maxAgeDays).UnixMilli()
+	res, err := sqlDB.Exec("DELETE FROM deemix_downloads WHERE created_at < ?", cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}

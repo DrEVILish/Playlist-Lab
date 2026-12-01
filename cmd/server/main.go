@@ -70,6 +70,7 @@ func main() {
 	}
 	defer closeLogs()
 
+	db.SetEncryptionKey(cfg.SessionSecret)
 	sqlDB, err := db.Open(cfg.DatabasePath)
 	if err != nil {
 		slog.Error("failed to open database", "error", err)
@@ -119,6 +120,7 @@ func main() {
 	// behavior, but answers with the themed error page (DESIGN.md §10)
 	// instead of chi's plain "500 Internal Server Error" text body.
 	r.Use(handlers.Recoverer(tmpl))
+	handlers.SetTrustProxy(cfg.TrustProxy)
 	if cfg.TrustProxy {
 		r.Use(middleware.RealIP)
 	}
@@ -381,7 +383,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:              cfg.Host + ":" + cfg.Port,
-		Handler:           r,
+		Handler:           http.NewCrossOriginProtection().Handler(r),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		IdleTimeout:       60 * time.Second,
