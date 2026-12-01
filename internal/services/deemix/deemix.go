@@ -25,6 +25,7 @@ import (
 	"github.com/drevilish/playlist-lab/internal/db"
 	"github.com/drevilish/playlist-lab/internal/services/limiter"
 	"github.com/drevilish/playlist-lab/internal/services/matching"
+	"github.com/drevilish/playlist-lab/internal/services/musicbrainz"
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
 	"github.com/drevilish/playlist-lab/internal/services/plex"
 )
@@ -130,6 +131,24 @@ type Service struct {
 
 	lastArlMu    sync.Mutex
 	lastArlCheck *ArlCheckResult
+
+	mbMu sync.RWMutex
+	mb   *musicbrainz.Client
+}
+
+// SetMusicBrainz attaches an optional MusicBrainz client used by
+// FindBestMatches to verify whether Deezer candidates are live recordings
+// via ISRC before downloading.
+func (s *Service) SetMusicBrainz(mb *musicbrainz.Client) {
+	s.mbMu.Lock()
+	s.mb = mb
+	s.mbMu.Unlock()
+}
+
+func (s *Service) musicBrainz() *musicbrainz.Client {
+	s.mbMu.RLock()
+	defer s.mbMu.RUnlock()
+	return s.mb
 }
 
 type ArlCheckResult struct {
@@ -256,6 +275,8 @@ func (s *Service) FindBestMatches(title, artist string, settings matching.Settin
 		minScore *= 100
 	}
 
+	mb := s.musicBrainz()
+	wantLive := matching.HasAlternateVersionIndicator(title)
 	var scored []ScoredMatch
 	for _, m := range results {
 		sourceArtist := artist
@@ -271,6 +292,14 @@ func (s *Service) FindBestMatches(title, artist string, settings matching.Settin
 			continue
 		}
 		score := matching.ScorePlexCandidate(effective.Title, effective.Artist, candidate, settings).Score
+		if score >= minScore && mb != nil && !wantLive && m.ID > 0 {
+			if isrc := s.fetchTrackISRC(m.ID); isrc != "" {
+				if isLive, found := mb.IsLiveByISRC(context.Background(), isrc); found && isLive {
+					slog.Info("[Deemix] penalizing live Deezer candidate via MusicBrainz", "trackId", m.ID, "isrc", isrc, "title", m.Title)
+					score = max(0, score-35)
+				}
+			}
+		}
 		if score >= minScore {
 			scored = append(scored, ScoredMatch{Match: m, Score: score})
 		}
@@ -289,6 +318,24 @@ func (s *Service) FindBestMatches(title, artist string, settings matching.Settin
 }
 
 var deezerPublicHTTP = &http.Client{Timeout: 15 * time.Second}
+
+func (s *Service) fetchTrackISRC(trackID int) string {
+	resp, err := deezerPublicHTTP.Get(fmt.Sprintf("https://api.deezer.com/track/%d", trackID))
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	var data struct {
+		ISRC string `json:"isrc"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(data.ISRC)
+}
 
 // getAlbumTrackCount reads Deezer's own public catalogue API (no auth, same
 // one deemix reads metadata from) to check whether a match's release is a

@@ -76,3 +76,38 @@ func TestRememberedMatchMapIncludesAlbumlessFallback(t *testing.T) {
 		t.Fatalf("album-less fallback key = %q, want rk-1", got)
 	}
 }
+
+func TestMusicBrainzLiveCheckerPenalizesUnmarkedLiveTrack(t *testing.T) {
+	SetLiveChecker(func(mbid string) bool { return mbid == "live-mbid-1" })
+	t.Cleanup(func() { SetLiveChecker(nil) })
+
+	settings := DefaultSettings()
+	unmarkedLive := plex.Track{
+		Title:            "Comfortably Numb",
+		GrandparentTitle: "Pink Floyd",
+		ParentTitle:      "Pulse",
+		GUID:             "mbid://live-mbid-1",
+	}
+	scored := ScorePlexCandidate("Comfortably Numb", "Pink Floyd", unmarkedLive, settings)
+	if scored.Score >= 80 {
+		t.Fatalf("unmarked live track flagged by MusicBrainz should score < 80, got %v", scored.Score)
+	}
+}
+
+func TestLowRatedTrackPenalizedAndLosslessPreferredOnTie(t *testing.T) {
+	settings := DefaultSettings()
+	oneStar := plex.Track{Title: "Time", GrandparentTitle: "Pink Floyd", ParentTitle: "DSOTM", UserRating: 2.0}
+	unrated := plex.Track{Title: "Time", GrandparentTitle: "Pink Floyd", ParentTitle: "DSOTM"}
+	if ScorePlexCandidate("Time", "Pink Floyd", oneStar, settings).Score >= 80 {
+		t.Fatalf("1-star track should be penalized below 80")
+	}
+	if ScorePlexCandidate("Time", "Pink Floyd", unrated, settings).Score != 100 {
+		t.Fatalf("unrated studio track should score 100")
+	}
+
+	s1 := ScoredCandidate{RankScore: 150, PlexBitrate: 320}
+	s2 := ScoredCandidate{RankScore: 150, PlexBitrate: 900}
+	if !IsPreferredCandidate(unrated, s2, unrated, s1) {
+		t.Fatalf("higher bitrate should win on identical RankScore")
+	}
+}

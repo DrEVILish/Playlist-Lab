@@ -43,10 +43,13 @@ import (
 	"github.com/drevilish/playlist-lab/internal/services/importreview"
 	"github.com/drevilish/playlist-lab/internal/services/jobs"
 	"github.com/drevilish/playlist-lab/internal/services/lidarr"
+	"github.com/drevilish/playlist-lab/internal/services/matching"
 	"github.com/drevilish/playlist-lab/internal/services/mixes"
+	"github.com/drevilish/playlist-lab/internal/services/musicbrainz"
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
 	schedulerjob "github.com/drevilish/playlist-lab/internal/services/scheduler"
 	"github.com/drevilish/playlist-lab/internal/session"
+	"github.com/drevilish/playlist-lab/internal/version"
 	"github.com/drevilish/playlist-lab/static"
 	"github.com/drevilish/playlist-lab/templates"
 )
@@ -153,6 +156,10 @@ func main() {
 	// (a plain-text error, a download).
 	r.Get("/favicon.ico", func(w http.ResponseWriter, req *http.Request) {
 		http.Redirect(w, req, "/static/favicon.ico", http.StatusMovedPermanently)
+	})
+	r.Get("/healthz", func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"ok","version":"` + version.String() + `"}`))
 	})
 
 	handlers.RegisterAuth(r, &handlers.AuthHandler{
@@ -269,7 +276,13 @@ func main() {
 	if v, ok, _ := db.GetAdminConfig(sqlDB, "lidarr_api_key"); ok {
 		lidarrAPIKey = v
 	}
+	mbClient := musicbrainz.New(sqlDB, version.String())
+	matching.SetLiveChecker(func(mbid string) bool {
+		live, _ := mbClient.IsLiveByMBID(context.Background(), mbid)
+		return live
+	})
 	deemixService := deemix.New(deemix.Config{ARL: deemixArl}, sqlDB, notificationStore)
+	deemixService.SetMusicBrainz(mbClient)
 	lidarrService := lidarr.New(lidarr.Config{URL: lidarrURL, APIKey: lidarrAPIKey}, sqlDB, notificationStore)
 	handlers.RegisterMissing(r, mw, &handlers.MissingHandler{
 		DB: sqlDB, PlexAuth: plexClient, Tmpl: tmpl, Notifications: notificationStore, Queue: actionQueue,

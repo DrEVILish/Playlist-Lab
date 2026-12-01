@@ -401,6 +401,7 @@
 {{define "footer-content"}}
 {{with .DefaultServer}}<span class="cluster cluster-sm"><span>Plex: <strong>{{.ServerName}}</strong></span>{{with .LibraryName.String}}<span class="text-muted">&middot;</span><span>Library: <strong>{{.}}</strong></span>{{end}}<a href="/settings#servers" class="text-muted">Change</a></span>
 {{else}}<a href="/settings#servers">No Plex server set up &mdash; add one</a>{{end}}
+{{with .AppVersion}}<span class="text-muted push" title="Playlist Lab version">{{.}}</span>{{end}}
 {{end}}
 
 {{/* Section headings shared by sibling pages (each page is parsed on its

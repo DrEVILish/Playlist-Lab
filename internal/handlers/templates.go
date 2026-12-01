@@ -14,6 +14,7 @@ import (
 
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/version"
 )
 
 // tmplFuncs are available to every page/partial template. "now" backs the
@@ -504,6 +505,7 @@ func (t *Templates) pageData(r *http.Request, data any) map[string]any {
 		}
 	}
 	m["ThemeVersion"] = themeVersion
+	m["AppVersion"] = version.String()
 	m["Path"] = r.URL.Path
 	m["Section"] = navSection(r.URL.Path) // marks the current .nav-item in layout.html
 	// IsPlexOwner gates Collections; the status footer names the server

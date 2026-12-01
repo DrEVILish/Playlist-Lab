@@ -24,6 +24,10 @@ func hasRemasterIndicator(title string) bool { return remasterKeywords.MatchStri
 func hasAlternateVersionIndicator(title string) bool {
 	return alternateVersionKeyword.MatchString(title)
 }
+
+// HasAlternateVersionIndicator reports whether title explicitly requests a
+// live, acoustic, unplugged, or similar alternate version.
+func HasAlternateVersionIndicator(title string) bool { return hasAlternateVersionIndicator(title) }
 func hasAlternateAlbumIndicator(album string) bool { return alternateAlbumKeywords.MatchString(album) }
 func hasRemixAlbumIndicator(album string) bool     { return remixAlbumKeywords.MatchString(album) }
 func hasDemoIndicator(title string) bool          { return demoKeywords.MatchString(title) }

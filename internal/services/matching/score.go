@@ -2,9 +2,34 @@ package matching
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/drevilish/playlist-lab/internal/services/plex"
 )
+
+var (
+	liveCheckerMu sync.RWMutex
+	liveChecker   func(mbid string) bool
+)
+
+// SetLiveChecker registers an optional callback (typically backed by
+// MusicBrainz + SQLite cache) that checks whether a Plex track's MusicBrainz
+// Recording MBID is a live performance. Pass nil to disable.
+func SetLiveChecker(fn func(mbid string) bool) {
+	liveCheckerMu.Lock()
+	liveChecker = fn
+	liveCheckerMu.Unlock()
+}
+
+func isLiveByMBID(mbid string) bool {
+	liveCheckerMu.RLock()
+	fn := liveChecker
+	liveCheckerMu.RUnlock()
+	if fn == nil || mbid == "" {
+		return false
+	}
+	return fn(mbid)
+}
 
 // Track is the minimal source-track shape the matching engine scores
 // against a Plex result - mirrors ExternalTrack from scrapers.ts.
@@ -241,8 +266,15 @@ func ScorePlexCandidate(sourceTitle, sourceArtist string, result plex.Track, set
 
 	// A live/session album's individual track titles are usually just the
 	// plain song name - check albumName with explicit album qualifiers so
-	// studio albums like "Live Through This" are not penalized.
+	// studio albums like "Live Through This" are not penalized. When title
+	// and album are ambiguous and the source didn't ask for a live version,
+	// consult the optional MusicBrainz live checker via the track's MBID.
 	plexIsAlternateVersion := hasAlternateVersionIndicator(plexTitle) || hasAlternateAlbumIndicator(albumName)
+	if !plexIsAlternateVersion && !hasAlternateVersionIndicator(sourceTitle) {
+		if mbid := result.MusicBrainzRecordingID(); mbid != "" && isLiveByMBID(mbid) {
+			plexIsAlternateVersion = true
+		}
+	}
 	plexIsRemix := hasRemixIndicator(plexTitle) || hasRemixAlbumIndicator(albumName)
 	remixPenalty := 0.0
 	if !hasRemixIndicator(sourceTitle) && plexIsRemix {
@@ -256,6 +288,11 @@ func ScorePlexCandidate(sourceTitle, sourceArtist string, result plex.Track, set
 
 	if !hasDemoIndicator(sourceTitle) && hasDemoIndicator(plexTitle) {
 		score -= 35
+	}
+	// Penalize tracks explicitly rated 1-2 stars in Plex (0-10 scale: <= 4.0)
+	// so poorly-rated or unwanted versions lose to unrated/higher-rated ones.
+	if result.UserRating > 0 && result.UserRating <= 4.0 {
+		score -= 25
 	}
 	if (hasRemasterIndicator(plexTitle) || hasRemasterIndicator(albumName)) && !plexIsRemix {
 		score += 5
@@ -391,8 +428,9 @@ func artistPairScore(cleanSource, cleanPlex string) float64 {
 
 // IsPreferredCandidate breaks a tie between two gate-passing candidates
 // that scored identically (e.g. the same song on both a "Greatest Hits"
-// reissue and the original album): prefer a Remastered edition, then
-// whichever release is older. Never overrides a genuine score difference.
+// reissue and the original album): prefer a Remastered edition, then lossless
+// over lossy, higher bitrate, higher Plex rating, and finally older release
+// year. Never overrides a genuine score difference.
 func IsPreferredCandidate(candidateResult plex.Track, candidate ScoredCandidate, currentResult plex.Track, current ScoredCandidate) bool {
 	if candidate.RankScore != current.RankScore {
 		return candidate.RankScore > current.RankScore
@@ -402,6 +440,20 @@ func IsPreferredCandidate(candidateResult plex.Track, candidate ScoredCandidate,
 	currentRemastered := hasRemasterIndicator(currentResult.Title) || hasRemasterIndicator(currentResult.ParentTitle)
 	if candidateRemastered != currentRemastered {
 		return candidateRemastered
+	}
+
+	candidateLossless := candidateResult.IsLossless()
+	currentLossless := currentResult.IsLossless()
+	if candidateLossless != currentLossless {
+		return candidateLossless
+	}
+
+	if candidate.PlexBitrate != current.PlexBitrate {
+		return candidate.PlexBitrate > current.PlexBitrate
+	}
+
+	if candidateResult.UserRating != currentResult.UserRating {
+		return candidateResult.UserRating > currentResult.UserRating
 	}
 
 	candidateYear := yearOrInfinity(candidateResult)
