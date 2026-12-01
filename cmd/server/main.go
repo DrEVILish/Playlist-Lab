@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -159,7 +160,7 @@ func main() {
 	})
 	r.Get("/healthz", func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"status":"ok","version":"` + version.String() + `"}`))
+		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok", "version": version.String()})
 	})
 
 	handlers.RegisterAuth(r, &handlers.AuthHandler{

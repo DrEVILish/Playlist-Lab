@@ -13,6 +13,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -275,8 +276,6 @@ func (s *Service) FindBestMatches(title, artist string, settings matching.Settin
 		minScore *= 100
 	}
 
-	mb := s.musicBrainz()
-	wantLive := matching.HasAlternateVersionIndicator(title)
 	var scored []ScoredMatch
 	for _, m := range results {
 		sourceArtist := artist
@@ -292,24 +291,40 @@ func (s *Service) FindBestMatches(title, artist string, settings matching.Settin
 			continue
 		}
 		score := matching.ScorePlexCandidate(effective.Title, effective.Artist, candidate, settings).Score
-		if score >= minScore && mb != nil && !wantLive && m.ID > 0 {
-			if isrc := s.fetchTrackISRC(m.ID); isrc != "" {
-				if isLive, found := mb.IsLiveByISRC(context.Background(), isrc); found && isLive {
-					slog.Info("[Deemix] penalizing live Deezer candidate via MusicBrainz", "trackId", m.ID, "isrc", isrc, "title", m.Title)
-					score = max(0, score-35)
-				}
-			}
-		}
 		if score >= minScore {
 			scored = append(scored, ScoredMatch{Match: m, Score: score})
 		}
 	}
 
-	// Highest score first.
+	// Highest score first so MusicBrainz checks stop as soon as we have `limit`
+	// confirmed non-live winners.
 	for i := 1; i < len(scored); i++ {
 		for j := i; j > 0 && scored[j].Score > scored[j-1].Score; j-- {
 			scored[j], scored[j-1] = scored[j-1], scored[j]
 		}
+	}
+
+	mb := s.musicBrainz()
+	wantLive := matching.HasAlternateVersionIndicator(title)
+	if mb != nil && !wantLive && len(scored) > 0 {
+		filtered := make([]ScoredMatch, 0, len(scored))
+		for _, sm := range scored {
+			if sm.Match.ID > 0 {
+				if isrc := s.fetchTrackISRC(sm.Match.ID); isrc != "" {
+					if isLive, found := mb.IsLiveByISRC(context.Background(), isrc); found && isLive {
+						slog.Info("[Deemix] penalizing live Deezer candidate via MusicBrainz", "trackId", sm.Match.ID, "isrc", isrc, "title", sm.Match.Title)
+						sm.Score = max(0, sm.Score-35)
+					}
+				}
+			}
+			if sm.Score >= minScore {
+				filtered = append(filtered, sm)
+				if limit > 0 && len(filtered) >= limit {
+					break
+				}
+			}
+		}
+		return filtered, nil
 	}
 	if limit > 0 && len(scored) > limit {
 		scored = scored[:limit]
@@ -331,7 +346,7 @@ func (s *Service) fetchTrackISRC(trackID int) string {
 	var data struct {
 		ISRC string `json:"isrc"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&data); err != nil {
 		return ""
 	}
 	return strings.TrimSpace(data.ISRC)
@@ -697,60 +712,29 @@ func (s *Service) reconcileDownloadedTrack(userID int64, notificationID string, 
 }
 
 func (s *Service) runReconcileAttempts(userID int64, notificationID string, reconcile *ReconcileContext, label, outcome string) {
-	client := plex.NewClient(reconcile.ServerURL, reconcile.PlexToken, "", "Playlist Lab")
-
-	for attempt := 1; attempt <= reconcileMaxAttempts; attempt++ {
-		tracks, err := db.GetUserMissingTracks(s.db, userID)
-		if err != nil {
-			time.Sleep(reconcilePollInterval)
-			continue
-		}
-		var track *db.MissingTrack
-		for i := range tracks {
-			if tracks[i].ID == reconcile.MissingTrackID {
-				track = &tracks[i]
-				break
-			}
-		}
-		if track == nil {
-			status, detail, progress := notifications.StatusSuccess, label+" - already matched", 100
-			s.notifications.Update(userID, notificationID, notifications.Patch{Status: &status, Progress: &progress, Detail: &detail})
-			return
-		}
-
-		detail := fmt.Sprintf("%s - waiting for Plex to find it (%d/%d)", label, attempt, reconcileMaxAttempts)
-		progress := 100
-		s.notifications.Update(userID, notificationID, notifications.Patch{Progress: &progress, Detail: &detail})
-
-		time.Sleep(reconcilePollInterval)
-
-		settingsJSON, _ := db.GetMatchingSettingsJSON(s.db, userID)
-		settings := matching.SettingsFromJSON(settingsJSON)
-		matched, err := matching.MatchPlaylist(
-			[]matching.Track{{Title: track.Title, Artist: track.Artist, Album: track.Album.String}},
-			client, reconcile.LibraryID, settings, nil, nil, nil,
-		)
-		if err != nil {
-			slog.Warn("[Deemix] Reconciliation attempt failed, retrying", "error", err, "missingTrackId", reconcile.MissingTrackID, "attempt", attempt)
-			continue
-		}
-		if len(matched) > 0 && matched[0].Matched && matched[0].PlexRatingKey != "" {
-			target := matching.PlaylistTarget{ServerClientID: reconcile.ServerClientID, LibraryID: reconcile.LibraryID}
-			if matching.InsertMatchedTrackIntoPlaylist(s.db, client, target, *track, matched[0].PlexRatingKey) {
-				status, detail, progress := notifications.StatusSuccess, label+" and matched", 100
-				s.notifications.Update(userID, notificationID, notifications.Patch{Status: &status, Progress: &progress, Detail: &detail})
-				return
-			}
-		}
-	}
-
-	status := notifications.StatusSuccess
+	exhaustedStatus := notifications.StatusSuccess
 	if outcome != "completed" {
-		status = notifications.StatusError
+		exhaustedStatus = notifications.StatusError
 	}
-	detail := label + " - could not auto-match yet, use Retry"
 	progress := 100
-	s.notifications.Update(userID, notificationID, notifications.Patch{Status: &status, Progress: &progress, Detail: &detail})
+	matching.ReconcileMissingTrack(s.db, s.notifications, matching.ReconcileOptions{
+		UserID:          userID,
+		NotificationID:  notificationID,
+		MissingTrackID:  reconcile.MissingTrackID,
+		ServerURL:       reconcile.ServerURL,
+		PlexToken:       reconcile.PlexToken,
+		LibraryID:       reconcile.LibraryID,
+		ServerClientID:  reconcile.ServerClientID,
+		LogPrefix:       "[Deemix]",
+		MaxAttempts:     reconcileMaxAttempts,
+		PollInterval:    reconcilePollInterval,
+		WaitingDetail:   func(a, m int) string { return fmt.Sprintf("%s - waiting for Plex to find it (%d/%d)", label, a, m) },
+		AlreadyDetail:   label + " - already matched",
+		MatchedDetail:   label + " and matched",
+		ExhaustedDetail: label + " - could not auto-match yet, use Retry",
+		ExhaustedStatus: exhaustedStatus,
+		WaitingProgress: &progress,
+	})
 }
 
 // CheckArl verifies the configured ARL still works - Deezer ARLs expire

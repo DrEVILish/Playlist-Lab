@@ -97,7 +97,7 @@ func (c *Client) searchByArtistFirst(libraryID, artist, title string, strict boo
 		artistTracks, ok := c.getCache(c.artistTracksCache, artistTracksKey)
 		if !ok {
 			mc, err := c.getWithHeaders(
-				"/library/metadata/"+artistKey+"/allLeaves?type=10",
+				"/library/metadata/"+artistKey+"/allLeaves?type=10&includeGuids=1",
 				map[string]string{"X-Plex-Container-Start": "0", "X-Plex-Container-Size": strconv.Itoa(maxArtistCatalog)},
 			)
 			if err != nil {
@@ -132,7 +132,7 @@ func (c *Client) searchByArtistFirst(libraryID, artist, title string, strict boo
 // searchTrack falls through to once the artist-first strategy (or the
 // artist/catalog lookups it depends on) comes up empty.
 func (c *Client) artistFirstFallback(libraryID, artist, title string, strict bool) ([]Track, error) {
-	path := "/library/sections/" + libraryID + "/all?type=10"
+	path := "/library/sections/" + libraryID + "/all?type=10&includeGuids=1"
 	trackTitle := url.QueryEscape(title)
 	trackArtist := url.QueryEscape(artist)
 	mc, err := c.get(path + "&artist.title=" + trackArtist + "&track.title=" + trackTitle)
@@ -161,7 +161,7 @@ func (c *Client) artistFirstFallback(libraryID, artist, title string, strict boo
 		return nil, err
 	}
 
-	mc, err = c.get("/library/sections/" + libraryID + "/all?type=10&track.title=" + url.QueryEscape(title))
+	mc, err = c.get("/library/sections/" + libraryID + "/all?type=10&includeGuids=1&track.title=" + url.QueryEscape(title))
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +192,7 @@ func (c *Client) artistFirstFallback(libraryID, artist, title string, strict boo
 }
 
 func (c *Client) searchByTitleOnly(libraryID, title string) ([]Track, error) {
-	mc, err := c.get("/library/sections/" + libraryID + "/all?type=10&track.title=" + url.QueryEscape(title))
+	mc, err := c.get("/library/sections/" + libraryID + "/all?type=10&includeGuids=1&track.title=" + url.QueryEscape(title))
 	if err != nil {
 		return nil, err
 	}
@@ -200,7 +200,7 @@ func (c *Client) searchByTitleOnly(libraryID, title string) ([]Track, error) {
 }
 
 func (c *Client) searchHub(query, libraryID string, strict bool) ([]Track, error) {
-	mc, err := c.get("/hubs/search?query=" + url.QueryEscape(query) + "&limit=100")
+	mc, err := c.get("/hubs/search?query=" + url.QueryEscape(query) + "&limit=100&includeGuids=1")
 	if err != nil {
 		return nil, err
 	}

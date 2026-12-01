@@ -1,6 +1,9 @@
 package matching
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/drevilish/playlist-lab/internal/services/plex"
@@ -81,28 +84,48 @@ func TestMusicBrainzLiveCheckerPenalizesUnmarkedLiveTrack(t *testing.T) {
 	SetLiveChecker(func(mbid string) bool { return mbid == "live-mbid-1" })
 	t.Cleanup(func() { SetLiveChecker(nil) })
 
-	settings := DefaultSettings()
-	unmarkedLive := plex.Track{
-		Title:            "Comfortably Numb",
-		GrandparentTitle: "Pink Floyd",
-		ParentTitle:      "Pulse",
-		PrimaryGuid:      "mbid://live-mbid-1",
+	mux := http.NewServeMux()
+	mux.HandleFunc("/library/sections/1/all", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"MediaContainer": map[string]any{"Metadata": []map[string]any{{"ratingKey": "a1", "title": "Pink Floyd"}}},
+		})
+	})
+	mux.HandleFunc("/library/metadata/a1/allLeaves", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("includeGuids") != "1" {
+			t.Errorf("expected includeGuids=1 on allLeaves query, got %q", r.URL.RawQuery)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"MediaContainer": map[string]any{"Metadata": []map[string]any{
+				{"ratingKey": "live-1", "title": "Comfortably Numb", "grandparentTitle": "Pink Floyd", "parentTitle": "Pulse", "guid": "plex://track/1", "Guid": []map[string]string{{"id": "mbid://live-mbid-1"}}},
+			}},
+		})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	client := plex.NewClient(srv.URL, "tok", "cid", "Playlist Lab")
+	match, _, err := FindBestMatch(Track{Title: "Comfortably Numb", Artist: "Pink Floyd"}, client, "1", DefaultSettings())
+	if err != nil {
+		t.Fatalf("FindBestMatch: %v", err)
 	}
-	scored := ScorePlexCandidate("Comfortably Numb", "Pink Floyd", unmarkedLive, settings)
-	if scored.Score >= 80 {
-		t.Fatalf("unmarked live track flagged by MusicBrainz should score < 80, got %v", scored.Score)
+	if match == nil || match.Score >= 80 {
+		t.Fatalf("unmarked live track flagged by MusicBrainz should score < 80, got %+v", match)
 	}
 }
 
-func TestLowRatedTrackPenalizedAndLosslessPreferredOnTie(t *testing.T) {
+func TestLowRatedTrackDeprioritizedOnRankScoreAndLosslessPreferred(t *testing.T) {
 	settings := DefaultSettings()
 	oneStar := plex.Track{Title: "Time", GrandparentTitle: "Pink Floyd", ParentTitle: "DSOTM", UserRating: 2.0}
 	unrated := plex.Track{Title: "Time", GrandparentTitle: "Pink Floyd", ParentTitle: "DSOTM"}
-	if ScorePlexCandidate("Time", "Pink Floyd", oneStar, settings).Score >= 80 {
-		t.Fatalf("1-star track should be penalized below 80")
+	oneStarScore := ScorePlexCandidate("Time", "Pink Floyd", oneStar, settings)
+	unratedScore := ScorePlexCandidate("Time", "Pink Floyd", unrated, settings)
+	if oneStarScore.Score != 100 {
+		t.Fatalf("single-copy 1-star track should still clear MinMatchScore (Score=%v)", oneStarScore.Score)
 	}
-	if ScorePlexCandidate("Time", "Pink Floyd", unrated, settings).Score != 100 {
-		t.Fatalf("unrated studio track should score 100")
+	if oneStarScore.RankScore >= unratedScore.RankScore {
+		t.Fatalf("unrated track should outrank 1-star track: oneStar=%v unrated=%v", oneStarScore.RankScore, unratedScore.RankScore)
 	}
 
 	s1 := ScoredCandidate{RankScore: 150, PlexBitrate: 320}

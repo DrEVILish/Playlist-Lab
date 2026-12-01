@@ -123,11 +123,8 @@ func parseM3U(content, filename string) (Result, error) {
 			continue
 		}
 		sampled++
-		if sampled > 30 {
-			break
-		}
 		if sampled > 10 {
-			continue
+			break
 		}
 		m := extinfPattern.FindStringSubmatch(trimmed)
 		if m == nil {

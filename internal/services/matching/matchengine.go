@@ -150,6 +150,11 @@ func FindBestMatch(track Track, client *plex.Client, libraryID string, settings 
 		return nil, attempt, nil
 	}
 
+	minScore := settings.MinMatchScore
+	if minScore <= 1 {
+		minScore *= 100
+	}
+
 	var best *Match
 	var bestResult plex.Track
 	var bestScored ScoredCandidate
@@ -176,6 +181,15 @@ func FindBestMatch(track Track, client *plex.Client, libraryID string, settings 
 		}
 
 		scored := ScorePlexCandidate(effectiveTrack.Title, effectiveTrack.Artist, result, settings)
+		if scored.Score >= minScore &&
+			!hasAlternateVersionIndicator(effectiveTrack.Title) &&
+			!hasAlternateVersionIndicator(result.Title) &&
+			!hasAlternateAlbumIndicator(result.ParentTitle) {
+			if mbid := result.MusicBrainzRecordingID(); mbid != "" && isLiveByMBID(mbid) {
+				scored.Score = max(0, scored.Score-35)
+				scored.RankScore -= 35
+			}
+		}
 		if best == nil || IsPreferredCandidate(result, scored, bestResult, bestScored) {
 			best = &Match{
 				RatingKey: result.RatingKey, Score: scored.Score, PlexTitle: scored.PlexTitle,

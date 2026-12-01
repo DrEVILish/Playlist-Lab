@@ -266,15 +266,10 @@ func ScorePlexCandidate(sourceTitle, sourceArtist string, result plex.Track, set
 
 	// A live/session album's individual track titles are usually just the
 	// plain song name - check albumName with explicit album qualifiers so
-	// studio albums like "Live Through This" are not penalized. When title
-	// and album are ambiguous and the source didn't ask for a live version,
-	// consult the optional MusicBrainz live checker via the track's MBID.
+	// studio albums like "Live Through This" are not penalized. MusicBrainz
+	// MBID live checks run in FindBestMatch on gate-passing candidates only,
+	// keeping ScorePlexCandidate pure and fast.
 	plexIsAlternateVersion := hasAlternateVersionIndicator(plexTitle) || hasAlternateAlbumIndicator(albumName)
-	if !plexIsAlternateVersion && !hasAlternateVersionIndicator(sourceTitle) {
-		if mbid := result.MusicBrainzRecordingID(); mbid != "" && isLiveByMBID(mbid) {
-			plexIsAlternateVersion = true
-		}
-	}
 	plexIsRemix := hasRemixIndicator(plexTitle) || hasRemixAlbumIndicator(albumName)
 	remixPenalty := 0.0
 	if !hasRemixIndicator(sourceTitle) && plexIsRemix {
@@ -289,11 +284,6 @@ func ScorePlexCandidate(sourceTitle, sourceArtist string, result plex.Track, set
 	if !hasDemoIndicator(sourceTitle) && hasDemoIndicator(plexTitle) {
 		score -= 35
 	}
-	// Penalize tracks explicitly rated 1-2 stars in Plex (0-10 scale: <= 4.0)
-	// so poorly-rated or unwanted versions lose to unrated/higher-rated ones.
-	if result.UserRating > 0 && result.UserRating <= 4.0 {
-		score -= 25
-	}
 	if (hasRemasterIndicator(plexTitle) || hasRemasterIndicator(albumName)) && !plexIsRemix {
 		score += 5
 	}
@@ -304,10 +294,14 @@ func ScorePlexCandidate(sourceTitle, sourceArtist string, result plex.Track, set
 		score += 10
 	}
 
-	// Keep the +50 non-compilation preference on rankScore only so it breaks
-	// ties in favor of studio albums without masking version penalties (live,
-	// remix, demo, sped-up, re-recorded) against MinMatchScore.
+	// Keep the +50 non-compilation preference and low-rating tie penalty on
+	// rankScore only: studio albums and higher-rated/unrated copies win when
+	// multiple candidates exist, without masking version penalties or marking
+	// a user's only owned copy of a 1-2 star track as missing.
 	rankScore := score
+	if result.UserRating > 0 && result.UserRating <= 4.0 {
+		rankScore -= 25
+	}
 	if settings.PreferNonCompilation {
 		switch {
 		case hasDistinctTrackArtist:

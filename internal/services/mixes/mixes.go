@@ -1187,7 +1187,6 @@ func (s *Service) GenerateArtistJourneyMix(serverURL, plexToken, _libraryID stri
 type WorkoutMixSettings struct {
 	TrackCount                               int
 	WarmupTracks, PeakTracks, CooldownTracks int
-	MinTempo, MaxTempo                       float64
 }
 
 func (s *Service) GenerateWorkoutMix(serverURL, plexToken, libraryID string, settings WorkoutMixSettings) (MixResult, error) {
