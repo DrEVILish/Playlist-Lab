@@ -32,7 +32,7 @@ func Open(path string) (*sql.DB, error) {
 		}
 	}
 
-	sqlDB, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)")
+	sqlDB, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
 	if err != nil {
 		return nil, fmt.Errorf("opening database: %w", err)
 	}

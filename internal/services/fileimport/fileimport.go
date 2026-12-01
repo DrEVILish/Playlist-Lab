@@ -7,9 +7,9 @@
 package fileimport
 
 import (
-	"bufio"
 	"encoding/csv"
 	"fmt"
+	"html"
 	"regexp"
 	"sort"
 	"strings"
@@ -285,9 +285,8 @@ func parsePLS(content, filename string) (Result, error) {
 		info string
 	}
 	var entries []numbered
-	scanner := bufio.NewScanner(strings.NewReader(content))
-	for scanner.Scan() {
-		if m := plsTitlePattern.FindStringSubmatch(strings.TrimRight(scanner.Text(), "\r")); m != nil {
+	for _, line := range strings.Split(content, "\n") {
+		if m := plsTitlePattern.FindStringSubmatch(strings.TrimRight(line, "\r")); m != nil {
 			var n int
 			fmt.Sscanf(m[1], "%d", &n)
 			entries = append(entries, numbered{n: n, info: strings.TrimSpace(m[2])})
@@ -312,12 +311,15 @@ func parsePLS(content, filename string) (Result, error) {
 }
 
 var (
-	xspfTrackPattern = regexp.MustCompile(`(?is)<track>.*?</track>`)
-	xspfTitlePattern = regexp.MustCompile(`(?is)<title>(.*?)</title>`)
+	xspfTrackListPattern = regexp.MustCompile(`(?is)<trackList>.*?</trackList>`)
+	xspfTrackPattern     = regexp.MustCompile(`(?is)<track>.*?</track>`)
+	xspfTitlePattern     = regexp.MustCompile(`(?is)<title>(.*?)</title>`)
+	xspfCreatorPattern   = regexp.MustCompile(`(?is)<creator>(.*?)</creator>`)
+	xspfAlbumPattern     = regexp.MustCompile(`(?is)<album>(.*?)</album>`)
 )
 
-func xspfTag(block, tag string) string {
-	m := regexp.MustCompile(`(?is)<` + tag + `>(.*?)</` + tag + `>`).FindStringSubmatch(block)
+func xspfMatch(block string, pattern *regexp.Regexp) string {
+	m := pattern.FindStringSubmatch(block)
 	if m == nil {
 		return ""
 	}
@@ -325,8 +327,7 @@ func xspfTag(block, tag string) string {
 }
 
 func unescapeXML(s string) string {
-	r := strings.NewReplacer("&lt;", "<", "&gt;", ">", "&quot;", `"`, "&apos;", "'", "&amp;", "&")
-	return r.Replace(s)
+	return html.UnescapeString(s)
 }
 
 // parseXSPF ports parseXSPFFile (scrapers.ts:1437): one <track> block per
@@ -335,14 +336,14 @@ func parseXSPF(content, filename string) (Result, error) {
 	blocks := xspfTrackPattern.FindAllString(content, -1)
 	var tracks []Track
 	for _, block := range blocks {
-		title := xspfTag(block, "title")
+		title := xspfMatch(block, xspfTitlePattern)
 		if title == "" {
 			continue
 		}
 		tracks = append(tracks, Track{
 			Title:  title,
-			Artist: orUnknown(xspfTag(block, "creator")),
-			Album:  xspfTag(block, "album"),
+			Artist: orUnknown(xspfMatch(block, xspfCreatorPattern)),
+			Album:  xspfMatch(block, xspfAlbumPattern),
 		})
 	}
 
@@ -351,7 +352,8 @@ func parseXSPF(content, filename string) (Result, error) {
 	}
 
 	name := nameWithoutExt(filename)
-	if m := xspfTitlePattern.FindStringSubmatch(content); m != nil {
+	headerOnly := xspfTrackListPattern.ReplaceAllString(content, "")
+	if m := xspfTitlePattern.FindStringSubmatch(headerOnly); m != nil {
 		if t := unescapeXML(strings.TrimSpace(m[1])); t != "" {
 			name = t
 		}

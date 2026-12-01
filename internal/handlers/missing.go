@@ -185,7 +185,11 @@ func (h *MissingHandler) exportCSV(w http.ResponseWriter, r *http.Request) {
 
 func (h *MissingHandler) renderRetryStatus(w http.ResponseWriter, userID int64) {
 	h.mu.Lock()
-	progress := h.activeRetries[userID]
+	var progress *retryProgress
+	if p := h.activeRetries[userID]; p != nil {
+		cp := *p
+		progress = &cp
+	}
 	h.mu.Unlock()
 	h.Tmpl.RenderPartial(w, "partials/missing_retry_status.html", map[string]any{"Progress": progress})
 }
@@ -286,7 +290,9 @@ func (h *MissingHandler) retry(w http.ResponseWriter, r *http.Request) {
 	h.activeRetries[user.ID] = &retryProgress{Total: len(toRetry)}
 	h.mu.Unlock()
 
-	go h.startRetryChain(user.ID, dbUser, userServer, toRetry)
+	goRecover("missing-track retry", func() {
+		h.startRetryChain(user.ID, dbUser, userServer, toRetry)
+	})
 	h.renderRetryStatus(w, user.ID)
 }
 
@@ -328,12 +334,14 @@ func (h *MissingHandler) startRetryChain(userID int64, user *db.User, userServer
 		if err != nil {
 			slog.Error("Missing-track retry chain failed", "error", err, "userId", userID)
 			h.mu.Lock()
-			progress := h.activeRetries[userID]
-			if progress == nil {
-				progress = &retryProgress{Total: len(tracks)}
+			var next retryProgress
+			if existing := h.activeRetries[userID]; existing != nil {
+				next = *existing
+			} else {
+				next.Total = len(tracks)
 			}
-			progress.Err = err.Error()
-			h.activeRetries[userID] = progress
+			next.Err = err.Error()
+			h.activeRetries[userID] = &next
 			delete(h.pending, userID)
 			h.mu.Unlock()
 			status, detail := notifications.StatusError, err.Error()
@@ -566,12 +574,20 @@ func (h *MissingHandler) deemixAll(w http.ResponseWriter, r *http.Request) {
 			return fmt.Errorf("loading missing tracks: %w", err)
 		}
 		if len(stillMissing) > 0 {
-			detail := fmt.Sprintf("Matching %d track(s) against Plex first...", len(stillMissing))
-			h.Notifications.Update(user.ID, notificationID, notifications.Patch{Detail: &detail})
-			h.startRetryChain(user.ID, dbUser, userServer, stillMissing)
-			stillMissing, err = h.missingForPlaylist(user.ID, playlistID)
-			if err != nil {
-				return fmt.Errorf("reloading missing tracks: %w", err)
+			h.mu.Lock()
+			retryBusy := h.activeRetries[user.ID] != nil && h.activeRetries[user.ID].Err == ""
+			if !retryBusy {
+				h.activeRetries[user.ID] = &retryProgress{Total: len(stillMissing)}
+			}
+			h.mu.Unlock()
+			if !retryBusy {
+				detail := fmt.Sprintf("Matching %d track(s) against Plex first...", len(stillMissing))
+				h.Notifications.Update(user.ID, notificationID, notifications.Patch{Detail: &detail})
+				h.startRetryChain(user.ID, dbUser, userServer, stillMissing)
+				stillMissing, err = h.missingForPlaylist(user.ID, playlistID)
+				if err != nil {
+					return fmt.Errorf("reloading missing tracks: %w", err)
+				}
 			}
 		}
 
@@ -903,13 +919,22 @@ func (h *MissingHandler) bulkRemove(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	_ = r.ParseForm()
 	ids := r.Form["id"]
+	all, err := db.GetUserMissingTracks(h.DB, user.ID)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	owned := make(map[int64]bool, len(all))
+	for _, t := range all {
+		owned[t.ID] = true
+	}
 	failed := 0
 	for _, raw := range ids {
 		id, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil {
 			continue
 		}
-		if _, ok := h.findMissingTrack(user.ID, id); !ok {
+		if !owned[id] {
 			continue
 		}
 		if err := db.RemoveMissingTrack(h.DB, id); err != nil {

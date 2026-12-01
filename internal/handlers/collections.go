@@ -139,7 +139,7 @@ type CollectionView struct {
 	LastRunStatus string // "success"/"failed"/"running"; empty if never run - mirrors playlists.go's playlistRow.LastRunStatus
 }
 
-func (h *CollectionsHandler) buildView(c db.Collection, serverName string, libraryNames map[string]string, missingCount int, latestStatus map[int64]db.LatestExecution) CollectionView {
+func (h *CollectionsHandler) buildView(c db.Collection, serverName string, libraryNames map[string]string, missingCount int, latestStatus map[int64]db.LatestExecution, sched *db.Schedule) CollectionView {
 	v := CollectionView{Collection: c, ServerName: serverName, LibraryDisplay: c.LibraryType, MissingCount: missingCount}
 	if name, ok := libraryNames[c.LibrarySectionID]; ok {
 		v.LibraryDisplay = name
@@ -176,12 +176,12 @@ func (h *CollectionsHandler) buildView(c db.Collection, serverName string, libra
 		}
 		v.RulesSummary = strings.Join(parts, ", ")
 	}
-	if s, err := db.GetScheduleByCollectionID(h.DB, c.ID); err == nil && s != nil {
-		v.ScheduleID = s.ID
-		v.Frequency = s.Frequency
-		v.NextRun, v.NextRunAt = nextRunRelative(*s)
-		v.LastRun = s.LastRun.Int64
-		v.LastRunStatus = latestStatus[s.ID].Status
+	if sched != nil {
+		v.ScheduleID = sched.ID
+		v.Frequency = sched.Frequency
+		v.NextRun, v.NextRunAt = nextRunRelative(*sched)
+		v.LastRun = sched.LastRun.Int64
+		v.LastRunStatus = latestStatus[sched.ID].Status
 	}
 	return v
 }
@@ -231,11 +231,21 @@ func (h *CollectionsHandler) renderList(w http.ResponseWriter, r *http.Request) 
 		latestStatus = map[int64]db.LatestExecution{}
 	}
 
+	scheduleByCollection := map[int64]*db.Schedule{}
+	if schedules, err := db.GetUserSchedules(h.DB, user.ID); err == nil {
+		for i := range schedules {
+			if schedules[i].CollectionID.Valid {
+				scheduleByCollection[schedules[i].CollectionID.Int64] = &schedules[i]
+			}
+		}
+	}
+
 	// Each collection carries its own server - resolve every distinct
 	// server referenced exactly once (not one default server for every
 	// row), avoiding an N+1 GetLibraries() call when several collections
 	// share a server.
 	namesByServer := map[int64]map[string]string{}
+	libsByServer := map[int64][]plex.Library{}
 	serverNames := map[int64]string{}
 	for _, c := range rows {
 		if _, ok := namesByServer[c.ServerID]; ok {
@@ -247,7 +257,15 @@ func (h *CollectionsHandler) renderList(w http.ResponseWriter, r *http.Request) 
 			continue
 		}
 		serverNames[c.ServerID] = server.ServerName
-		namesByServer[c.ServerID] = h.libraryNamesForUser(user, server)
+		libs, err := h.client(user, server).GetLibraries()
+		names := map[string]string{}
+		if err == nil {
+			libsByServer[c.ServerID] = libs
+			for _, l := range libs {
+				names[l.ID] = l.Name
+			}
+		}
+		namesByServer[c.ServerID] = names
 	}
 
 	dbRowsByPlexID := map[string]bool{}
@@ -256,14 +274,14 @@ func (h *CollectionsHandler) renderList(w http.ResponseWriter, r *http.Request) 
 		if c.PlexCollectionID.Valid && c.PlexCollectionID.String != "" {
 			dbRowsByPlexID[c.PlexCollectionID.String] = true
 		}
-		views = append(views, h.buildView(c, serverNames[c.ServerID], namesByServer[c.ServerID], missingByCollection[c.ID], latestStatus))
+		views = append(views, h.buildView(c, serverNames[c.ServerID], namesByServer[c.ServerID], missingByCollection[c.ID], latestStatus, scheduleByCollection[c.ID]))
 	}
 
 	// Also show every real Plex collection this app didn't create -
 	// DESIGN.md §11.11: the list is meant to reflect what's actually on
 	// the Plex server, not just this app's own tracked rows (e.g. a
 	// collection someone made by hand in Plex, or via Kometa itself).
-	unmanaged, ownedServers := h.unmanagedCollectionViews(user, dbRowsByPlexID)
+	unmanaged, ownedServers := h.unmanagedCollectionViews(user, dbRowsByPlexID, libsByServer)
 	views = append(views, unmanaged...)
 
 	// Distinct libraries across every row (managed + unmanaged), for the
@@ -584,7 +602,7 @@ func sortCollectionViews(views []CollectionView, sortKey, dir string) {
 // happens to already reference. Best-effort: an unreachable server is
 // skipped rather than failing the whole list, same tolerance newForm's
 // library picker already has.
-func (h *CollectionsHandler) unmanagedCollectionViews(user *db.User, dbRowsByPlexID map[string]bool) ([]CollectionView, []db.UserServer) {
+func (h *CollectionsHandler) unmanagedCollectionViews(user *db.User, dbRowsByPlexID map[string]bool, libsByServer map[int64][]plex.Library) ([]CollectionView, []db.UserServer) {
 	servers, err := db.GetUserServers(h.DB, user.ID)
 	if err != nil {
 		return nil, nil
@@ -597,9 +615,12 @@ func (h *CollectionsHandler) unmanagedCollectionViews(user *db.User, dbRowsByPle
 		}
 		owned = append(owned, server)
 		client := h.client(user, &server)
-		libs, err := client.GetLibraries()
-		if err != nil {
-			continue
+		libs, ok := libsByServer[server.ID]
+		if !ok {
+			libs, err = client.GetLibraries()
+			if err != nil {
+				continue
+			}
 		}
 		for _, lib := range libs {
 			plexColls, err := client.GetCollections(lib.ID)
@@ -1108,8 +1129,9 @@ func (h *CollectionsHandler) edit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	sched, _ := db.GetScheduleByCollectionID(h.DB, coll.ID)
 	h.Tmpl.RenderPartial(w, "partials/collection_form.html", map[string]any{
-		"Collection":  h.buildView(*coll, server.ServerName, names, 0, nil),
+		"Collection":  h.buildView(*coll, server.ServerName, names, 0, nil, sched),
 		"ManualItems": manualItems,
 	})
 }

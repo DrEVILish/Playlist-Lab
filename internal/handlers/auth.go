@@ -71,10 +71,14 @@ func (h *AuthHandler) callback(w http.ResponseWriter, r *http.Request) {
 func (h *AuthHandler) loginPage(w http.ResponseWriter, r *http.Request) {
 	expired := r.URL.Query().Get("expired") == "1"
 	if u := auth.CurrentUser(r); u != nil {
+		if !expired {
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
 		// ?expired=1 (redirectToReauth) ends the session only when Plex
 		// really does reject this user's token, so a stray link can't log
 		// anyone out.
-		if _, err := h.Plex.GetUserInfo(u.PlexToken); !expired || !isPlexAuthError(err) {
+		if _, err := h.Plex.GetUserInfo(u.PlexToken); !isPlexAuthError(err) {
 			http.Redirect(w, r, "/", http.StatusSeeOther)
 			return
 		}

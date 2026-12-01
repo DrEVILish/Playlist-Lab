@@ -389,6 +389,8 @@ var (
 
 const billboardValidDatesURL = "https://raw.githubusercontent.com/mhollingshead/billboard-hot-100/main/valid_dates.json"
 
+var billboardHTTPClient = &http.Client{Timeout: 15 * time.Second}
+
 func billboardValidDates() ([]string, error) {
 	billboardDatesMu.Lock()
 	defer billboardDatesMu.Unlock()
@@ -399,7 +401,7 @@ func billboardValidDates() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := billboardHTTPClient.Do(req)
 	if err != nil {
 		return nil, err
 	}

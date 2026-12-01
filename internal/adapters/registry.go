@@ -60,14 +60,6 @@ func (r *Registry) GetTarget(id string) (TargetAdapter, bool) {
 	return a, ok
 }
 
-func (r *Registry) ListSources() []SourceAdapter {
-	out := make([]SourceAdapter, 0, len(r.sources))
-	for _, a := range r.sources {
-		out = append(out, a)
-	}
-	return out
-}
-
 func (r *Registry) ListTargets() []TargetAdapter {
 	out := make([]TargetAdapter, 0, len(r.targets))
 	for _, a := range r.targets {

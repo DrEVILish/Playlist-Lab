@@ -8,7 +8,6 @@
 package youtubeplain
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -16,13 +15,10 @@ import (
 	"io"
 	"net/http"
 	"regexp"
-	"strconv"
 	"time"
 
 	"github.com/drevilish/playlist-lab/internal/adapters"
 	"github.com/drevilish/playlist-lab/internal/adapters/shared"
-	"github.com/drevilish/playlist-lab/internal/crypto"
-	"github.com/drevilish/playlist-lab/internal/db"
 )
 
 const serviceName = "youtube"
@@ -72,7 +68,8 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	const maxYouTubePageBytes = 10 << 20
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxYouTubePageBytes))
 	if err != nil {
 		return adapters.PlaylistInfo{}, nil, err
 	}
@@ -177,112 +174,6 @@ func extractYtInitialData(html []byte) (map[string]any, error) {
 	var data map[string]any
 	if err := json.Unmarshal(m[1], &data); err != nil {
 		return nil, err
-	}
-	return data, nil
-}
-
-func (s *Source) getStoredCookie(userID int64) (string, error) {
-	conn, err := db.GetOAuthConnection(s.DB, userID, serviceName)
-	if err != nil || conn == nil {
-		return "", err
-	}
-	cookie, err := crypto.Decrypt(conn.AccessToken, s.Secret)
-	if err != nil {
-		return "", nil
-	}
-	return cookie, nil
-}
-
-// SearchPlaylists calls YouTube's internal search endpoint, authenticated
-// if the user has a stored cookie (from the youtubemusic/youtube target's
-// cookie flow, which shares the "youtube" oauth_connections row) or
-// unauthenticated otherwise - matching searchPlaylists()'s fallback.
-func (s *Source) SearchPlaylists(ctx context.Context, query string, userID int64) ([]adapters.PlaylistInfo, error) {
-	cookie, err := s.getStoredCookie(userID)
-	if err != nil {
-		return nil, err
-	}
-
-	data, err := s.ytAPI(ctx, "search", map[string]any{"query": query, "params": "EgIQAw%3D%3D"}, cookie)
-	if err != nil {
-		return nil, err
-	}
-
-	items := shared.DigArray(data, "contents", "twoColumnSearchResultsRenderer", "primaryContents",
-		"sectionListRenderer", "contents", 0, "itemSectionRenderer", "contents")
-
-	var playlists []adapters.PlaylistInfo
-	for _, item := range items {
-		r, ok := shared.DigMap(item, "playlistRenderer")
-		if !ok {
-			continue
-		}
-		id, _ := shared.DigString(r, "playlistId")
-		title, _ := shared.DigString(r, "title", "simpleText")
-		if title == "" {
-			title, _ = shared.DigStringFrom(shared.DigArray(r, "title", "runs"), 0, "text")
-		}
-		if id == "" || title == "" {
-			continue
-		}
-		countText, _ := shared.DigStringFrom(shared.DigArray(r, "videoCountText", "runs"), 0, "text")
-		trackCount := parseDigits(countText)
-		playlists = append(playlists, adapters.PlaylistInfo{ID: id, Name: title, TrackCount: trackCount})
-	}
-	return playlists, nil
-}
-
-var nonDigitPattern = regexp.MustCompile(`\D`)
-
-func parseDigits(s string) int {
-	n, _ := strconv.Atoi(nonDigitPattern.ReplaceAllString(s, ""))
-	return n
-}
-
-func (s *Source) ytAPI(ctx context.Context, endpoint string, body map[string]any, cookie string) (map[string]any, error) {
-	fullBody := map[string]any{"context": map[string]any{"client": map[string]string{
-		"clientName": "WEB", "clientVersion": "2.20250101.00.00",
-	}}}
-	for k, v := range body {
-		fullBody[k] = v
-	}
-	payload, err := json.Marshal(fullBody)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://www.youtube.com/youtubei/v1/"+endpoint+"?prettyPrint=false", bytes.NewReader(payload))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-	req.Header.Set("X-YouTube-Client-Name", "1")
-	req.Header.Set("X-YouTube-Client-Version", "2.20250101.00.00")
-	if cookie != "" {
-		req.Header.Set("Cookie", cookie)
-		req.Header.Set("X-Origin", "https://www.youtube.com")
-		req.Header.Set("Origin", "https://www.youtube.com")
-		req.Header.Set("Referer", "https://www.youtube.com/")
-		req.Header.Set("X-Goog-AuthUser", "0")
-	}
-
-	resp, err := s.httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("YouTube API error: %d", resp.StatusCode)
-	}
-	var data map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
-		return nil, fmt.Errorf("YouTube API: invalid JSON")
-	}
-	if errObj, ok := shared.DigMap(data, "error"); ok {
-		if code, ok := errObj["code"]; ok {
-			return nil, fmt.Errorf("YouTube API error: %v", code)
-		}
 	}
 	return data, nil
 }

@@ -66,7 +66,12 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 
 	case strings.Contains(playlistURLOrID, "/tag/"):
 		tagName := extractTagName(playlistURLOrID)
-		name = "Last.fm Top " + strings.ToUpper(tagName[:1]) + tagName[1:]
+		runes := []rune(tagName)
+		if len(runes) > 0 {
+			name = "Last.fm Top " + strings.ToUpper(string(runes[0])) + string(runes[1:])
+		} else {
+			name = "Last.fm Top Tag"
+		}
 		tracks = lastfm.GetTagTopTracks(ctx, tagName, 100)
 
 	default: // "top-tracks" and any unrecognized URL, matching the original's default branch

@@ -80,16 +80,12 @@ type DynamicCollectionView struct {
 	GeneratedCount int
 }
 
-func (h *DynamicCollectionsHandler) buildView(d db.DynamicCollection, serverName, libraryDisplay string) DynamicCollectionView {
-	count := 0
-	if generated, err := db.GetGeneratedCollections(h.DB, d.ID); err == nil {
-		count = len(generated)
-	}
+func (h *DynamicCollectionsHandler) buildView(d db.DynamicCollection, serverName, libraryDisplay string, generatedCount int) DynamicCollectionView {
 	label := facetTypeLabels[d.FacetType]
 	if label == "" {
 		label = d.FacetType
 	}
-	return DynamicCollectionView{DynamicCollection: d, ServerName: serverName, LibraryDisplay: libraryDisplay, TypeLabel: label, GeneratedCount: count}
+	return DynamicCollectionView{DynamicCollection: d, ServerName: serverName, LibraryDisplay: libraryDisplay, TypeLabel: label, GeneratedCount: generatedCount}
 }
 
 func (h *DynamicCollectionsHandler) list(w http.ResponseWriter, r *http.Request) {
@@ -117,6 +113,7 @@ func (h *DynamicCollectionsHandler) listFragment(w http.ResponseWriter, r *http.
 		multiServer = owned > 1
 	}
 
+	generatedCounts, _ := db.GetGeneratedCollectionCounts(h.DB, user.ID)
 	views := make([]DynamicCollectionView, 0, len(rows))
 	for _, d := range rows {
 		if _, ok := namesByServer[d.ServerID]; !ok {
@@ -132,7 +129,7 @@ func (h *DynamicCollectionsHandler) listFragment(w http.ResponseWriter, r *http.
 		if name, ok := namesByServer[d.ServerID][d.LibrarySectionID]; ok {
 			libDisplay = name
 		}
-		views = append(views, h.buildView(d, serverNames[d.ServerID], libDisplay))
+		views = append(views, h.buildView(d, serverNames[d.ServerID], libDisplay, generatedCounts[d.ID]))
 	}
 
 	h.Tmpl.RenderPartial(w, "partials/dynamic_collection_list.html", map[string]any{
@@ -290,8 +287,9 @@ func (h *DynamicCollectionsHandler) edit(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	names := h.libraryNamesForUser(auth.CurrentUser(r), server)
+	generated, _ := db.GetGeneratedCollections(h.DB, dyn.ID)
 	h.Tmpl.RenderPartial(w, "partials/dynamic_collection_form.html", map[string]any{
-		"Set":        h.buildView(*dyn, server.ServerName, names[dyn.LibrarySectionID]),
+		"Set":        h.buildView(*dyn, server.ServerName, names[dyn.LibrarySectionID], len(generated)),
 		"FacetTypes": facetTypeLabels,
 	})
 }

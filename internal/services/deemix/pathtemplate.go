@@ -16,6 +16,14 @@ import (
 // sanitizeName strips characters illegal in filenames on common
 // filesystems, replacing each with settings.IllegalCharacterReplacer.
 func sanitizeName(name, replacement string) string {
+	replacement = strings.Map(func(r rune) rune {
+		switch r {
+		case '/', '\\', ':', '*', '?', '"', '<', '>', '|':
+			return '_'
+		default:
+			return r
+		}
+	}, replacement)
 	if replacement == "" {
 		replacement = "_"
 	}
@@ -28,7 +36,20 @@ func sanitizeName(name, replacement string) string {
 			b.WriteRune(r)
 		}
 	}
-	return strings.TrimSpace(b.String())
+	out := strings.TrimSpace(b.String())
+	if out == "." || out == ".." {
+		return replacement
+	}
+	return out
+}
+
+// withinDir reports whether target resolves inside baseDir without escaping it.
+func withinDir(baseDir, target string) bool {
+	rel, err := filepath.Rel(filepath.Clean(baseDir), filepath.Clean(target))
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
 func renderTemplate(tmpl string, fields map[string]string) string {

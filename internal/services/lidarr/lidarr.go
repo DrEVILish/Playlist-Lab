@@ -57,17 +57,19 @@ func (s *Service) GetConfig() Config {
 }
 
 func (s *Service) configured() error {
-	if s.cfg.URL == "" || s.cfg.APIKey == "" {
+	cfg := s.GetConfig()
+	if cfg.URL == "" || cfg.APIKey == "" {
 		return fmt.Errorf("Lidarr is not configured - set LIDARR_URL and LIDARR_API_KEY")
 	}
 	return nil
 }
 
 func (s *Service) do(method, path string, query url.Values, body any, out any) error {
-	if err := s.configured(); err != nil {
-		return err
+	cfg := s.GetConfig()
+	if cfg.URL == "" || cfg.APIKey == "" {
+		return fmt.Errorf("Lidarr is not configured - set LIDARR_URL and LIDARR_API_KEY")
 	}
-	full := strings.TrimSuffix(s.cfg.URL, "/") + "/api/v1" + path
+	full := strings.TrimSuffix(cfg.URL, "/") + "/api/v1" + path
 	if query != nil {
 		full += "?" + query.Encode()
 	}
@@ -85,7 +87,7 @@ func (s *Service) do(method, path string, query url.Values, body any, out any) e
 	if err != nil {
 		return err
 	}
-	req.Header.Set("X-Api-Key", s.cfg.APIKey)
+	req.Header.Set("X-Api-Key", cfg.APIKey)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := s.http.Do(req)
 	if err != nil {
@@ -318,12 +320,13 @@ func (s *Service) reconcileDownload(userID int64, notificationID string, reconci
 			}
 		}
 		if track == nil {
+			status, detail, progress := notifications.StatusSuccess, "Already matched in Plex", 100
+			s.notifications.Update(userID, notificationID, notifications.Patch{Status: &status, Progress: &progress, Detail: &detail})
 			return // Resolved another way while this was searching.
 		}
 
-		status, progress := notifications.StatusSuccess, 100
 		detail := fmt.Sprintf("Waiting for Lidarr to grab and Plex to find it (%d/%d)", attempt, reconcileMaxAttempts)
-		s.notifications.Update(userID, notificationID, notifications.Patch{Status: &status, Progress: &progress, Detail: &detail})
+		s.notifications.Update(userID, notificationID, notifications.Patch{Detail: &detail})
 
 		time.Sleep(reconcilePollInterval)
 

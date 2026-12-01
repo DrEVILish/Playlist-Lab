@@ -26,6 +26,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -41,6 +42,9 @@ type SchedulesHandler struct {
 	Tmpl          *Templates
 	Deps          scheduler.Deps
 	Notifications *notifications.Store
+
+	runAllMu     sync.Mutex
+	runAllActive map[int64]bool
 }
 
 // scheduleDisplayName is a best-effort notification title for a schedule -
@@ -328,7 +332,18 @@ func (h *SchedulesHandler) update(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	cfg := configJSON(r)
+	var cfgObj db.ScheduleConfig
+	if sched.Config.Valid && sched.Config.String != "" {
+		_ = json.Unmarshal([]byte(sched.Config.String), &cfgObj)
+	}
+	cfgObj.RunTime = r.FormValue("runTime")
+	if mode := r.FormValue("updateMode"); mode != "" {
+		cfgObj.UpdateMode = mode
+	} else if cfgObj.UpdateMode == "" {
+		cfgObj.UpdateMode = "replace"
+	}
+	cfgBytes, _ := json.Marshal(cfgObj)
+	cfg := string(cfgBytes)
 	u := db.ScheduleUpdate{Config: &cfg}
 	if frequency != "" {
 		u.Frequency = &frequency
@@ -403,7 +418,9 @@ func (h *SchedulesHandler) runOne(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "schedule not found", http.StatusNotFound)
 		return
 	}
-	go h.runScheduleWithNotification(*sched)
+	goRecover("run schedule", func() {
+		h.runScheduleWithNotification(*sched)
+	})
 	w.WriteHeader(http.StatusAccepted)
 }
 
@@ -421,15 +438,37 @@ func (h *SchedulesHandler) runAll(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "failed to load schedules", http.StatusInternalServerError)
 		return
 	}
-	go func() {
+	h.runAllMu.Lock()
+	if h.runAllActive == nil {
+		h.runAllActive = map[int64]bool{}
+	}
+	if h.runAllActive[user.ID] {
+		h.runAllMu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	h.runAllActive[user.ID] = true
+	h.runAllMu.Unlock()
+
+	goRecover("run all schedules", func() {
+		defer func() {
+			h.runAllMu.Lock()
+			delete(h.runAllActive, user.ID)
+			h.runAllMu.Unlock()
+		}()
 		sem := make(chan struct{}, runAllConcurrency)
+		var wg sync.WaitGroup
 		for _, s := range schedules {
 			sem <- struct{}{}
-			go func(s db.Schedule) {
+			wg.Add(1)
+			sched := s
+			goRecover("run schedule", func() {
+				defer wg.Done()
 				defer func() { <-sem }()
-				h.runScheduleWithNotification(s)
-			}(s)
+				h.runScheduleWithNotification(sched)
+			})
 		}
-	}()
+		wg.Wait()
+	})
 	w.WriteHeader(http.StatusAccepted)
 }

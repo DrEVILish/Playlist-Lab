@@ -281,10 +281,9 @@ type cacheEntry[T any] struct {
 }
 
 const (
-	searchCacheTTL    = 5 * time.Minute
-	maxCacheEntries   = 500
-	maxArtistCatalog  = 3000
-	maxPlaylistTracks = 10000
+	searchCacheTTL   = 5 * time.Minute
+	maxCacheEntries  = 500
+	maxArtistCatalog = 3000
 )
 
 func NewClient(serverURL, token, clientID, product string) *Client {

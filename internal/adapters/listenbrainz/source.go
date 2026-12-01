@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"time"
 
@@ -47,7 +48,11 @@ func extractMBID(urlOrMBID string) string {
 func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID int64) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
 	mbid := extractMBID(playlistURLOrID)
 
-	resp, err := s.httpClient.Get(apiBase + "/1/playlist/" + mbid)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiBase+"/1/playlist/"+url.PathEscape(mbid), nil)
+	if err != nil {
+		return adapters.PlaylistInfo{}, nil, err
+	}
+	resp, err := s.httpClient.Do(req)
 	if err != nil {
 		return adapters.PlaylistInfo{}, nil, err
 	}

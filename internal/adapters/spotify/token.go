@@ -21,7 +21,10 @@ import (
 	"github.com/drevilish/playlist-lab/internal/db"
 )
 
-var ErrNotConnected = errors.New("not connected to Spotify. Please authenticate first")
+var (
+	ErrNotConnected       = errors.New("not connected to Spotify. Please authenticate first")
+	errDecryptCredentials = errors.New("failed to decrypt Spotify credentials")
+)
 
 type tokenResponse struct {
 	AccessToken  string `json:"access_token"`
@@ -40,11 +43,11 @@ func getCredentials(sqlDB *sql.DB, secret string, userID int64) (clientID, clien
 	}
 	clientID, err = crypto.Decrypt(creds.ClientID, secret)
 	if err != nil {
-		return "", "", fmt.Errorf("failed to decrypt Spotify client ID: %w", err)
+		return "", "", fmt.Errorf("%w (client ID): %v", errDecryptCredentials, err)
 	}
 	clientSecret, err = crypto.Decrypt(creds.ClientSecret, secret)
 	if err != nil {
-		return "", "", fmt.Errorf("failed to decrypt Spotify client secret: %w", err)
+		return "", "", fmt.Errorf("%w (client secret): %v", errDecryptCredentials, err)
 	}
 	return clientID, clientSecret, nil
 }
@@ -119,7 +122,9 @@ func GetToken(ctx context.Context, sqlDB *sql.DB, secret string, userID int64) (
 func refreshToken(ctx context.Context, sqlDB *sql.DB, secret string, userID int64, encryptedRefreshToken string) (string, error) {
 	clientID, clientSecret, err := getCredentials(sqlDB, secret, userID)
 	if err != nil {
-		_ = db.ClearSpotifyCredentials(sqlDB, userID)
+		if errors.Is(err, errDecryptCredentials) {
+			_ = db.ClearSpotifyCredentials(sqlDB, userID)
+		}
 		return "", err
 	}
 
@@ -153,31 +158,21 @@ func refreshToken(ctx context.Context, sqlDB *sql.DB, secret string, userID int6
 	return tokens.AccessToken, nil
 }
 
-// clientCredentialsCache ports getSpotifyClientCredentialsToken's
-// module-level cache (spotify-auth.ts) - one app-wide Client Credentials
-// token shared across all users/goroutines, not per-user.
-var clientCredentialsCache struct {
-	mu        sync.Mutex
+type cachedClientToken struct {
 	token     string
 	expiresAt time.Time
 }
 
-// GetClientCredentialsToken returns an app-wide Spotify access token via the
-// Client Credentials grant (no user OAuth - reads only public catalog/chart
-// data). Ports getSpotifyClientCredentialsToken: try the user's own stored
-// Client ID/Secret first (getCredentials, same as the OAuth path), then fall
-// back to the server-wide appClientID/appClientSecret (config.SpotifyClientID/
-// Secret). Returns ("", nil) - not an error - if neither is configured,
-// matching the original's "no credentials available" no-op.
-func GetClientCredentialsToken(ctx context.Context, sqlDB *sql.DB, secret string, userID int64, appClientID, appClientSecret string) (string, error) {
-	clientCredentialsCache.mu.Lock()
-	if clientCredentialsCache.token != "" && time.Now().Add(60*time.Second).Before(clientCredentialsCache.expiresAt) {
-		token := clientCredentialsCache.token
-		clientCredentialsCache.mu.Unlock()
-		return token, nil
-	}
-	clientCredentialsCache.mu.Unlock()
+// clientCredentialsCache caches Client Credentials tokens keyed by clientID so
+// users with their own Spotify app credentials do not share another user's token.
+var clientCredentialsCache struct {
+	mu         sync.Mutex
+	byClientID map[string]cachedClientToken
+}
 
+// GetClientCredentialsToken returns a Spotify access token via the Client
+// Credentials grant (no user OAuth - reads only public catalog/chart data).
+func GetClientCredentialsToken(ctx context.Context, sqlDB *sql.DB, secret string, userID int64, appClientID, appClientSecret string) (string, error) {
 	clientID, clientSecret := appClientID, appClientSecret
 	if userID != 0 {
 		if uID, uSecret, err := getCredentials(sqlDB, secret, userID); err == nil {
@@ -188,6 +183,13 @@ func GetClientCredentialsToken(ctx context.Context, sqlDB *sql.DB, secret string
 		return "", nil
 	}
 
+	clientCredentialsCache.mu.Lock()
+	if cached, ok := clientCredentialsCache.byClientID[clientID]; ok && cached.token != "" && time.Now().Add(60*time.Second).Before(cached.expiresAt) {
+		clientCredentialsCache.mu.Unlock()
+		return cached.token, nil
+	}
+	clientCredentialsCache.mu.Unlock()
+
 	form := url.Values{"grant_type": {"client_credentials"}}
 	tokens, err := requestToken(ctx, clientID, clientSecret, form)
 	if err != nil {
@@ -195,12 +197,19 @@ func GetClientCredentialsToken(ctx context.Context, sqlDB *sql.DB, secret string
 	}
 
 	clientCredentialsCache.mu.Lock()
-	clientCredentialsCache.token = tokens.AccessToken
-	clientCredentialsCache.expiresAt = time.Now().Add(time.Duration(tokens.ExpiresIn) * time.Second)
+	if clientCredentialsCache.byClientID == nil {
+		clientCredentialsCache.byClientID = map[string]cachedClientToken{}
+	}
+	clientCredentialsCache.byClientID[clientID] = cachedClientToken{
+		token:     tokens.AccessToken,
+		expiresAt: time.Now().Add(time.Duration(tokens.ExpiresIn) * time.Second),
+	}
 	clientCredentialsCache.mu.Unlock()
 
 	return tokens.AccessToken, nil
 }
+
+var spotifyHTTPClient = &http.Client{Timeout: 15 * time.Second}
 
 func requestToken(ctx context.Context, clientID, clientSecret string, form url.Values) (*tokenResponse, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://accounts.spotify.com/api/token", strings.NewReader(form.Encode()))
@@ -210,7 +219,7 @@ func requestToken(ctx context.Context, clientID, clientSecret string, form url.V
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(clientID+":"+clientSecret)))
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := spotifyHTTPClient.Do(req)
 	if err != nil {
 		return nil, err
 	}

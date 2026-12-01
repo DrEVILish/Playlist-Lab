@@ -466,6 +466,7 @@ func (s *Service) GenerateCustomMix(serverURL, plexToken, libraryID string, sett
 			processed += len(batch)
 			emit(progress, "fetching_artists", fmt.Sprintf("Processed %d/%d artists...", processed, len(settings.ArtistNames)), 10+int(float64(processed)/float64(len(settings.ArtistNames))*70))
 		}
+		tracks = applyClientSideFilters(tracks, settings)
 
 	case usePopularOptimization:
 		emit(progress, "fetching_artists", "Fetching popular artists from Last.fm...", 10)
@@ -624,17 +625,29 @@ func (s *Service) GenerateCustomMix(serverURL, plexToken, libraryID string, sett
 					artistKeys[t.GrandparentRatingKey] = true
 				}
 			}
+			keys := make([]string, 0, len(artistKeys))
+			for artistKey := range artistKeys {
+				keys = append(keys, artistKey)
+			}
 			popularArtists := map[string]bool{}
 			checked := 0
-			for artistKey := range artistKeys {
-				details, err := p.GetArtistDetails(artistKey)
-				if err == nil && details != nil && details.RatingCount > 0 {
-					popularArtists[artistKey] = true
+			for i := 0; i < len(keys); i += plexLookupBatchSize {
+				end := i + plexLookupBatchSize
+				if end > len(keys) {
+					end = len(keys)
 				}
-				checked++
-				if checked%10 == 0 {
-					emit(progress, "filtering_artists", fmt.Sprintf("Checked %d/%d artists for Last.fm data...", checked, len(artistKeys)), 75+int(float64(checked)/float64(len(artistKeys))*10))
+				batch := keys[i:end]
+				results := mapBatched(batch, plexLookupBatchSize, func(artistKey string) bool {
+					details, err := p.GetArtistDetails(artistKey)
+					return err == nil && details != nil && details.RatingCount > 0
+				})
+				for j, ok := range results {
+					if ok {
+						popularArtists[batch[j]] = true
+					}
 				}
+				checked += len(batch)
+				emit(progress, "filtering_artists", fmt.Sprintf("Checked %d/%d artists for Last.fm data...", checked, len(keys)), 75+int(float64(checked)/float64(len(keys))*10))
 			}
 			tracks = filterTracks(tracks, func(t plex.Track) bool {
 				return t.GrandparentRatingKey != "" && popularArtists[t.GrandparentRatingKey]

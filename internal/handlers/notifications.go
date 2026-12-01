@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"bufio"
 	"bytes"
 	"fmt"
 	"net/http"
@@ -157,9 +156,8 @@ func (h *NotificationsHandler) renderFragment(userID int64) string {
 // extension's own console.warn for "sse-swap is removed in htmx 4" for the
 // upstream migration guidance this follows.
 func writeSSEEvent(w http.ResponseWriter, data string) {
-	scanner := bufio.NewScanner(strings.NewReader(data))
-	for scanner.Scan() {
-		fmt.Fprintf(w, "data: %s\n", scanner.Text())
+	for _, line := range strings.Split(strings.TrimSuffix(data, "\n"), "\n") {
+		fmt.Fprintf(w, "data: %s\n", strings.TrimSuffix(line, "\r"))
 	}
 	fmt.Fprint(w, "\n")
 }

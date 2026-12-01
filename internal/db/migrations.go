@@ -115,11 +115,20 @@ func runMigrations(sqlDB *sql.DB) error {
 	// real rows ever existed under the old shape - Collections' external-
 	// list builder had zero real-world use before the rename) - drop and
 	// recreate rather than coercing data that was never real.
-	if hasOld, err := hasColumn(sqlDB, "missing_collection_items", "tmdb_id"); err == nil && hasOld {
-		if _, err := sqlDB.Exec(`DROP TABLE missing_collection_items`); err != nil {
+	hasOld, err := hasColumn(sqlDB, "missing_collection_items", "tmdb_id")
+	if err != nil {
+		return fmt.Errorf("checking missing_collection_items schema: %w", err)
+	}
+	if hasOld {
+		tx, err := sqlDB.Begin()
+		if err != nil {
+			return fmt.Errorf("starting missing_collection_items migration: %w", err)
+		}
+		defer tx.Rollback()
+		if _, err := tx.Exec(`DROP TABLE missing_collection_items`); err != nil {
 			return fmt.Errorf("dropping old-shape missing_collection_items: %w", err)
 		}
-		if _, err := sqlDB.Exec(`
+		if _, err := tx.Exec(`
 			CREATE TABLE missing_collection_items (
 				id INTEGER PRIMARY KEY AUTOINCREMENT,
 				collection_id INTEGER NOT NULL,
@@ -136,8 +145,11 @@ func runMigrations(sqlDB *sql.DB) error {
 		`); err != nil {
 			return fmt.Errorf("recreating missing_collection_items: %w", err)
 		}
-		if _, err := sqlDB.Exec(`CREATE INDEX IF NOT EXISTS idx_missing_collection_items_user_id ON missing_collection_items(user_id)`); err != nil {
+		if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS idx_missing_collection_items_user_id ON missing_collection_items(user_id)`); err != nil {
 			return fmt.Errorf("recreating idx_missing_collection_items_user_id: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("committing missing_collection_items migration: %w", err)
 		}
 	}
 	return nil

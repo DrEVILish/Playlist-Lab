@@ -87,19 +87,21 @@ func geminiGenerate(ctx context.Context, apiKey, prompt string, temperature floa
 		Contents:         []geminiContent{{Parts: []geminiPart{{Text: prompt}}}},
 		GenerationConfig: &geminiGenCfg{Temperature: temperature, MaxOutputTokens: maxTokens},
 	})
-	url := fmt.Sprintf("%s/models/%s:generateContent?key=%s", geminiAPIBase, geminiModel, apiKey)
+	url := fmt.Sprintf("%s/models/%s:generateContent", geminiAPIBase, geminiModel)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-goog-api-key", apiKey)
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
+	const maxAIResponseBytes = 2 << 20
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxAIResponseBytes))
 
 	if resp.StatusCode == 400 || resp.StatusCode == 401 || resp.StatusCode == 403 {
 		return "", &AuthError{Status: resp.StatusCode, Body: string(respBody)}
@@ -193,7 +195,8 @@ func grokChat(ctx context.Context, apiKey, content string, temperature float64, 
 		return "", err
 	}
 	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
+	const maxAIResponseBytes = 2 << 20
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxAIResponseBytes))
 
 	if resp.StatusCode == 400 || resp.StatusCode == 401 || resp.StatusCode == 403 {
 		return "", &AuthError{Status: resp.StatusCode, Body: string(respBody)}

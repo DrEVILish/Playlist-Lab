@@ -288,12 +288,14 @@ func (s *Service) FindBestMatches(title, artist string, settings matching.Settin
 	return scored, nil
 }
 
+var deezerPublicHTTP = &http.Client{Timeout: 15 * time.Second}
+
 // getAlbumTrackCount reads Deezer's own public catalogue API (no auth, same
 // one deemix reads metadata from) to check whether a match's release is a
 // real multi-track album/EP. Returns (0, false) on any failure so the
 // caller falls back to downloading just the matched track.
 func (s *Service) getAlbumTrackCount(albumID int) (int, bool) {
-	resp, err := http.Get(fmt.Sprintf("https://api.deezer.com/album/%d", albumID))
+	resp, err := deezerPublicHTTP.Get(fmt.Sprintf("https://api.deezer.com/album/%d", albumID))
 	if err != nil {
 		slog.Warn("[Deemix] Failed to fetch album track count, downloading matched track only", "albumId", albumID, "error", err)
 		return 0, false

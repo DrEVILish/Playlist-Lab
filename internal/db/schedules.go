@@ -385,3 +385,13 @@ func nullIfZero(v int64) any {
 	}
 	return v
 }
+
+// DeleteOldScheduleExecutions prunes schedule execution history older than maxAgeDays.
+func DeleteOldScheduleExecutions(sqlDB *sql.DB, maxAgeDays int) (int64, error) {
+	cutoff := time.Now().AddDate(0, 0, -maxAgeDays).Unix()
+	res, err := sqlDB.Exec("DELETE FROM schedule_executions WHERE started_at < ?", cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}

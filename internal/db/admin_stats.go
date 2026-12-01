@@ -31,7 +31,7 @@ func dailyCounts(sqlDB *sql.DB, table, timeCol string, millis bool, days int) ([
 	}
 
 	rows, err := sqlDB.Query(
-		`SELECT date(`+timeCol+`/`+divisor+`, 'unixepoch') as day, COUNT(*)
+		`SELECT date(`+timeCol+`/`+divisor+`, 'unixepoch', 'localtime') as day, COUNT(*)
 		 FROM `+table+` WHERE `+timeCol+` >= ? GROUP BY day`,
 		since,
 	)
@@ -112,7 +112,7 @@ func GetScheduleExecutionTrend(sqlDB *sql.DB, days int) ([]ScheduleExecutionTren
 	startOfDay := dayBucketStart(days)
 
 	rows, err := sqlDB.Query(
-		`SELECT date(started_at, 'unixepoch') as day, status, COUNT(*)
+		`SELECT date(started_at, 'unixepoch', 'localtime') as day, status, COUNT(*)
 		 FROM schedule_executions WHERE started_at >= ? GROUP BY day, status`,
 		startOfDay.Unix(),
 	)

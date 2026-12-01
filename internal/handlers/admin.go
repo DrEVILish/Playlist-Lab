@@ -185,15 +185,22 @@ func sparklinePoints(series []db.DayCount) string {
 // polylinePoints scales a series of non-negative counts into "x,y x,y ..."
 // SVG polyline points within width x height, oldest point at x=0.
 func polylinePoints(counts []int, width, height float64) string {
+	maxVal := 1
+	for _, c := range counts {
+		if c > maxVal {
+			maxVal = c
+		}
+	}
+	return polylinePointsScaled(counts, maxVal, width, height)
+}
+
+func polylinePointsScaled(counts []int, maxVal int, width, height float64) string {
 	n := len(counts)
 	if n == 0 {
 		return ""
 	}
-	max := 1
-	for _, c := range counts {
-		if c > max {
-			max = c
-		}
+	if maxVal < 1 {
+		maxVal = 1
 	}
 	pts := make([]string, n)
 	for i, c := range counts {
@@ -201,7 +208,7 @@ func polylinePoints(counts []int, width, height float64) string {
 		if n > 1 {
 			x = float64(i) / float64(n-1) * width
 		}
-		y := height - (float64(c)/float64(max))*height
+		y := height - (float64(c)/float64(maxVal))*height
 		pts[i] = fmt.Sprintf("%.1f,%.1f", x, y)
 	}
 	return strings.Join(pts, " ")
@@ -248,8 +255,8 @@ func buildScheduleTrendChart(trend []db.ScheduleExecutionTrend) trendChartData {
 	}
 
 	data := trendChartData{
-		SucceededPoints: polylinePoints(succeeded, trendChartWidth, trendPlotHeight),
-		FailedPoints:    polylinePoints(failed, trendChartWidth, trendPlotHeight),
+		SucceededPoints: polylinePointsScaled(succeeded, max, trendChartWidth, trendPlotHeight),
+		FailedPoints:    polylinePointsScaled(failed, max, trendChartWidth, trendPlotHeight),
 		Max:             max,
 		HalfY:           trendPlotHeight / 2,
 		LabelY:          trendPlotHeight + 18,

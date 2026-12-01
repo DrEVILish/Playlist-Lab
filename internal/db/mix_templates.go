@@ -86,22 +86,28 @@ type MixTemplateUpdate struct {
 }
 
 func UpdateMixTemplate(sqlDB *sql.DB, id int64, update MixTemplateUpdate) error {
+	tx, err := sqlDB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := time.Now().Unix()
 	if update.Name != nil {
-		if _, err := sqlDB.Exec("UPDATE mix_templates SET name = ?, updated_at = ? WHERE id = ?", *update.Name, time.Now().Unix(), id); err != nil {
+		if _, err := tx.Exec("UPDATE mix_templates SET name = ?, updated_at = ? WHERE id = ?", *update.Name, now, id); err != nil {
 			return err
 		}
 	}
 	if update.Description != nil {
-		if _, err := sqlDB.Exec("UPDATE mix_templates SET description = ?, updated_at = ? WHERE id = ?", nullIfEmpty(*update.Description), time.Now().Unix(), id); err != nil {
+		if _, err := tx.Exec("UPDATE mix_templates SET description = ?, updated_at = ? WHERE id = ?", nullIfEmpty(*update.Description), now, id); err != nil {
 			return err
 		}
 	}
 	if update.Configuration != nil {
-		if _, err := sqlDB.Exec("UPDATE mix_templates SET configuration = ?, updated_at = ? WHERE id = ?", *update.Configuration, time.Now().Unix(), id); err != nil {
+		if _, err := tx.Exec("UPDATE mix_templates SET configuration = ?, updated_at = ? WHERE id = ?", *update.Configuration, now, id); err != nil {
 			return err
 		}
 	}
-	return nil
+	return tx.Commit()
 }
 
 func DeleteMixTemplate(sqlDB *sql.DB, id int64) error {

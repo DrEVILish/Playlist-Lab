@@ -71,7 +71,31 @@ func (t *Target) getValidAccessToken(userID int64) (string, error) {
 	return GetValidAccessToken(t.DB, t.Secret, t.OAuthConfig(), userID)
 }
 
+var ytRefreshLocks struct {
+	mu   sync.Mutex
+	byID map[int64]*sync.Mutex
+}
+
+func ytRefreshLockFor(userID int64) *sync.Mutex {
+	ytRefreshLocks.mu.Lock()
+	defer ytRefreshLocks.mu.Unlock()
+	if ytRefreshLocks.byID == nil {
+		ytRefreshLocks.byID = map[int64]*sync.Mutex{}
+	}
+	m, ok := ytRefreshLocks.byID[userID]
+	if !ok {
+		m = &sync.Mutex{}
+		ytRefreshLocks.byID[userID] = m
+	}
+	return m
+}
+
 func GetValidAccessToken(sqlDB *sql.DB, secret string, oauth OAuthConfig, userID int64) (string, error) {
+	const expiryBuffer = 5 * time.Minute
+	isExpired := func(conn *db.OAuthConnection) bool {
+		return !conn.TokenExpiresAt.Valid || time.UnixMilli(conn.TokenExpiresAt.Int64).Before(time.Now().Add(expiryBuffer))
+	}
+
 	conn, err := db.GetOAuthConnection(sqlDB, userID, ServiceName)
 	if err != nil {
 		return "", err
@@ -79,14 +103,23 @@ func GetValidAccessToken(sqlDB *sql.DB, secret string, oauth OAuthConfig, userID
 	if conn == nil {
 		return "", fmt.Errorf("not connected to YouTube. Please authenticate first")
 	}
-
-	const expiryBuffer = 5 * time.Minute
-	isExpired := !conn.TokenExpiresAt.Valid || time.UnixMilli(conn.TokenExpiresAt.Int64).Before(time.Now().Add(expiryBuffer))
-
-	if !isExpired {
+	if !isExpired(conn) || !conn.RefreshToken.Valid || conn.RefreshToken.String == "" {
 		return crypto.Decrypt(conn.AccessToken, secret)
 	}
-	if !conn.RefreshToken.Valid || conn.RefreshToken.String == "" {
+
+	lock := ytRefreshLockFor(userID)
+	lock.Lock()
+	defer lock.Unlock()
+
+	// Re-read under lock in case another goroutine already refreshed.
+	conn, err = db.GetOAuthConnection(sqlDB, userID, ServiceName)
+	if err != nil {
+		return "", err
+	}
+	if conn == nil {
+		return "", fmt.Errorf("not connected to YouTube. Please authenticate first")
+	}
+	if !isExpired(conn) || !conn.RefreshToken.Valid || conn.RefreshToken.String == "" {
 		return crypto.Decrypt(conn.AccessToken, secret)
 	}
 
@@ -168,11 +201,11 @@ func similarity(a, b string) float64 {
 		return strings.TrimSpace(sb.String())
 	}
 	na, nb := normalize(a), normalize(b)
-	if na == nb {
-		return 100
-	}
 	if na == "" || nb == "" {
 		return 0
+	}
+	if na == nb {
+		return 100
 	}
 
 	wordsA, wordsB := strings.Fields(na), strings.Fields(nb)

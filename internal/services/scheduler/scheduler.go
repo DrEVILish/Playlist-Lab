@@ -96,19 +96,26 @@ func NextRun(s db.Schedule, now time.Time) (time.Time, bool) {
 	}
 
 	lastAt := time.Unix(last.Int64, 0).In(now.Location())
-	// A manual run before the scheduled hour leaves that day's slot available.
-	if lastAt.Before(withClock(lastAt)) {
+	// A manual run before the scheduled hour leaves that day's daily slot available.
+	if days == 1 && lastAt.Before(withClock(lastAt)) {
 		lastAt = lastAt.AddDate(0, 0, -1)
 	}
 	next := withClock(lastAt.AddDate(0, 0, days))
 	if months > 0 {
-		month := time.Date(lastAt.Year(), lastAt.Month()+time.Month(months), 1, 0, 0, 0, 0, now.Location())
-		monthEnd := month.AddDate(0, 1, -1)
 		day := lastAt.Day()
 		if startErr == nil {
 			day = start.Day()
 		}
-		next = withClock(month.AddDate(0, 0, min(day, monthEnd.Day())-1))
+		thisMonth := time.Date(lastAt.Year(), lastAt.Month(), 1, 0, 0, 0, 0, now.Location())
+		thisMonthEnd := thisMonth.AddDate(0, 1, -1)
+		candidate := withClock(thisMonth.AddDate(0, 0, min(day, thisMonthEnd.Day())-1))
+		if candidate.After(lastAt) {
+			next = candidate
+		} else {
+			month := time.Date(lastAt.Year(), lastAt.Month()+time.Month(months), 1, 0, 0, 0, 0, now.Location())
+			monthEnd := month.AddDate(0, 1, -1)
+			next = withClock(month.AddDate(0, 0, min(day, monthEnd.Day())-1))
+		}
 	}
 	if startErr == nil && next.Before(withClock(start)) {
 		next = withClock(start)
@@ -179,6 +186,8 @@ func run(d Deps, s db.Schedule, dueOnly bool) (bool, error) {
 	key := taskKey{d.DB, "schedule", s.ID}
 	if s.PlaylistID.Valid {
 		key = taskKey{d.DB, "playlist", s.PlaylistID.Int64}
+	} else if s.CollectionID.Valid {
+		key = taskKey{d.DB, "collection", s.CollectionID.Int64}
 	}
 	if _, running := runningTasks.LoadOrStore(key, struct{}{}); running {
 		if dueOnly {
@@ -943,6 +952,9 @@ func diffCollectionMembership(current []plex.Track, targetKeys []string, syncMod
 	}
 	targetSet := make(map[string]bool, len(targetKeys))
 	for _, key := range targetKeys {
+		if targetSet[key] {
+			continue
+		}
 		targetSet[key] = true
 		if !currentSet[key] {
 			toAdd = append(toAdd, key)

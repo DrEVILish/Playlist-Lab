@@ -63,16 +63,6 @@ type PlaylistLister interface {
 	ListPlaylists(ctx context.Context, userID int64) ([]PlaylistInfo, error)
 }
 
-type PlaylistSearcher interface {
-	SearchPlaylists(ctx context.Context, query string, userID int64) ([]PlaylistInfo, error)
-}
-
-type UnauthenticatedSource interface {
-	SearchPlaylistsUnauthenticated(ctx context.Context, query string) ([]PlaylistInfo, error)
-	FetchUserPlaylistsUnauthenticated(ctx context.Context, userID string) ([]PlaylistInfo, error)
-	FetchTracksUnauthenticated(ctx context.Context, playlistID string) (PlaylistInfo, []TrackInfo, error)
-}
-
 // TargetAdapter is a platform a playlist can be exported/matched to.
 type TargetAdapter interface {
 	Meta() ServiceMeta

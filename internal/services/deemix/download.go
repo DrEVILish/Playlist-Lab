@@ -210,8 +210,9 @@ func fetchImageBytes(url string) []byte {
 	if resp.StatusCode >= 400 {
 		return nil
 	}
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
+	const maxArtworkBytes = 10 << 20
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxArtworkBytes+1))
+	if err != nil || len(data) > maxArtworkBytes {
 		return nil
 	}
 	return data
@@ -321,6 +322,9 @@ func (s *Service) downloadOneTrack(track gwTrack, bitrate string, settings Setti
 	album := loadAlbum(track)
 	meta := s.buildTrackMeta(track, settings, album)
 	dest := trackFilePath(settings, meta, extForFormat(usedFormat), albumTrack)
+	if !withinDir(settings.DownloadLocation, dest) {
+		return "", fmt.Errorf("refusing to write track outside download location: %s", dest)
+	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return "", fmt.Errorf("creating download directory: %w", err)
 	}
@@ -432,6 +436,12 @@ func (s *Service) runTrackDownload(uuid string, track gwTrack, bitrate string) {
 	}
 
 	report("downloading", 0, "")
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("[Deemix] download worker panicked", "uuid", uuid, "title", title, "panic", r)
+			report("failed", 0, fmt.Sprintf("internal error: %v", r))
+		}
+	}()
 	settings := s.Settings()
 	_, err := s.downloadOneTrack(track, bitrate, settings, false, s.albumAssetsFor(settings), func(read, total int64) {
 		pct := 0
@@ -495,6 +505,15 @@ func (s *Service) runAlbumDownload(uuid string, tracks []gwTrack, bitrate string
 		go func(track gwTrack) {
 			defer wg.Done()
 			defer func() { <-sem }()
+			defer func() {
+				if r := recover(); r != nil {
+					slog.Error("[Deemix] album track worker panicked", "uuid", uuid, "track", track.SNG_TITLE, "panic", r)
+					mu.Lock()
+					failed++
+					mu.Unlock()
+					report()
+				}
+			}()
 			if _, err := s.downloadOneTrack(track, bitrate, settings, true, loadAlbum, nil); err != nil {
 				if settings.LogErrors {
 					slog.Warn("[Deemix] album track failed", "uuid", uuid, "track", track.SNG_TITLE, "error", err)

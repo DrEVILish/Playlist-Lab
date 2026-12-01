@@ -79,6 +79,7 @@ func (q *Queue) processQueue() {
 			return
 		}
 		j := q.queued[0]
+		q.queued[0] = job{}
 		q.queued = q.queued[1:]
 		q.active++
 		processing := "Processing..."

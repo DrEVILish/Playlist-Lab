@@ -88,8 +88,10 @@ func (e *TokenError) Unwrap() error { return e.Err }
 // refresh token itself is bad) rather than merely being unavailable.
 func (e *TokenError) Permanent() bool { return e.StatusCode >= 400 && e.StatusCode < 500 }
 
+var oauthHTTPClient = &http.Client{Timeout: 15 * time.Second}
+
 func (c OAuthConfig) requestToken(form url.Values) (*GoogleTokens, error) {
-	resp, err := http.PostForm(tokenURL, form)
+	resp, err := oauthHTTPClient.PostForm(tokenURL, form)
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +122,7 @@ func (c OAuthConfig) Revoke(accessToken string) {
 	// Best-effort, matching the Node service: a failed revoke (token already
 	// invalid) is logged there and swallowed here too - the DB row is
 	// deleted regardless.
-	resp, err := http.PostForm(revokeURL, url.Values{"token": {accessToken}})
+	resp, err := oauthHTTPClient.PostForm(revokeURL, url.Values{"token": {accessToken}})
 	if err == nil {
 		resp.Body.Close()
 	}

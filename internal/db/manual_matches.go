@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"strings"
 	"time"
 )
 
@@ -101,10 +102,52 @@ func RecordManualMatches(sqlDB *sql.DB, userID int64, matches []ManualMatchInput
 	}
 	defer tx.Rollback()
 
+	type matchKey struct{ title, artist, album string }
+	norm := func(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+
+	existing := make(map[matchKey]int64)
+	rows, err := tx.Query(
+		`SELECT id, LOWER(TRIM(title)), LOWER(TRIM(artist)), LOWER(TRIM(COALESCE(album, '')))
+		 FROM manual_matches WHERE user_id = ?`,
+		userID,
+	)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var id int64
+		var k matchKey
+		if err := rows.Scan(&id, &k.title, &k.artist, &k.album); err != nil {
+			rows.Close()
+			return err
+		}
+		existing[k] = id
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
 	now := time.Now().Unix()
 	for _, m := range matches {
-		if err := recordManualMatchTx(tx, userID, m.Title, m.Artist, m.Album, m.PlexRatingKey, now); err != nil {
+		k := matchKey{title: norm(m.Title), artist: norm(m.Artist), album: norm(m.Album)}
+		if existingID, ok := existing[k]; ok {
+			if _, err := tx.Exec("UPDATE manual_matches SET plex_rating_key = ?, updated_at = ? WHERE id = ?", m.PlexRatingKey, now, existingID); err != nil {
+				return err
+			}
+			continue
+		}
+		res, err := tx.Exec(
+			`INSERT INTO manual_matches (user_id, title, artist, album, plex_rating_key, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			userID, m.Title, m.Artist, nullIfEmpty(m.Album), m.PlexRatingKey, now, now,
+		)
+		if err != nil {
 			return err
+		}
+		if id, err := res.LastInsertId(); err == nil {
+			existing[k] = id
 		}
 	}
 	return tx.Commit()

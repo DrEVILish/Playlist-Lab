@@ -74,3 +74,22 @@ func TestUsingDefaultSessionSecret(t *testing.T) {
 		t.Errorf("with SESSION_SECRET set: got %v, want false", got)
 	}
 }
+
+func TestCookieSecureDefaultsToProduction(t *testing.T) {
+	t.Setenv("COOKIE_SECURE", "")
+	t.Setenv("NODE_ENV", "production")
+	if !Load().CookieSecure {
+		t.Fatalf("CookieSecure in production with COOKIE_SECURE unset = false, want true")
+	}
+
+	t.Setenv("COOKIE_SECURE", "false")
+	if Load().CookieSecure {
+		t.Fatalf("CookieSecure with explicit COOKIE_SECURE=false = true, want false")
+	}
+
+	t.Setenv("COOKIE_SECURE", "")
+	t.Setenv("NODE_ENV", "development")
+	if Load().CookieSecure {
+		t.Fatalf("CookieSecure in development with COOKIE_SECURE unset = true, want false")
+	}
+}

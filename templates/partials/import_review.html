@@ -121,10 +121,11 @@
 
   list.addEventListener('mousedown', (e) => {
     const handle = e.target.closest('.track-drag-handle');
-    if (handle) handle.closest('.review-track-item').draggable = true;
-  });
-  document.addEventListener('mouseup', () => {
-    list.querySelectorAll('.review-track-item[draggable="true"]').forEach((row) => { row.draggable = false; });
+    if (!handle) return;
+    handle.closest('.review-track-item').draggable = true;
+    document.addEventListener('mouseup', () => {
+      list.querySelectorAll('.review-track-item[draggable="true"]').forEach((row) => { row.draggable = false; });
+    }, { once: true });
   });
   wireDragReorder(list, '.review-track-item', persistMove);
 

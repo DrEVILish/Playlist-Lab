@@ -66,6 +66,7 @@ func scanUser(row *sql.Row) (*User, error) {
 	if err != nil {
 		return nil, err
 	}
+	u.PlexToken = decryptSecret(u.PlexToken)
 	return &u, nil
 }
 
@@ -107,11 +108,15 @@ func CreateLoginUser(sqlDB *sql.DB, plexUserID, username, token, thumb string) (
 func insertUser(conn interface {
 	Exec(string, ...any) (sql.Result, error)
 }, plexUserID, username, token, thumb string, enabled bool) (int64, error) {
+	storedToken, err := encryptSecret(token)
+	if err != nil {
+		return 0, err
+	}
 	now := time.Now().UnixMilli()
 	res, err := conn.Exec(
 		`INSERT INTO users (plex_user_id, plex_username, plex_token, plex_thumb, created_at, last_login, is_enabled)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		plexUserID, username, token, thumb, now, now, enabled,
+		plexUserID, username, storedToken, thumb, now, now, enabled,
 	)
 	if err != nil {
 		return 0, err
@@ -125,7 +130,11 @@ func UpdateUserLogin(sqlDB *sql.DB, userID int64) error {
 }
 
 func UpdateUserToken(sqlDB *sql.DB, userID int64, token string) error {
-	_, err := sqlDB.Exec("UPDATE users SET plex_token = ? WHERE id = ?", token, userID)
+	storedToken, err := encryptSecret(token)
+	if err != nil {
+		return err
+	}
+	_, err = sqlDB.Exec("UPDATE users SET plex_token = ? WHERE id = ?", storedToken, userID)
 	return err
 }
 
