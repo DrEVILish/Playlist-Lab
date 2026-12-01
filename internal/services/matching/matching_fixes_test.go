@@ -86,7 +86,7 @@ func TestMusicBrainzLiveCheckerPenalizesUnmarkedLiveTrack(t *testing.T) {
 		Title:            "Comfortably Numb",
 		GrandparentTitle: "Pink Floyd",
 		ParentTitle:      "Pulse",
-		GUID:             "mbid://live-mbid-1",
+		PrimaryGuid:      "mbid://live-mbid-1",
 	}
 	scored := ScorePlexCandidate("Comfortably Numb", "Pink Floyd", unmarkedLive, settings)
 	if scored.Score >= 80 {

@@ -110,10 +110,10 @@ func (t Track) MusicBrainzRecordingID() string {
 		}
 		return strings.TrimSpace(rest)
 	}
-	if id := extract(t.GUID); id != "" {
+	if id := extract(t.PrimaryGuid); id != "" {
 		return id
 	}
-	for _, g := range t.Guids {
+	for _, g := range t.Guid {
 		if id := extract(g.ID); id != "" {
 			return id
 		}
@@ -149,10 +149,6 @@ type Track struct {
 	Year                 int     `json:"year"`
 	ParentYear           int     `json:"parentYear"`
 	Key                  string  `json:"key"`
-	GUID                 string  `json:"guid"`
-	Guids                []struct {
-		ID string `json:"id"`
-	} `json:"Guid"`
 	Media                []media `json:"Media"`
 
 	// Fields used by the discovery/mix-seeding queries (getRecentTracks,
