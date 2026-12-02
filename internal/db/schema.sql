@@ -463,3 +463,11 @@ CREATE TABLE IF NOT EXISTS admin_config (
   key TEXT PRIMARY KEY,
   value TEXT
 );
+
+-- MusicBrainz recording/ISRC classification cache (live-version detection).
+CREATE TABLE IF NOT EXISTS musicbrainz_cache (
+  lookup_key TEXT PRIMARY KEY,
+  is_live INTEGER NOT NULL DEFAULT 0,
+  found INTEGER NOT NULL DEFAULT 0,
+  checked_at INTEGER NOT NULL
+);

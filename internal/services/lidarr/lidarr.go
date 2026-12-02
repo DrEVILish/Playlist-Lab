@@ -18,10 +18,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/drevilish/playlist-lab/internal/db"
 	"github.com/drevilish/playlist-lab/internal/services/matching"
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
-	"github.com/drevilish/playlist-lab/internal/services/plex"
 )
 
 type Config struct {
@@ -54,14 +52,6 @@ func (s *Service) GetConfig() Config {
 	s.cfgMu.Lock()
 	defer s.cfgMu.Unlock()
 	return s.cfg
-}
-
-func (s *Service) configured() error {
-	cfg := s.GetConfig()
-	if cfg.URL == "" || cfg.APIKey == "" {
-		return fmt.Errorf("Lidarr is not configured - set LIDARR_URL and LIDARR_API_KEY")
-	}
-	return nil
 }
 
 func (s *Service) do(method, path string, query url.Values, body any, out any) error {
@@ -193,7 +183,9 @@ type Album struct {
 // match), so a search can target just that album instead of the artist's
 // whole discography.
 func (s *Service) FindAlbumForArtist(artistID int, albumTitle string) (*Album, error) {
-	if albumTitle == "" {
+	normalize := func(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+	target := normalize(albumTitle)
+	if target == "" {
 		return nil, nil
 	}
 	var albums []Album
@@ -201,8 +193,6 @@ func (s *Service) FindAlbumForArtist(artistID int, albumTitle string) (*Album, e
 	if err := s.do(http.MethodGet, "/album", q, nil, &albums); err != nil {
 		return nil, err
 	}
-	normalize := func(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
-	target := normalize(albumTitle)
 	for _, a := range albums {
 		if normalize(a.Title) == target {
 			return &a, nil
@@ -304,52 +294,21 @@ func (s *Service) TrackSearch(userID int64, notificationID string, commandID int
 }
 
 func (s *Service) reconcileDownload(userID int64, notificationID string, reconcile ReconcileContext) {
-	client := plex.NewClient(reconcile.ServerURL, reconcile.PlexToken, "", "Playlist Lab")
-
-	for attempt := 1; attempt <= reconcileMaxAttempts; attempt++ {
-		tracks, err := db.GetUserMissingTracks(s.db, userID)
-		if err != nil {
-			time.Sleep(reconcilePollInterval)
-			continue
-		}
-		var track *db.MissingTrack
-		for i := range tracks {
-			if tracks[i].ID == reconcile.MissingTrackID {
-				track = &tracks[i]
-				break
-			}
-		}
-		if track == nil {
-			status, detail, progress := notifications.StatusSuccess, "Already matched in Plex", 100
-			s.notifications.Update(userID, notificationID, notifications.Patch{Status: &status, Progress: &progress, Detail: &detail})
-			return // Resolved another way while this was searching.
-		}
-
-		detail := fmt.Sprintf("Waiting for Lidarr to grab and Plex to find it (%d/%d)", attempt, reconcileMaxAttempts)
-		s.notifications.Update(userID, notificationID, notifications.Patch{Detail: &detail})
-
-		time.Sleep(reconcilePollInterval)
-
-		settingsJSON, _ := db.GetMatchingSettingsJSON(s.db, userID)
-		settings := matching.SettingsFromJSON(settingsJSON)
-		matched, err := matching.MatchPlaylist(
-			[]matching.Track{{Title: track.Title, Artist: track.Artist, Album: track.Album.String}},
-			client, reconcile.LibraryID, settings, nil, nil, nil,
-		)
-		if err != nil {
-			slog.Warn("[Lidarr] Reconciliation attempt failed, retrying", "error", err, "missingTrackId", reconcile.MissingTrackID, "attempt", attempt)
-			continue
-		}
-		if len(matched) > 0 && matched[0].Matched && matched[0].PlexRatingKey != "" {
-			target := matching.PlaylistTarget{ServerClientID: reconcile.ServerClientID, LibraryID: reconcile.LibraryID}
-			if matching.InsertMatchedTrackIntoPlaylist(s.db, client, target, *track, matched[0].PlexRatingKey) {
-				status, detail, progress := notifications.StatusSuccess, "Downloaded and matched via Lidarr", 100
-				s.notifications.Update(userID, notificationID, notifications.Patch{Status: &status, Progress: &progress, Detail: &detail})
-				return
-			}
-		}
-	}
-
-	status, detail, progress := notifications.StatusSuccess, "Lidarr search sent - could not auto-match yet, use Retry", 100
-	s.notifications.Update(userID, notificationID, notifications.Patch{Status: &status, Progress: &progress, Detail: &detail})
+	matching.ReconcileMissingTrack(s.db, s.notifications, matching.ReconcileOptions{
+		UserID:          userID,
+		NotificationID:  notificationID,
+		MissingTrackID:  reconcile.MissingTrackID,
+		ServerURL:       reconcile.ServerURL,
+		PlexToken:       reconcile.PlexToken,
+		LibraryID:       reconcile.LibraryID,
+		ServerClientID:  reconcile.ServerClientID,
+		LogPrefix:       "[Lidarr]",
+		MaxAttempts:     reconcileMaxAttempts,
+		PollInterval:    reconcilePollInterval,
+		WaitingDetail:   func(a, m int) string { return fmt.Sprintf("Waiting for Lidarr to grab and Plex to find it (%d/%d)", a, m) },
+		AlreadyDetail:   "Already matched in Plex",
+		MatchedDetail:   "Downloaded and matched via Lidarr",
+		ExhaustedDetail: "Lidarr search sent - could not auto-match yet, use Retry",
+		ExhaustedStatus: notifications.StatusSuccess,
+	})
 }

@@ -188,3 +188,47 @@ func TestGetHomeUsersDetailed(t *testing.T) {
 		}
 	})
 }
+
+func TestGetHomeUsersDetailed_RejectsNon200AndUnexpectedShapes(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"http 500 error body", http.StatusInternalServerError, `{"errors":[{"message":"boom"}]}`},
+		{"http 403 error body", http.StatusForbidden, `{"errors":[{"message":"forbidden"}]}`},
+		{"null json", http.StatusOK, `null`},
+		{"empty object without users key", http.StatusOK, `{}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+
+			c := NewPlexClient("test-client-id", "Playlist Lab")
+			restore := SetPlexAPIBaseForTest(srv.URL, srv.URL+"/")
+			defer restore()
+
+			if users, err := c.GetHomeUsersDetailed("tok"); err == nil {
+				t.Fatalf("expected error for %s, got users=%+v", tc.name, users)
+			}
+		})
+	}
+}
+
+func TestParseFriendIDs_MalformedAndNonNumeric(t *testing.T) {
+	if _, err := parseFriendIDs(strings.NewReader(`<NotAMediaContainer/>`)); err == nil {
+		t.Fatal("expected error when <MediaContainer> is missing")
+	}
+	xmlBody := `<MediaContainer><User id="101"/><User id="not-a-number"/><User/><User id="202"/></MediaContainer>`
+	ids, err := parseFriendIDs(strings.NewReader(xmlBody))
+	if err != nil {
+		t.Fatalf("parseFriendIDs: %v", err)
+	}
+	if len(ids) != 2 || ids[0] != 101 || ids[1] != 202 {
+		t.Fatalf("ids = %v, want [101 202]", ids)
+	}
+}

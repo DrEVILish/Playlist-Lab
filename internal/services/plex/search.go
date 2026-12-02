@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // SearchTrack runs the same multi-strategy Plex track search plex.ts's
@@ -64,7 +65,7 @@ func orAll(s string) string {
 func normalizeLoose(s string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(s) {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
 			b.WriteRune(r)
 		}
 	}
@@ -96,7 +97,7 @@ func (c *Client) searchByArtistFirst(libraryID, artist, title string, strict boo
 		artistTracks, ok := c.getCache(c.artistTracksCache, artistTracksKey)
 		if !ok {
 			mc, err := c.getWithHeaders(
-				"/library/metadata/"+artistKey+"/allLeaves?type=10",
+				"/library/metadata/"+artistKey+"/allLeaves?type=10&includeGuids=1",
 				map[string]string{"X-Plex-Container-Start": "0", "X-Plex-Container-Size": strconv.Itoa(maxArtistCatalog)},
 			)
 			if err != nil {
@@ -113,10 +114,12 @@ func (c *Client) searchByArtistFirst(libraryID, artist, title string, strict boo
 		}
 
 		normalizedSearchTitle := normalizeLoose(title)
-		for _, t := range artistTracks {
-			nt := normalizeLoose(t.Title)
-			if strings.Contains(nt, normalizedSearchTitle) || strings.Contains(normalizedSearchTitle, nt) {
-				tracks = append(tracks, t)
+		if normalizedSearchTitle != "" {
+			for _, t := range artistTracks {
+				nt := normalizeLoose(t.Title)
+				if nt != "" && (strings.Contains(nt, normalizedSearchTitle) || strings.Contains(normalizedSearchTitle, nt)) {
+					tracks = append(tracks, t)
+				}
 			}
 		}
 	}
@@ -131,7 +134,7 @@ func (c *Client) searchByArtistFirst(libraryID, artist, title string, strict boo
 // searchTrack falls through to once the artist-first strategy (or the
 // artist/catalog lookups it depends on) comes up empty.
 func (c *Client) artistFirstFallback(libraryID, artist, title string, strict bool) ([]Track, error) {
-	path := "/library/sections/" + libraryID + "/all?type=10"
+	path := "/library/sections/" + libraryID + "/all?type=10&includeGuids=1"
 	trackTitle := url.QueryEscape(title)
 	trackArtist := url.QueryEscape(artist)
 	mc, err := c.get(path + "&artist.title=" + trackArtist + "&track.title=" + trackTitle)
@@ -160,7 +163,7 @@ func (c *Client) artistFirstFallback(libraryID, artist, title string, strict boo
 		return nil, err
 	}
 
-	mc, err = c.get("/library/sections/" + libraryID + "/all?type=10&track.title=" + url.QueryEscape(title))
+	mc, err = c.get("/library/sections/" + libraryID + "/all?type=10&includeGuids=1&track.title=" + url.QueryEscape(title))
 	if err != nil {
 		return nil, err
 	}
@@ -176,6 +179,9 @@ func (c *Client) artistFirstFallback(libraryID, artist, title string, strict boo
 	// defensively in case a very generic title returns a huge result set.
 	normalizedSearchArtist := normalizeLoose(artist)
 	artistMatches := func(t Track) bool {
+		if normalizedSearchArtist == "" {
+			return false
+		}
 		trackArtist := normalizeLoose(t.OriginalTitle)
 		albumArtist := normalizeLoose(t.GrandparentTitle)
 		return (trackArtist != "" && (strings.Contains(trackArtist, normalizedSearchArtist) || strings.Contains(normalizedSearchArtist, trackArtist))) ||
@@ -191,7 +197,7 @@ func (c *Client) artistFirstFallback(libraryID, artist, title string, strict boo
 }
 
 func (c *Client) searchByTitleOnly(libraryID, title string) ([]Track, error) {
-	mc, err := c.get("/library/sections/" + libraryID + "/all?type=10&track.title=" + url.QueryEscape(title))
+	mc, err := c.get("/library/sections/" + libraryID + "/all?type=10&includeGuids=1&track.title=" + url.QueryEscape(title))
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +205,7 @@ func (c *Client) searchByTitleOnly(libraryID, title string) ([]Track, error) {
 }
 
 func (c *Client) searchHub(query, libraryID string, strict bool) ([]Track, error) {
-	mc, err := c.get("/hubs/search?query=" + url.QueryEscape(query) + "&limit=100")
+	mc, err := c.get("/hubs/search?query=" + url.QueryEscape(query) + "&limit=100&includeGuids=1")
 	if err != nil {
 		return nil, err
 	}

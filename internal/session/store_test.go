@@ -266,3 +266,57 @@ func TestNewSessionID_IsUniqueAndURLSafe(t *testing.T) {
 		t.Fatal("expected a non-empty session id")
 	}
 }
+
+func TestStore_OAuthStateLifecycle(t *testing.T) {
+	store, sqlDB := newTestStore(t)
+
+	if err := store.Save("sid-oauth", &Data{UserID: 7, PlexUserID: "plex-7"}); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	if err := store.SetOAuthState("sid-oauth", 7, "nonce-xyz"); err != nil {
+		t.Fatalf("SetOAuthState: %v", err)
+	}
+
+	// Empty state, wrong state, and wrong userID must fail without clearing the stored state.
+	for _, tc := range []struct {
+		name   string
+		userID int64
+		state  string
+	}{
+		{"empty state", 7, ""},
+		{"wrong state", 7, "wrong-nonce"},
+		{"wrong user", 99, "nonce-xyz"},
+	} {
+		if err := store.ConsumeOAuthState("sid-oauth", tc.userID, tc.state); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("%s: got %v, want ErrNotFound", tc.name, err)
+		}
+	}
+
+	// Valid consume succeeds once.
+	if err := store.ConsumeOAuthState("sid-oauth", 7, "nonce-xyz"); err != nil {
+		t.Fatalf("ConsumeOAuthState valid: %v", err)
+	}
+	// Replay must fail with ErrNotFound.
+	if err := store.ConsumeOAuthState("sid-oauth", 7, "nonce-xyz"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("replay: got %v, want ErrNotFound", err)
+	}
+	// Other session JSON fields must remain intact.
+	got, err := store.Get("sid-oauth")
+	if err != nil {
+		t.Fatalf("Get after consume: %v", err)
+	}
+	if got.UserID != 7 || got.PlexUserID != "plex-7" {
+		t.Fatalf("session fields clobbered after OAuth consume: %+v", got)
+	}
+
+	// Expired session cannot set or consume OAuth state.
+	if err := store.SetOAuthState("sid-oauth", 7, "nonce-exp"); err != nil {
+		t.Fatalf("SetOAuthState before expiry: %v", err)
+	}
+	if _, err := sqlDB.Exec("UPDATE sessions SET expired = ? WHERE sid = ?", time.Now().Add(-time.Minute).UnixMilli(), "sid-oauth"); err != nil {
+		t.Fatalf("backdate session: %v", err)
+	}
+	if err := store.ConsumeOAuthState("sid-oauth", 7, "nonce-exp"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expired consume: got %v, want ErrNotFound", err)
+	}
+}

@@ -152,13 +152,13 @@ func DeleteDynamicCollection(sqlDB *sql.DB, id int64) error {
 }
 
 // GetGeneratedCollectionCounts returns the number of generated collections per
-// dynamic_collection_id for userID in a single query.
+// dynamic_set_id for userID in a single query.
 func GetGeneratedCollectionCounts(sqlDB *sql.DB, userID int64) (map[int64]int, error) {
 	rows, err := sqlDB.Query(
-		`SELECT dynamic_collection_id, COUNT(*)
+		`SELECT dynamic_set_id, COUNT(*)
 		 FROM collections
-		 WHERE user_id = ? AND dynamic_collection_id IS NOT NULL
-		 GROUP BY dynamic_collection_id`,
+		 WHERE user_id = ? AND dynamic_set_id IS NOT NULL
+		 GROUP BY dynamic_set_id`,
 		userID,
 	)
 	if err != nil {

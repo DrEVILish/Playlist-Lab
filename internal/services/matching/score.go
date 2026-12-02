@@ -2,9 +2,34 @@ package matching
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/drevilish/playlist-lab/internal/services/plex"
 )
+
+var (
+	liveCheckerMu sync.RWMutex
+	liveChecker   func(mbid string) bool
+)
+
+// SetLiveChecker registers an optional callback (typically backed by
+// MusicBrainz + SQLite cache) that checks whether a Plex track's MusicBrainz
+// Recording MBID is a live performance. Pass nil to disable.
+func SetLiveChecker(fn func(mbid string) bool) {
+	liveCheckerMu.Lock()
+	liveChecker = fn
+	liveCheckerMu.Unlock()
+}
+
+func isLiveByMBID(mbid string) bool {
+	liveCheckerMu.RLock()
+	fn := liveChecker
+	liveCheckerMu.RUnlock()
+	if fn == nil || mbid == "" {
+		return false
+	}
+	return fn(mbid)
+}
 
 // Track is the minimal source-track shape the matching engine scores
 // against a Plex result - mirrors ExternalTrack from scrapers.ts.
@@ -131,11 +156,17 @@ func EvaluateMatchGate(track Track, result plex.Track, settings Settings) MatchG
 	titleMatches := titlesMatch(track.Title, plexTitle, settings)
 	albumArtistMatches := albumArtist != "" && artistsMatch(track.Artist, albumArtist, settings)
 	trackArtistMatches := trackArtist != "" && artistsMatch(track.Artist, trackArtist, settings)
-	anyArtistMatches := anyArtistCreditMatches(track.Artist, albumArtist, trackArtist)
 
 	isCompilation := isVariousArtistsAlbum(albumArtist, settings) || isSoundtrackAlbum(albumArtist, albumName)
 	hasDistinctTrackArtist := trackArtist != "" && normalizeForComparison(trackArtist) != normalizeForComparison(albumArtist)
 	isCompilation = isCompilation || hasDistinctTrackArtist
+
+	var anyArtistMatches bool
+	if hasDistinctTrackArtist {
+		anyArtistMatches = anyArtistCreditMatches(track.Artist, trackArtist)
+	} else {
+		anyArtistMatches = anyArtistCreditMatches(track.Artist, albumArtist, trackArtist)
+	}
 
 	cleanSourceTitle := normalizeForComparison(cleanTrackTitle(track.Title, settings))
 	cleanPlexTitle := normalizeForComparison(cleanTrackTitle(plexTitle, settings))
@@ -194,11 +225,17 @@ func ScorePlexCandidate(sourceTitle, sourceArtist string, result plex.Track, set
 
 	albumArtistMatches := albumArtist != "" && artistsMatch(sourceArtist, albumArtist, settings)
 	trackArtistMatches := trackArtist != "" && artistsMatch(sourceArtist, trackArtist, settings)
-	anyArtistMatches := anyArtistCreditMatches(sourceArtist, albumArtist, trackArtist)
 
 	isCompilation := isVariousArtistsAlbum(albumArtist, settings) || isSoundtrackAlbum(albumArtist, albumName)
 	hasDistinctTrackArtist := trackArtist != "" && normalizeForComparison(trackArtist) != normalizeForComparison(albumArtist)
 	isCompilation = isCompilation || hasDistinctTrackArtist
+
+	var anyArtistMatches bool
+	if hasDistinctTrackArtist {
+		anyArtistMatches = anyArtistCreditMatches(sourceArtist, trackArtist)
+	} else {
+		anyArtistMatches = anyArtistCreditMatches(sourceArtist, albumArtist, trackArtist)
+	}
 
 	cleanSourceTitle := normalizeForComparison(cleanTrackTitle(sourceTitle, settings))
 	cleanPlexTitle := normalizeForComparison(cleanTrackTitle(plexTitle, settings))
@@ -241,7 +278,9 @@ func ScorePlexCandidate(sourceTitle, sourceArtist string, result plex.Track, set
 
 	// A live/session album's individual track titles are usually just the
 	// plain song name - check albumName with explicit album qualifiers so
-	// studio albums like "Live Through This" are not penalized.
+	// studio albums like "Live Through This" are not penalized. MusicBrainz
+	// MBID live checks run in FindBestMatch on gate-passing candidates only,
+	// keeping ScorePlexCandidate pure and fast.
 	plexIsAlternateVersion := hasAlternateVersionIndicator(plexTitle) || hasAlternateAlbumIndicator(albumName)
 	plexIsRemix := hasRemixIndicator(plexTitle) || hasRemixAlbumIndicator(albumName)
 	remixPenalty := 0.0
@@ -267,10 +306,14 @@ func ScorePlexCandidate(sourceTitle, sourceArtist string, result plex.Track, set
 		score += 10
 	}
 
-	// Keep the +50 non-compilation preference on rankScore only so it breaks
-	// ties in favor of studio albums without masking version penalties (live,
-	// remix, demo, sped-up, re-recorded) against MinMatchScore.
+	// Keep the +50 non-compilation preference and low-rating tie penalty on
+	// rankScore only: studio albums and higher-rated/unrated copies win when
+	// multiple candidates exist, without masking version penalties or marking
+	// a user's only owned copy of a 1-2 star track as missing.
 	rankScore := score
+	if result.UserRating > 0 && result.UserRating <= 4.0 {
+		rankScore -= 25
+	}
 	if settings.PreferNonCompilation {
 		switch {
 		case hasDistinctTrackArtist:
@@ -391,8 +434,9 @@ func artistPairScore(cleanSource, cleanPlex string) float64 {
 
 // IsPreferredCandidate breaks a tie between two gate-passing candidates
 // that scored identically (e.g. the same song on both a "Greatest Hits"
-// reissue and the original album): prefer a Remastered edition, then
-// whichever release is older. Never overrides a genuine score difference.
+// reissue and the original album): prefer a Remastered edition, then lossless
+// over lossy, higher bitrate, higher Plex rating, and finally older release
+// year. Never overrides a genuine score difference.
 func IsPreferredCandidate(candidateResult plex.Track, candidate ScoredCandidate, currentResult plex.Track, current ScoredCandidate) bool {
 	if candidate.RankScore != current.RankScore {
 		return candidate.RankScore > current.RankScore
@@ -402,6 +446,20 @@ func IsPreferredCandidate(candidateResult plex.Track, candidate ScoredCandidate,
 	currentRemastered := hasRemasterIndicator(currentResult.Title) || hasRemasterIndicator(currentResult.ParentTitle)
 	if candidateRemastered != currentRemastered {
 		return candidateRemastered
+	}
+
+	candidateLossless := candidateResult.IsLossless()
+	currentLossless := currentResult.IsLossless()
+	if candidateLossless != currentLossless {
+		return candidateLossless
+	}
+
+	if candidate.PlexBitrate != current.PlexBitrate {
+		return candidate.PlexBitrate > current.PlexBitrate
+	}
+
+	if candidateResult.UserRating != currentResult.UserRating {
+		return candidateResult.UserRating > currentResult.UserRating
 	}
 
 	candidateYear := yearOrInfinity(candidateResult)

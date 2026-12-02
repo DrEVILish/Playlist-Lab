@@ -29,6 +29,7 @@ type Scheduler struct {
 	// a job already mid-run when Stop() is called is allowed to finish,
 	// but no new run starts once shutdown begins.
 	isShuttingDown bool
+	started        bool
 	registered     []Config
 }
 
@@ -39,8 +40,10 @@ func NewScheduler() *Scheduler {
 	// interval (e.g. schedule-checker running past its 10-minute cadence
 	// under load) gets a second overlapping invocation fired on top of the
 	// first, which for e.g. a first-ever mix-generation schedule race can
-	// create the same playlist twice.
-	return &Scheduler{cron: cron.New(cron.WithChain(cron.SkipIfStillRunning(slogCronLogger{})))}
+	// create the same playlist twice. Recover ensures a panicking job logs
+	// and does not crash the server process.
+	logger := slogCronLogger{}
+	return &Scheduler{cron: cron.New(cron.WithChain(cron.Recover(logger), cron.SkipIfStillRunning(logger)))}
 }
 
 // slogCronLogger adapts this app's log/slog use to cron.Logger, so a
@@ -66,16 +69,24 @@ func (s *Scheduler) Register(cfg Config) {
 		slog.Info("job disabled, skipping registration", "job", cfg.Name)
 		return
 	}
+	s.mu.Lock()
 	s.registered = append(s.registered, cfg)
+	s.mu.Unlock()
 	slog.Info("registered job", "job", cfg.Name, "schedule", cfg.Spec)
 }
 
 func (s *Scheduler) Start() {
 	s.mu.Lock()
+	if s.started {
+		s.mu.Unlock()
+		return
+	}
 	s.isShuttingDown = false
+	s.started = true
+	jobs := append([]Config(nil), s.registered...)
 	s.mu.Unlock()
 
-	for _, cfg := range s.registered {
+	for _, cfg := range jobs {
 		cfg := cfg
 		_, err := s.cron.AddFunc(cfg.Spec, func() {
 			s.mu.Lock()

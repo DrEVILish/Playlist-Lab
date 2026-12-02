@@ -32,7 +32,7 @@ func Similarity(a, b string) float64 {
 		return 100
 	}
 	longer, shorter := na, nb
-	if len(nb) > len(na) {
+	if len([]rune(nb)) > len([]rune(na)) {
 		longer, shorter = nb, na
 	}
 	matches, pos := 0, 0

@@ -323,6 +323,16 @@ func (h *MissingHandler) startRetryChain(userID int64, user *db.User, userServer
 	h.mu.Lock()
 	h.activeRetries[userID] = &retryProgress{Total: len(tracks)}
 	h.mu.Unlock()
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("Missing-track retry chain panicked", "panic", r, "userId", userID)
+			h.mu.Lock()
+			delete(h.activeRetries, userID)
+			delete(h.pending, userID)
+			h.mu.Unlock()
+			panic(r)
+		}
+	}()
 
 	notification := h.Notifications.Add(userID, notifications.TypeRetryMatch, h.retryBatchTitle(tracks), fmt.Sprintf("0 of %d", len(tracks)), notifications.StatusInProgress, nil)
 

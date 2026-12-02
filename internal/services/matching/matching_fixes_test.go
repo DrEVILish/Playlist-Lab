@@ -1,6 +1,9 @@
 package matching
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/drevilish/playlist-lab/internal/services/plex"
@@ -74,5 +77,91 @@ func TestRememberedMatchMapIncludesAlbumlessFallback(t *testing.T) {
 	})
 	if got := m[RememberedMatchKey("Bohemian Rhapsody", "Queen", "")]; got != "rk-1" {
 		t.Fatalf("album-less fallback key = %q, want rk-1", got)
+	}
+}
+
+func TestMusicBrainzLiveCheckerPenalizesUnmarkedLiveTrack(t *testing.T) {
+	SetLiveChecker(func(mbid string) bool { return mbid == "live-mbid-1" })
+	t.Cleanup(func() { SetLiveChecker(nil) })
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/library/sections/1/all", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"MediaContainer": map[string]any{"Metadata": []map[string]any{{"ratingKey": "a1", "title": "Pink Floyd"}}},
+		})
+	})
+	mux.HandleFunc("/library/metadata/a1/allLeaves", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("includeGuids") != "1" {
+			t.Errorf("expected includeGuids=1 on allLeaves query, got %q", r.URL.RawQuery)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"MediaContainer": map[string]any{"Metadata": []map[string]any{
+				{"ratingKey": "live-1", "title": "Comfortably Numb", "grandparentTitle": "Pink Floyd", "parentTitle": "Pulse", "guid": "plex://track/1", "Guid": []map[string]string{{"id": "mbid://live-mbid-1"}}},
+			}},
+		})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	client := plex.NewClient(srv.URL, "tok", "cid", "Playlist Lab")
+	match, _, err := FindBestMatch(Track{Title: "Comfortably Numb", Artist: "Pink Floyd"}, client, "1", DefaultSettings())
+	if err != nil {
+		t.Fatalf("FindBestMatch: %v", err)
+	}
+	if match == nil || match.Score >= 80 {
+		t.Fatalf("unmarked live track flagged by MusicBrainz should score < 80, got %+v", match)
+	}
+}
+
+func TestLowRatedTrackDeprioritizedOnRankScoreAndLosslessPreferred(t *testing.T) {
+	settings := DefaultSettings()
+	oneStar := plex.Track{Title: "Time", GrandparentTitle: "Pink Floyd", ParentTitle: "DSOTM", UserRating: 2.0}
+	unrated := plex.Track{Title: "Time", GrandparentTitle: "Pink Floyd", ParentTitle: "DSOTM"}
+	oneStarScore := ScorePlexCandidate("Time", "Pink Floyd", oneStar, settings)
+	unratedScore := ScorePlexCandidate("Time", "Pink Floyd", unrated, settings)
+	if oneStarScore.Score != 100 {
+		t.Fatalf("single-copy 1-star track should still clear MinMatchScore (Score=%v)", oneStarScore.Score)
+	}
+	if oneStarScore.RankScore >= unratedScore.RankScore {
+		t.Fatalf("unrated track should outrank 1-star track: oneStar=%v unrated=%v", oneStarScore.RankScore, unratedScore.RankScore)
+	}
+
+	s1 := ScoredCandidate{RankScore: 150, PlexBitrate: 320}
+	s2 := ScoredCandidate{RankScore: 150, PlexBitrate: 900}
+	if !IsPreferredCandidate(unrated, s2, unrated, s1) {
+		t.Fatalf("higher bitrate should win on identical RankScore")
+	}
+}
+
+func TestDistinctTrackArtistDoesNotBypassGateViaAlbumArtist(t *testing.T) {
+	settings := DefaultSettings()
+	// Compilation/album whose GrandparentTitle matches the source artist,
+	// but OriginalTitle names a completely different track artist.
+	candidate := plex.Track{
+		RatingKey:        "comp-1",
+		Title:            "One More Time",
+		GrandparentTitle: "Daft Punk",
+		OriginalTitle:    "Cover Band",
+		ParentTitle:      "Daft Punk Tribute",
+	}
+	source := Track{Title: "One More Time", Artist: "Daft Punk"}
+
+	gate := EvaluateMatchGate(source, candidate, settings)
+	if !gate.HasDistinctTrackArtist {
+		t.Fatal("expected HasDistinctTrackArtist=true")
+	}
+	if gate.ArtistGateMatches {
+		t.Fatalf("expected ArtistGateMatches=false when distinct trackArtist differs, got %+v", gate)
+	}
+	if gate.AnyArtistMatches {
+		t.Fatalf("expected AnyArtistMatches=false when distinct trackArtist differs, got %+v", gate)
+	}
+
+	scored := ScorePlexCandidate(source.Title, source.Artist, candidate, settings)
+	// Compilation without trusted artist match should receive the -40 penalty.
+	if scored.Score >= 80 {
+		t.Fatalf("expected untrusted distinct-track-artist candidate to be penalized, got score=%.1f", scored.Score)
 	}
 }

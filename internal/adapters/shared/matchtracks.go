@@ -61,7 +61,7 @@ func MatchTracksBySearch[T any](
 		if progress != nil {
 			progress(i+1, len(tracks))
 		}
-		if afterEach != nil && i < len(tracks)-1 {
+		if afterEach != nil && i < len(tracks)-1 && (isCancelled == nil || !isCancelled()) {
 			afterEach()
 		}
 	}

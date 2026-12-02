@@ -71,11 +71,15 @@ const defaultTargetID = "youtube"
 
 func (h *CrossImportHandler) page(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	target, _ := h.Registry.GetTarget(defaultTargetID)
+	target, ok := h.Registry.GetTarget(defaultTargetID)
 
 	connected := false
-	if oauth, ok := target.(adapters.OAuthCapable); ok {
-		connected, _ = oauth.HasValidConnection(r.Context(), user.ID)
+	targetName := ""
+	if ok {
+		targetName = target.Meta().Name
+		if oauth, ok := target.(adapters.OAuthCapable); ok {
+			connected, _ = oauth.HasValidConnection(r.Context(), user.ID)
+		}
 	}
 
 	userServer, _ := db.GetUserMusicServer(h.DB, user.ID)
@@ -83,7 +87,7 @@ func (h *CrossImportHandler) page(w http.ResponseWriter, r *http.Request) {
 
 	h.Tmpl.RenderPage(w, r, "cross_import", map[string]any{
 		"User": user, "HasServer": userServer != nil,
-		"TargetConnected": connected, "TargetName": target.Meta().Name,
+		"TargetConnected": connected, "TargetName": targetName,
 		"Jobs": jobs,
 	})
 }

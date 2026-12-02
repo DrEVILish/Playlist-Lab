@@ -3,6 +3,7 @@ package crossimport
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/drevilish/playlist-lab/internal/adapters"
 )
@@ -163,5 +164,43 @@ func TestCancelStopsMatchingContext(t *testing.T) {
 	}
 	if _, _, ok := s.MatchContext(context.Background()); ok {
 		t.Fatal("canceled job tried to start an adapter request")
+	}
+}
+
+func TestSessionFinishExecutionAndStoreSweep(t *testing.T) {
+	s := &Session{Progress: Progress{Phase: PhaseReview}, Results: []adapters.MatchResult{{Matched: true}}}
+	if _, ok := s.BeginExecution(); !ok {
+		t.Fatal("BeginExecution should succeed from PhaseReview")
+	}
+	// Failed execution returns to PhaseReview so the user can retry.
+	s.FinishExecution(false)
+	if got := s.GetProgress().Phase; got != PhaseReview {
+		t.Fatalf("FinishExecution(false) phase = %q, want %q", got, PhaseReview)
+	}
+	if _, ok := s.BeginExecution(); !ok {
+		t.Fatal("retry BeginExecution should succeed after FinishExecution(false)")
+	}
+	// Successful execution moves to PhaseDone and blocks further retries.
+	s.FinishExecution(true)
+	if got := s.GetProgress().Phase; got != PhaseDone {
+		t.Fatalf("FinishExecution(true) phase = %q, want %q", got, PhaseDone)
+	}
+	if _, ok := s.BeginExecution(); ok {
+		t.Fatal("BeginExecution must fail after FinishExecution(true)")
+	}
+
+	// Store.Sweep evicts only sessions older than maxAge.
+	store := NewStore()
+	old := store.New("old", 1, "youtube", adapters.TargetConfig{}, 7)
+	fresh := store.New("fresh", 2, "youtube", adapters.TargetConfig{}, 7)
+	old.CreatedAt = time.Now().Add(-2 * time.Hour)
+	fresh.CreatedAt = time.Now()
+
+	store.Sweep(time.Hour)
+	if _, ok := store.Get("old", 7); ok {
+		t.Fatal("expected expired session to be evicted by Sweep")
+	}
+	if _, ok := store.Get("fresh", 7); !ok {
+		t.Fatal("expected fresh session to survive Sweep")
 	}
 }

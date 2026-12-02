@@ -248,6 +248,10 @@ func (s *Store) Revoke(userID int64, id string) error {
 			break
 		}
 	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
 	rows.Close()
 	if match == "" {
 		return ErrNotFound

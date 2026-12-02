@@ -96,6 +96,41 @@ func (t Track) FilePath() string {
 	return t.Media[0].Part[0].File
 }
 
+// MusicBrainzRecordingID extracts the MusicBrainz Recording UUID if Plex
+// attached an mbid:// GUID to this track.
+func (t Track) MusicBrainzRecordingID() string {
+	extract := func(raw string) string {
+		const prefix = "mbid://"
+		if !strings.HasPrefix(strings.ToLower(raw), prefix) {
+			return ""
+		}
+		rest := raw[len(prefix):]
+		if idx := strings.IndexAny(rest, "?#/"); idx != -1 {
+			rest = rest[:idx]
+		}
+		return strings.TrimSpace(rest)
+	}
+	if id := extract(t.PrimaryGuid); id != "" {
+		return id
+	}
+	for _, g := range t.Guid {
+		if id := extract(g.ID); id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
+// IsLossless reports whether the track's primary audio codec is lossless.
+func (t Track) IsLossless() bool {
+	switch strings.ToLower(t.Codec()) {
+	case "flac", "alac", "wav", "aiff", "pcm", "dsd", "ape", "wv":
+		return true
+	default:
+		return false
+	}
+}
+
 type Track struct {
 	RatingKey string `json:"ratingKey"`
 	// Plex returns this as a JSON number for a real playlist item, and omits
