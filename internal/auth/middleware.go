@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -102,9 +103,14 @@ func (m *Middleware) RequireAuth(next http.Handler) http.Handler {
 
 		user, err := db.GetUserByID(m.DB, data.UserID)
 		if err != nil {
-			slog.Warn("session references a user that no longer exists, destroying it", "userId", data.UserID)
-			_ = m.Store.Destroy(SessionID(r))
-			redirectToLoginOrJSONError(w, r, "AUTH_INVALID", "Invalid session")
+			if errors.Is(err, db.ErrUserNotFound) {
+				slog.Warn("session references a user that no longer exists, destroying it", "userId", data.UserID)
+				_ = m.Store.Destroy(SessionID(r))
+				redirectToLoginOrJSONError(w, r, "AUTH_INVALID", "Invalid session")
+				return
+			}
+			slog.Error("failed to load user for session", "userId", data.UserID, "error", err)
+			writeJSONError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Internal server error")
 			return
 		}
 

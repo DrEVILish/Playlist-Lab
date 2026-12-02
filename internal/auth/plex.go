@@ -271,6 +271,9 @@ func (c *PlexClient) GetHomeUsersDetailed(adminToken string) ([]HomeUser, error)
 	if resp.StatusCode == http.StatusUnauthorized {
 		return nil, fmt.Errorf("invalid or expired Plex token")
 	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("failed to get home users: status %d", resp.StatusCode)
+	}
 
 	var raw json.RawMessage
 	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
@@ -300,7 +303,7 @@ func (c *PlexClient) GetHomeUsersDetailed(adminToken string) ([]HomeUser, error)
 	}
 
 	var arr []rawUser
-	if err := json.Unmarshal(raw, &arr); err == nil {
+	if err := json.Unmarshal(raw, &arr); err == nil && arr != nil {
 		return toHomeUsers(arr), nil
 	}
 	var wrapped2 struct {
@@ -308,6 +311,9 @@ func (c *PlexClient) GetHomeUsersDetailed(adminToken string) ([]HomeUser, error)
 	}
 	if err := json.Unmarshal(raw, &wrapped2); err != nil {
 		return nil, err
+	}
+	if wrapped2.Users == nil {
+		return nil, fmt.Errorf("unexpected home users response shape")
 	}
 	return toHomeUsers(wrapped2.Users), nil
 }

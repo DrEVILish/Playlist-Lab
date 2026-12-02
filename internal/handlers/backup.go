@@ -157,6 +157,9 @@ func (h *BackupHandler) restore(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid or too-large file upload (10MB limit)", http.StatusBadRequest)
 		return
 	}
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		http.Error(w, "no backup file uploaded", http.StatusBadRequest)

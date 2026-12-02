@@ -180,6 +180,9 @@ func (c *Client) GetRelatedHubs(ratingKey string) ([]Hub, error) {
 // on its own - see plex.ts's comment on why Time Capsule wants
 // includeNeverPlayed=true while Daily Mix rediscoveries want it false.
 func (c *Client) GetStalePlayedTracks(libraryID string, daysAgo, limit int, includeNeverPlayed bool) ([]Track, error) {
+	if limit <= 0 {
+		limit = 50
+	}
 	path := "/library/sections/" + url.PathEscape(libraryID) + "/all?type=10&sort=lastViewedAt:asc&lastViewedAt>>=0"
 	mc, err := c.getWithHeaders(path, map[string]string{"X-Plex-Container-Size": strconv.Itoa(limit * 2)})
 	if err != nil {
@@ -556,7 +559,10 @@ func (c *Client) GetSonicallySimilarTracks(seedTrackKey, _libraryID string, opts
 		limit = 50
 	}
 
-	mc, err := c.get("/library/metadata/" + url.PathEscape(seedTrackKey) + "/nearest?limit=" + strconv.Itoa(limit))
+	mc, err := c.getWithHeaders(
+		"/library/metadata/"+url.PathEscape(seedTrackKey)+"/nearest?limit="+strconv.Itoa(limit),
+		map[string]string{"X-Plex-Container-Size": strconv.Itoa(limit)},
+	)
 	if err != nil {
 		return c.GetSimilarTracks(seedTrackKey, limit)
 	}

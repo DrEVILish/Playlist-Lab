@@ -156,11 +156,17 @@ func EvaluateMatchGate(track Track, result plex.Track, settings Settings) MatchG
 	titleMatches := titlesMatch(track.Title, plexTitle, settings)
 	albumArtistMatches := albumArtist != "" && artistsMatch(track.Artist, albumArtist, settings)
 	trackArtistMatches := trackArtist != "" && artistsMatch(track.Artist, trackArtist, settings)
-	anyArtistMatches := anyArtistCreditMatches(track.Artist, albumArtist, trackArtist)
 
 	isCompilation := isVariousArtistsAlbum(albumArtist, settings) || isSoundtrackAlbum(albumArtist, albumName)
 	hasDistinctTrackArtist := trackArtist != "" && normalizeForComparison(trackArtist) != normalizeForComparison(albumArtist)
 	isCompilation = isCompilation || hasDistinctTrackArtist
+
+	var anyArtistMatches bool
+	if hasDistinctTrackArtist {
+		anyArtistMatches = anyArtistCreditMatches(track.Artist, trackArtist)
+	} else {
+		anyArtistMatches = anyArtistCreditMatches(track.Artist, albumArtist, trackArtist)
+	}
 
 	cleanSourceTitle := normalizeForComparison(cleanTrackTitle(track.Title, settings))
 	cleanPlexTitle := normalizeForComparison(cleanTrackTitle(plexTitle, settings))
@@ -219,11 +225,17 @@ func ScorePlexCandidate(sourceTitle, sourceArtist string, result plex.Track, set
 
 	albumArtistMatches := albumArtist != "" && artistsMatch(sourceArtist, albumArtist, settings)
 	trackArtistMatches := trackArtist != "" && artistsMatch(sourceArtist, trackArtist, settings)
-	anyArtistMatches := anyArtistCreditMatches(sourceArtist, albumArtist, trackArtist)
 
 	isCompilation := isVariousArtistsAlbum(albumArtist, settings) || isSoundtrackAlbum(albumArtist, albumName)
 	hasDistinctTrackArtist := trackArtist != "" && normalizeForComparison(trackArtist) != normalizeForComparison(albumArtist)
 	isCompilation = isCompilation || hasDistinctTrackArtist
+
+	var anyArtistMatches bool
+	if hasDistinctTrackArtist {
+		anyArtistMatches = anyArtistCreditMatches(sourceArtist, trackArtist)
+	} else {
+		anyArtistMatches = anyArtistCreditMatches(sourceArtist, albumArtist, trackArtist)
+	}
 
 	cleanSourceTitle := normalizeForComparison(cleanTrackTitle(sourceTitle, settings))
 	cleanPlexTitle := normalizeForComparison(cleanTrackTitle(plexTitle, settings))

@@ -271,3 +271,65 @@ func TestOptionalAuth_ValidSessionAttachesUser(t *testing.T) {
 		t.Fatalf("got status %d, want 200", rec.Code)
 	}
 }
+
+func TestRequirePlexOwner(t *testing.T) {
+	m, user := newTestMiddleware(t)
+	okHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	ownerChain := m.WithSession(m.RequireAuth(m.RequirePlexOwner(okHandler)))
+
+	// Unauthenticated directly hitting RequirePlexOwner gets 401.
+	rec := httptest.NewRecorder()
+	m.RequirePlexOwner(okHandler).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/collections", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated RequirePlexOwner status = %d, want 401", rec.Code)
+	}
+
+	// Authenticated user with only a shared (non-owner) server gets 403.
+	if _, err := db.AddUserServer(m.DB, user.ID, "Shared", "cid-shared", "http://shared", "1", "Movies", "", false); err != nil {
+		t.Fatalf("AddUserServer shared: %v", err)
+	}
+	req := withSessionCookie(t, m, httptest.NewRequest(http.MethodGet, "/collections", nil), &session.Data{UserID: user.ID, PlexUserID: user.PlexUserID})
+	rec = httptest.NewRecorder()
+	ownerChain.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("shared-only user status = %d, want 403", rec.Code)
+	}
+
+	// Adding an owned server grants access (200).
+	if _, err := db.AddUserServer(m.DB, user.ID, "Owned", "cid-owned", "http://owned", "1", "Movies", "", true); err != nil {
+		t.Fatalf("AddUserServer owned: %v", err)
+	}
+	req = withSessionCookie(t, m, httptest.NewRequest(http.MethodGet, "/collections", nil), &session.Data{UserID: user.ID, PlexUserID: user.PlexUserID})
+	rec = httptest.NewRecorder()
+	ownerChain.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("owner user status = %d, want 200", rec.Code)
+	}
+}
+
+func TestRequireAuth_TransientDBErrorDoesNotDestroySession(t *testing.T) {
+	m, user := newTestMiddleware(t)
+	// Use a separate DB for the session store so closing m.DB simulates a transient
+	// user-lookup failure while we can still verify the session row survived.
+	sessDB, err := db.Open(filepath.Join(t.TempDir(), "sess.db"))
+	if err != nil {
+		t.Fatalf("db.Open sess: %v", err)
+	}
+	t.Cleanup(func() { sessDB.Close() })
+	m.Store = session.NewStore(sessDB)
+
+	req := withSessionCookie(t, m, httptest.NewRequest(http.MethodGet, "/", nil), &session.Data{UserID: user.ID, PlexUserID: user.PlexUserID})
+	sid := req.Cookies()[0].Value
+	_ = m.DB.Close()
+
+	rec := httptest.NewRecorder()
+	handlerChain(m).ServeHTTP(rec, req)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500 on transient DB error", rec.Code)
+	}
+	if _, err := m.Store.Get(sid); err != nil {
+		t.Fatalf("session was unexpectedly destroyed on transient DB error: %v", err)
+	}
+}

@@ -463,8 +463,18 @@ func (s *Service) runTrackDownload(uuid string, track gwTrack, bitrate string) {
 // once, and the queue item's Downloaded/Size track how many are done for
 // trackDownload's "%d/%d tracks" progress detail.
 func (s *Service) runAlbumDownload(uuid string, tracks []gwTrack, bitrate string) {
+	if len(tracks) == 0 {
+		s.setQueueItem(uuid, QueueItem{Status: "failed", Progress: 100, Errors: []queueError{{Message: "album has no tracks"}}})
+		return
+	}
 	title, artist := tracks[0].ALB_TITLE, tracks[0].ART_NAME
 	total := len(tracks)
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("[Deemix] album download worker panicked", "uuid", uuid, "title", title, "panic", r)
+			s.setQueueItem(uuid, QueueItem{Status: "failed", Progress: 100, Title: title, Artist: artist, Size: total, Errors: []queueError{{Message: fmt.Sprintf("internal error: %v", r)}}})
+		}
+	}()
 
 	var mu sync.Mutex
 	var downloaded, failed int

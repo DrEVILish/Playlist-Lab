@@ -114,10 +114,12 @@ func (c *Client) searchByArtistFirst(libraryID, artist, title string, strict boo
 		}
 
 		normalizedSearchTitle := normalizeLoose(title)
-		for _, t := range artistTracks {
-			nt := normalizeLoose(t.Title)
-			if strings.Contains(nt, normalizedSearchTitle) || strings.Contains(normalizedSearchTitle, nt) {
-				tracks = append(tracks, t)
+		if normalizedSearchTitle != "" {
+			for _, t := range artistTracks {
+				nt := normalizeLoose(t.Title)
+				if nt != "" && (strings.Contains(nt, normalizedSearchTitle) || strings.Contains(normalizedSearchTitle, nt)) {
+					tracks = append(tracks, t)
+				}
 			}
 		}
 	}
@@ -177,6 +179,9 @@ func (c *Client) artistFirstFallback(libraryID, artist, title string, strict boo
 	// defensively in case a very generic title returns a huge result set.
 	normalizedSearchArtist := normalizeLoose(artist)
 	artistMatches := func(t Track) bool {
+		if normalizedSearchArtist == "" {
+			return false
+		}
 		trackArtist := normalizeLoose(t.OriginalTitle)
 		albumArtist := normalizeLoose(t.GrandparentTitle)
 		return (trackArtist != "" && (strings.Contains(trackArtist, normalizedSearchArtist) || strings.Contains(normalizedSearchArtist, trackArtist))) ||

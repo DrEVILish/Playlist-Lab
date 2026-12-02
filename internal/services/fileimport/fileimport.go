@@ -217,6 +217,7 @@ func orUnknown(s string) string {
 // own CSV export - falling back to column position 0/1 for a headerless or
 // unrecognized-header file.
 func parseCSV(content, filename string) (Result, error) {
+	content = strings.TrimPrefix(content, "\xef\xbb\xbf")
 	r := csv.NewReader(strings.NewReader(content))
 	r.FieldsPerRecord = -1
 	rows, err := r.ReadAll()
@@ -258,7 +259,11 @@ func parseCSV(content, filename string) (Result, error) {
 		}
 		artist := cell(row, artistIdx)
 		if artistIdx < 0 {
-			artist = cell(row, 1)
+			fallbackIdx := 1
+			if titleIdx == 1 {
+				fallbackIdx = 0
+			}
+			artist = cell(row, fallbackIdx)
 		}
 		album := cell(row, albumIdx)
 		if title != "" {

@@ -160,6 +160,9 @@ func (h *ImportHandler) previewFileImport(w http.ResponseWriter, r *http.Request
 		h.Tmpl.RenderPartial(w, "partials/import_file_error.html", map[string]any{"Error": "File is too large - the limit is 100KB."})
 		return
 	}
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
 	file, header, err := r.FormFile("file")
 	if err != nil {
 		h.Tmpl.RenderPartial(w, "partials/import_file_error.html", map[string]any{"Error": "No file selected."})

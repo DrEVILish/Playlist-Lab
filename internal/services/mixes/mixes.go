@@ -1109,10 +1109,14 @@ func (s *Service) GenerateGenreEvolutionMix(serverURL, plexToken, libraryID stri
 	byDecade := map[int][]plex.Track{}
 	var decades []int
 	for _, t := range allTracks {
-		if t.Year == 0 {
+		year := t.Year
+		if year == 0 {
+			year = t.ParentYear
+		}
+		if year == 0 {
 			continue
 		}
-		decade := (t.Year / 10) * 10
+		decade := (year / 10) * 10
 		if _, ok := byDecade[decade]; !ok {
 			decades = append(decades, decade)
 		}

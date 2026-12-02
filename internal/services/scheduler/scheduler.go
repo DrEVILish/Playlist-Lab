@@ -674,7 +674,8 @@ func executeCollectionRefresh(d Deps, s db.Schedule) error {
 	if err != nil {
 		return err
 	}
-	added, removed, err := RefreshCollection(d.DB, buildClient(d, user, server), coll, server)
+	// run() already holds the runningTasks lock for this collection.
+	added, removed, err := refreshCollectionLocked(d.DB, buildClient(d, user, server), coll, server)
 	if err != nil {
 		if executionID != 0 {
 			_ = db.CompleteScheduleExecution(d.DB, executionID, "failed", 0, 0, err.Error())
@@ -698,6 +699,10 @@ func RefreshCollection(sqlDB *sql.DB, client *plex.Client, coll *db.Collection, 
 		return 0, 0, ErrScheduleRunning
 	}
 	defer runningTasks.Delete(key)
+	return refreshCollectionLocked(sqlDB, client, coll, server)
+}
+
+func refreshCollectionLocked(sqlDB *sql.DB, client *plex.Client, coll *db.Collection, server *db.UserServer) (added, removed int, err error) {
 
 	targetKeys, err := resolveCollectionTargets(sqlDB, client, coll)
 	if err != nil {

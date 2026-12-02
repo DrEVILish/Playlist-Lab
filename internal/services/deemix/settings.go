@@ -168,7 +168,7 @@ func LoadSettings(sqlDB *sql.DB) Settings {
 	if err != nil || !ok {
 		return DefaultSettings()
 	}
-	var s Settings
+	s := DefaultSettings()
 	if err := json.Unmarshal([]byte(raw), &s); err != nil {
 		return DefaultSettings()
 	}

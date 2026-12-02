@@ -134,3 +134,34 @@ func TestLowRatedTrackDeprioritizedOnRankScoreAndLosslessPreferred(t *testing.T)
 		t.Fatalf("higher bitrate should win on identical RankScore")
 	}
 }
+
+func TestDistinctTrackArtistDoesNotBypassGateViaAlbumArtist(t *testing.T) {
+	settings := DefaultSettings()
+	// Compilation/album whose GrandparentTitle matches the source artist,
+	// but OriginalTitle names a completely different track artist.
+	candidate := plex.Track{
+		RatingKey:        "comp-1",
+		Title:            "One More Time",
+		GrandparentTitle: "Daft Punk",
+		OriginalTitle:    "Cover Band",
+		ParentTitle:      "Daft Punk Tribute",
+	}
+	source := Track{Title: "One More Time", Artist: "Daft Punk"}
+
+	gate := EvaluateMatchGate(source, candidate, settings)
+	if !gate.HasDistinctTrackArtist {
+		t.Fatal("expected HasDistinctTrackArtist=true")
+	}
+	if gate.ArtistGateMatches {
+		t.Fatalf("expected ArtistGateMatches=false when distinct trackArtist differs, got %+v", gate)
+	}
+	if gate.AnyArtistMatches {
+		t.Fatalf("expected AnyArtistMatches=false when distinct trackArtist differs, got %+v", gate)
+	}
+
+	scored := ScorePlexCandidate(source.Title, source.Artist, candidate, settings)
+	// Compilation without trusted artist match should receive the -40 penalty.
+	if scored.Score >= 80 {
+		t.Fatalf("expected untrusted distinct-track-artist candidate to be penalized, got score=%.1f", scored.Score)
+	}
+}

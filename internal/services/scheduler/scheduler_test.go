@@ -264,3 +264,92 @@ func TestScheduledPlaylistKeepsOriginalServerAfterDefaultChanges(t *testing.T) {
 		t.Fatalf("want original server %d, got %v, %v", first.ID, got, err)
 	}
 }
+
+func TestNextRun_MonthlyMonthEndClampingAndDailyEarlyRun(t *testing.T) {
+	// Monthly schedule anchored on the 31st rolling into February (non-leap 2026)
+	// must clamp to Feb 28, not spill into March.
+	jan31 := time.Date(2026, 1, 31, 9, 5, 0, 0, time.UTC)
+	monthly := db.Schedule{
+		Frequency: "monthly",
+		StartDate: "2026-01-31",
+		Config:    sql.NullString{String: `{"run_time":"09:00"}`, Valid: true},
+		LastRun:   sql.NullInt64{Int64: jan31.Unix(), Valid: true},
+	}
+	got, ok := NextRun(monthly, jan31)
+	want := time.Date(2026, 2, 28, 9, 0, 0, 0, time.UTC)
+	if !ok || !got.Equal(want) {
+		t.Fatalf("monthly Feb clamp = (%v, %t), want (%v, true)", got, ok, want)
+	}
+
+	// Daily manual run earlier in the day before configured run_time must still
+	// allow that day's scheduled run at run_time.
+	early := time.Date(2026, 5, 10, 6, 0, 0, 0, time.UTC)
+	daily := db.Schedule{
+		Frequency: "daily",
+		StartDate: "2026-05-01",
+		Config:    sql.NullString{String: `{"run_time":"09:00"}`, Valid: true},
+		LastRun:   sql.NullInt64{Int64: early.Unix(), Valid: true},
+	}
+	got, ok = NextRun(daily, early)
+	wantDaily := time.Date(2026, 5, 10, 9, 0, 0, 0, time.UTC)
+	if !ok || !got.Equal(wantDaily) {
+		t.Fatalf("daily early manual run = (%v, %t), want (%v, true)", got, ok, wantDaily)
+	}
+}
+
+func TestRun_ScheduledCollectionRefreshDoesNotSelfContend(t *testing.T) {
+	sqlDB, err := db.Open(t.TempDir() + "/coll-sched.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sqlDB.Close()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/library/collections/coll-99/children":
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"101"}]}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/library/sections/1/collections":
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"coll-99","title":"Sci-Fi"}]}}`))
+		default:
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[]}}`))
+		}
+	}))
+	defer srv.Close()
+
+	user, err := db.CreateUser(sqlDB, "u-coll", "Owner", "tok", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := db.AddUserServer(sqlDB, user.ID, "MyPlex", "cid-1", srv.URL, "1", "Movies", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := sqlDB.Exec(
+		`INSERT INTO collections (user_id, server_id, library_section_id, library_type, plex_collection_id, name, builder_type, manual_items, sync_mode, created_at, updated_at)
+		 VALUES (?, ?, '1', 'movie', 'coll-99', 'Sci-Fi', 'manual', '["101"]', 'sync', 1, 1)`,
+		user.ID, server.ID,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	collID, _ := res.LastInsertId()
+
+	schedRes, err := sqlDB.Exec(
+		`INSERT INTO schedules (user_id, collection_id, schedule_type, frequency, start_date, created_at)
+		 VALUES (?, ?, 'collection_refresh', 'daily', '2026-01-01', 1)`,
+		user.ID, collID,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schedID, _ := schedRes.LastInsertId()
+	sched, err := db.GetScheduleByID(sqlDB, schedID)
+	if err != nil || sched == nil {
+		t.Fatalf("GetScheduleByID: %v", err)
+	}
+
+	if err := Run(Deps{DB: sqlDB, ClientID: "test-cid"}, *sched); err != nil {
+		t.Fatalf("Run(collection_refresh) failed (possible runningTasks self-contention): %v", err)
+	}
+}

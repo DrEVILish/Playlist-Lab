@@ -54,14 +54,6 @@ func (s *Service) GetConfig() Config {
 	return s.cfg
 }
 
-func (s *Service) configured() error {
-	cfg := s.GetConfig()
-	if cfg.URL == "" || cfg.APIKey == "" {
-		return fmt.Errorf("Lidarr is not configured - set LIDARR_URL and LIDARR_API_KEY")
-	}
-	return nil
-}
-
 func (s *Service) do(method, path string, query url.Values, body any, out any) error {
 	cfg := s.GetConfig()
 	if cfg.URL == "" || cfg.APIKey == "" {
@@ -191,7 +183,9 @@ type Album struct {
 // match), so a search can target just that album instead of the artist's
 // whole discography.
 func (s *Service) FindAlbumForArtist(artistID int, albumTitle string) (*Album, error) {
-	if albumTitle == "" {
+	normalize := func(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+	target := normalize(albumTitle)
+	if target == "" {
 		return nil, nil
 	}
 	var albums []Album
@@ -199,8 +193,6 @@ func (s *Service) FindAlbumForArtist(artistID int, albumTitle string) (*Album, e
 	if err := s.do(http.MethodGet, "/album", q, nil, &albums); err != nil {
 		return nil, err
 	}
-	normalize := func(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
-	target := normalize(albumTitle)
 	for _, a := range albums {
 		if normalize(a.Title) == target {
 			return &a, nil
