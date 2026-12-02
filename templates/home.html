@@ -35,8 +35,18 @@
       <a class="segmented-item{{if .Filter.Attention}} is-active{{end}}" href="{{.Query.With "fAttention" "1"}}" title="Has missing tracks, or its last refresh failed">Needs attention{{with .TotalAttention}} <span class="badge badge-warning">{{.}}</span>{{end}}</a>
       <a class="segmented-item{{if eq .Filter.Schedule "on"}} is-active{{end}}" href="{{.Query.With "fSchedule" "on"}}">Scheduled</a>
     </nav>
-    <form method="get" action="/" role="search" class="push">
-      {{range $k, $v := .Query}}{{if ne $k "q"}}<input type="hidden" name="{{$k}}" value="{{index $v 0}}">{{end}}{{end}}
+    <form method="get" action="/" role="search" class="cluster cluster-sm push">
+      {{range $k, $v := .Query}}{{if and (ne $k "q") (ne $k "sort") (ne $k "dir")}}<input type="hidden" name="{{$k}}" value="{{index $v 0}}">{{end}}{{end}}
+      <select name="sort" aria-label="Sort playlists by" class="select select-sm is-auto" onchange="this.form.submit()">
+        <option value="name"{{if or (eq .Sort "") (eq .Sort "name")}} selected{{end}}>Sort: Name</option>
+        <option value="tracks"{{if eq .Sort "tracks"}} selected{{end}}>Sort: Tracks</option>
+        <option value="duration"{{if eq .Sort "duration"}} selected{{end}}>Sort: Duration</option>
+        <option value="missing"{{if eq .Sort "missing"}} selected{{end}}>Sort: Missing</option>
+        <option value="nextRun"{{if eq .Sort "nextRun"}} selected{{end}}>Sort: Schedule</option>
+        <option value="dateAdded"{{if eq .Sort "dateAdded"}} selected{{end}}>Sort: Added</option>
+        <option value="source"{{if eq .Sort "source"}} selected{{end}}>Sort: Source</option>
+      </select>
+      <a class="btn btn-ghost btn-icon btn-sm" href="{{.Query.SortHref (or .Sort "name")}}" title="Toggle sort direction" aria-label="Toggle sort direction ({{if eq .Dir "desc"}}descending{{else}}ascending{{end}})">{{if eq .Dir "desc"}}&darr;{{else}}&uarr;{{end}}</a>
       <input type="search" name="q" value="{{.Filter.Search}}" placeholder="Search playlists" aria-label="Search playlists" class="input input-sm is-auto">
     </form>
   </div>

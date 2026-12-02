@@ -9,8 +9,8 @@
   <span class="empty-state-hint">Create one to auto-generate a Collection per genre/decade/year/etc. in a library.</span>
 </div>
 {{else}}
-<div>
-<table class="table">
+<div class="table-wrap">
+<table class="table is-stacked">
   <thead>
     <tr>
       <th>Name</th>
@@ -26,14 +26,14 @@
   <tbody>
     {{range .Sets}}
     <tr id="dynamic-collection-row-{{.ID}}" data-row-menu>
-      <td>{{.Name}}</td>
-      {{if $.MultiServer}}<td>{{.ServerName}}</td>{{end}}
-      <td>{{.LibraryDisplay}}</td>
-      <td><span class="badge">{{.TypeLabel}}</span></td>
-      <td>{{.TitleFormat}}</td>
-      <td><span class="mono">{{.GeneratedCount}}</span></td>
-      <td>{{if eq .SyncMode "add_only"}}Add only{{else}}Sync{{end}}</td>
-      <td class="col-actions">
+      <td data-label="Name">{{.Name}}</td>
+      {{if $.MultiServer}}<td data-label="Server">{{.ServerName}}</td>{{end}}
+      <td data-label="Library">{{.LibraryDisplay}}</td>
+      <td data-label="Type"><span class="badge">{{.TypeLabel}}</span></td>
+      <td data-label="Title Format">{{.TitleFormat}}</td>
+      <td data-label="Generated"><span class="mono">{{.GeneratedCount}}</span></td>
+      <td data-label="Sync Mode">{{if eq .SyncMode "add_only"}}Add only{{else}}Sync{{end}}</td>
+      <td class="col-actions" data-label="Actions">
         <div class="cluster cluster-sm">
           <button type="button" class="btn btn-icon btn-sm" title="Edit this set" aria-label="Edit {{.Name}}" hx-get="/dynamic-collections/{{.ID}}" hx-target="#modal-root" hx-swap="innerHTML">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4Z"/></svg>

@@ -14,8 +14,8 @@
 {{else}}
 {{$collectionID := .CollectionID}}
 <div class="stack bulk-select-scope">
-<div>
-<table class="table">
+<div class="table-wrap">
+<table class="table is-stacked">
   <thead>
     <tr>
       <th class="col-select"><input type="checkbox" class="checkbox select-all-in-table" aria-label="Select all missing items"></th>
@@ -30,11 +30,11 @@
     {{range .Items}}
     <tr>
       <td class="col-select"><input type="checkbox" name="id" value="{{.ID}}" class="checkbox row-select" aria-label="Select {{.Title}}"></td>
-      <td>{{.Title}}</td>
-      <td>{{if eq .MediaType "tv"}}TV Show{{else}}Movie{{end}}</td>
-      <td>{{if .Year.Valid}}{{.Year.Int64}}{{else}}—{{end}}</td>
-      <td>{{.ProviderLabel}}</td>
-      <td class="col-actions">
+      <td data-label="Title">{{.Title}}</td>
+      <td data-label="Type">{{if eq .MediaType "tv"}}TV Show{{else}}Movie{{end}}</td>
+      <td data-label="Year">{{if .Year.Valid}}{{.Year.Int64}}{{else}}—{{end}}</td>
+      <td data-label="Source">{{.ProviderLabel}}</td>
+      <td class="col-actions" data-label="Actions">
         <div class="cluster cluster-sm">
           {{if .Link}}
           <a class="btn btn-icon btn-sm" title="View on {{.ProviderLabel}}" aria-label="View {{.Title}} on {{.ProviderLabel}}" href="{{.Link}}" target="_blank" rel="noopener">
