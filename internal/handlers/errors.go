@@ -34,6 +34,13 @@ func (w *startedResponseWriter) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
+func (w *startedResponseWriter) Flush() {
+	w.started = true
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
 func (w *startedResponseWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
 }

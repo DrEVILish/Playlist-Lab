@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/go-chi/chi/v5/middleware"
 )
 
 func TestLogFailuresRecordsMessageForRejectedRequests(t *testing.T) {
@@ -66,5 +68,28 @@ func TestClientErrorEndpointLogsAndIgnoresEmptyOrInvalid(t *testing.T) {
 	out := buf.String()
 	if !strings.Contains(out, "client error") || !strings.Contains(out, "boom") || !strings.Contains(out, "/settings") {
 		t.Fatalf("expected client error log, got:\n%s", out)
+	}
+}
+
+func TestMiddlewareStackPreservesHTTPFlusher(t *testing.T) {
+	var flushed bool
+	h := middleware.Compress(5)(Recoverer(nil)(LogFailures(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f, ok := w.(http.Flusher)
+		if !ok {
+			http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: ok\n\n"))
+		f.Flush()
+		flushed = true
+	}))))
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/notifications/stream", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !flushed || !rec.Flushed {
+		t.Fatalf("status=%d flushed=%t rec.Flushed=%t body=%q", rec.Code, flushed, rec.Flushed, rec.Body.String())
 	}
 }
