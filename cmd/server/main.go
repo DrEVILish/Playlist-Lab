@@ -302,6 +302,7 @@ func main() {
 	})
 	deemixService := deemix.New(deemix.Config{ARL: deemixArl}, sqlDB, notificationStore)
 	deemixService.SetMusicBrainz(mbClient)
+	playlistsHandler.Deemix = deemixService
 	lidarrService := lidarr.New(lidarr.Config{URL: lidarrURL, APIKey: lidarrAPIKey}, sqlDB, notificationStore)
 	handlers.RegisterMissing(r, mw, &handlers.MissingHandler{
 		DB: sqlDB, PlexAuth: plexClient, Tmpl: tmpl, Notifications: notificationStore, Queue: actionQueue,

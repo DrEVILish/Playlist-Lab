@@ -20,6 +20,7 @@ import (
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
 	"github.com/drevilish/playlist-lab/internal/services/actionqueue"
+	deemixsvc "github.com/drevilish/playlist-lab/internal/services/deemix"
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
 	"github.com/drevilish/playlist-lab/internal/services/plex"
 	"github.com/drevilish/playlist-lab/internal/services/scheduler"
@@ -31,6 +32,11 @@ type PlaylistsHandler struct {
 	Tmpl          *Templates
 	Notifications *notifications.Store
 	Queue         *actionqueue.Queue
+	Deemix        *deemixsvc.Service
+}
+
+func (h *PlaylistsHandler) deemixReady() bool {
+	return h.Deemix != nil && h.Deemix.ARL() != ""
 }
 
 func RegisterPlaylists(r chi.Router, mw *auth.Middleware, h *PlaylistsHandler) {
@@ -92,6 +98,7 @@ type playlistRow struct {
 	LastRunStatus  string // "success"/"failed"/"running"; empty if never run
 	ScheduleFailed bool
 	NeedsAttention bool
+	DeemixReady    bool
 }
 
 func (h *PlaylistsHandler) index(w http.ResponseWriter, r *http.Request) {
@@ -188,6 +195,7 @@ func (h *PlaylistsHandler) loadPlaylistRows(user *db.User, client *plex.Client, 
 		slog.Error("failed to load schedule execution statuses", "error", err)
 	}
 
+	deemixReady := h.deemixReady()
 	var rows []playlistRow
 	totalMissing, totalAttention := len(missingTracks), 0
 	for _, p := range plexPlaylists {
@@ -200,7 +208,8 @@ func (h *PlaylistsHandler) loadPlaylistRows(user *db.User, client *plex.Client, 
 			CoverURL: ImageProxyURL(p.Composite),
 			// Plex's own added date, so playlists made outside Playlist Lab
 			// still sort and filter by date; an imported one's DB date wins.
-			CreatedAt: p.AddedAt,
+			CreatedAt:   p.AddedAt,
+			DeemixReady: deemixReady,
 		}
 		if t, ok := trackedByPlexID[p.RatingKey]; ok {
 			row.Source = t.Source
@@ -765,6 +774,7 @@ func (h *PlaylistsHandler) editor(w http.ResponseWriter, r *http.Request) {
 		"DBID":              dbID,
 		"Header":            header,
 		"EditorColumnsJSON": columnsJSON,
+		"DeemixReady":       h.deemixReady(),
 	})
 }
 

@@ -383,6 +383,9 @@
 {{define "playlistRowActions"}}
 <button type="button" class="context-menu-item" role="menuitem" hx-get="/playlists/{{.PlexID}}/share" hx-target="#modal-root" hx-swap="innerHTML">Share&hellip;</button>
 {{if .DBID}}
+{{if and .DeemixReady .MissingCount}}
+<button type="button" class="context-menu-item" role="menuitem" hx-post="/missing/deemix-all" hx-vals='{"playlistId":"{{.DBID}}"}' hx-target="#notifications" hx-swap="innerHTML" hx-confirm="Retry matching, then download all {{.MissingCount}} missing track(s) in &quot;{{.Name}}&quot; with deemix?">Download all missing</button>
+{{end}}
 <button type="button" class="context-menu-item" role="menuitem" hx-get="/playlists/{{.PlexID}}/schedule" hx-target="#modal-root" hx-swap="innerHTML">{{if .ScheduleID}}Manage schedule&hellip;{{else}}Create schedule&hellip;{{end}}</button>
 {{if .ScheduleID}}
 <!-- Re-import reaches scheduler.Run, which needs a real schedules row for

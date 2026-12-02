@@ -76,6 +76,9 @@
       </button>
       <div class="context-menu" popover id="editor-more" role="menu">
         <button type="button" class="context-menu-item" role="menuitem" popovertarget="editor-rename">Rename&hellip;</button>
+        {{if and .DeemixReady .DBID $header.MissingCount}}
+        <button type="button" class="context-menu-item" role="menuitem" hx-post="/missing/deemix-all" hx-vals='{"playlistId":"{{.DBID}}"}' hx-target="#notifications" hx-swap="innerHTML" hx-confirm="Retry matching, then download all {{$header.MissingCount}} missing track(s) in &quot;{{.Name}}&quot; with deemix?">Download all missing</button>
+        {{end}}
         <button type="button" class="context-menu-item" role="menuitem" onclick="document.getElementById('editor-cover-input').click()">Upload cover&hellip;</button>
         <button type="button" class="context-menu-item" role="menuitem" hx-get="/playlists/{{$plexId}}/share" hx-target="#modal-root" hx-swap="innerHTML">Share&hellip;</button>
         <button type="button" class="context-menu-item" role="menuitem" hx-post="/playlists/{{$plexId}}/dedupe"

@@ -24,6 +24,7 @@
     <!-- Plain buttons (hx-vals/hx-include, no wrapping <form>) - see
          missing.html. -->
       <button type="button" class="btn btn-secondary btn-sm" hx-post="/missing/retry" hx-vals='{"playlistId": "{{.PlaylistID}}"}' hx-target="#retry-status" hx-swap="innerHTML">Retry this playlist</button>
+      {{if $deemix}}<button type="button" class="btn btn-secondary btn-sm" hx-post="/missing/deemix-all" hx-vals='{"playlistId": "{{.PlaylistID}}"}' hx-target="#notifications" hx-swap="innerHTML" hx-confirm="Retry matching, then download every missing track in &quot;{{.PlaylistName}}&quot; with deemix?">Download all</button>{{end}}
       <button type="button" class="btn btn-tertiary btn-sm" hx-delete="/missing/playlist/{{.PlaylistID}}{{if $scope}}?listScope={{$scope}}{{end}}" hx-target="{{if $scope}}closest .missing-tracks-scope{{else}}#missing-list{{end}}" hx-swap="innerHTML" hx-confirm="Stop tracking every missing track in this playlist?">Clear list</button>
   </div>
 
