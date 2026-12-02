@@ -108,26 +108,33 @@ func (h *NotificationsHandler) stream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 
-	send := func() {
-		writeSSEEvent(w, h.renderFragment(user.ID))
-		flusher.Flush()
-	}
-	send()
-
-	changes, unsubscribe := h.Store.Subscribe()
+	changes, unsubscribe := h.Store.SubscribeUser(user.ID)
 	defer unsubscribe()
+
+	send := func() bool {
+		if err := writeSSEEvent(w, h.renderFragment(user.ID)); err != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+	if !send() {
+		return
+	}
 
 	keepAlive := time.NewTicker(25 * time.Second)
 	defer keepAlive.Stop()
 
 	for {
 		select {
-		case changedUserID := <-changes:
-			if changedUserID == user.ID {
-				send()
+		case <-changes:
+			if !send() {
+				return
 			}
 		case <-keepAlive.C:
-			fmt.Fprint(w, ": keep-alive\n\n")
+			if _, err := fmt.Fprint(w, ": keep-alive\n\n"); err != nil {
+				return
+			}
 			flusher.Flush()
 		case <-r.Context().Done():
 			return
@@ -155,9 +162,12 @@ func (h *NotificationsHandler) renderFragment(userID int64) string {
 // switching to unnamed is the direct replacement - see the htmx-sse
 // extension's own console.warn for "sse-swap is removed in htmx 4" for the
 // upstream migration guidance this follows.
-func writeSSEEvent(w http.ResponseWriter, data string) {
+func writeSSEEvent(w http.ResponseWriter, data string) error {
 	for _, line := range strings.Split(strings.TrimSuffix(data, "\n"), "\n") {
-		fmt.Fprintf(w, "data: %s\n", strings.TrimSuffix(line, "\r"))
+		if _, err := fmt.Fprintf(w, "data: %s\n", strings.TrimSuffix(line, "\r")); err != nil {
+			return err
+		}
 	}
-	fmt.Fprint(w, "\n")
+	_, err := fmt.Fprint(w, "\n")
+	return err
 }

@@ -58,8 +58,8 @@ func TestImageProxy_RelaysBytesWithoutLeakingToken(t *testing.T) {
 	if got := rec.Header().Get("Content-Type"); got != "image/png" {
 		t.Errorf("Content-Type = %q, want image/png forwarded from upstream", got)
 	}
-	if got := rec.Header().Get("Cache-Control"); got != "private, no-store" {
-		t.Errorf("Cache-Control = %q, want private, no-store", got)
+	if got := rec.Header().Get("Cache-Control"); got != "private, max-age=86400" {
+		t.Errorf("Cache-Control = %q, want private, max-age=86400", got)
 	}
 	if gotPath != "/library/metadata/42/composite/1" {
 		t.Errorf("upstream path = %q, want the requested composite path", gotPath)

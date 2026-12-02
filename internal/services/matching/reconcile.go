@@ -35,9 +35,10 @@ type ReconcileOptions struct {
 // ReconcileMissingTrack polls Plex up to opts.MaxAttempts times for
 // opts.MissingTrackID, inserting it into its playlist as soon as it matches.
 func ReconcileMissingTrack(sqlDB *sql.DB, notif *notifications.Store, opts ReconcileOptions) {
-	client := plex.NewClient(opts.ServerURL, opts.PlexToken, "", "Playlist Lab")
-
 	for attempt := 1; attempt <= opts.MaxAttempts; attempt++ {
+		// Create a fresh Plex client per attempt so plex.Client's 5-minute
+		// artist/search cache from attempt 1 doesn't hide newly scanned tracks.
+		client := plex.NewClient(opts.ServerURL, opts.PlexToken, "", "Playlist Lab")
 		tracks, err := db.GetUserMissingTracks(sqlDB, opts.UserID)
 		if err != nil {
 			time.Sleep(opts.PollInterval)

@@ -24,6 +24,11 @@ func processCoverImage(raw []byte, asPNG bool, jpegQuality int) ([]byte, string)
 	if len(raw) == 0 {
 		return nil, "image/jpeg"
 	}
+	// Deezer's CDN already returns quality-80 JPEG; skip decode+re-encode
+	// unless converting to PNG or explicitly lowering JPEG quality.
+	if !asPNG && (jpegQuality <= 0 || jpegQuality >= 80) {
+		return raw, "image/jpeg"
+	}
 	img, err := jpeg.Decode(bytes.NewReader(raw))
 	if err != nil {
 		return raw, "image/jpeg"
@@ -85,7 +90,31 @@ func saveImageFile(dir, name string, raw []byte, format string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(dest, data, 0o644)
+	// Write atomically via a temp file so concurrent album workers never tear
+	// cover.jpg / folder.jpg on disk.
+	tmp, err := os.CreateTemp(dir, ".playlist-lab-art-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Chmod(tmpPath, 0o644); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, dest); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
 }
 
 // fetchArtistImage downloads a track's main artist image at the given

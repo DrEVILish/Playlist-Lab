@@ -66,29 +66,36 @@ type Store struct {
 	byID map[int64][]Notification
 
 	subMu     sync.Mutex
-	subs      map[int]chan int64
+	subs      map[int64]map[int]chan struct{}
 	nextSubID int
 }
 
 func NewStore() *Store {
-	return &Store{byID: map[int64][]Notification{}, subs: map[int]chan int64{}}
+	return &Store{byID: map[int64][]Notification{}, subs: map[int64]map[int]chan struct{}{}}
 }
 
-// Subscribe registers a listener for "this user's feed changed" events (one
-// per connected SSE tab, matching onNotificationsChanged's per-listener
-// design). The returned channel is buffered and never closed by the store;
-// call the returned unsubscribe func when the connection ends.
-func (s *Store) Subscribe() (<-chan int64, func()) {
-	ch := make(chan int64, 16)
+// SubscribeUser registers a listener for changes to one user's feed (one per
+// connected SSE tab). The returned channel has capacity 1 and coalesces rapid
+// updates; call the returned unsubscribe func when the connection ends.
+func (s *Store) SubscribeUser(userID int64) (<-chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
 	s.subMu.Lock()
 	id := s.nextSubID
 	s.nextSubID++
-	s.subs[id] = ch
+	if s.subs[userID] == nil {
+		s.subs[userID] = map[int]chan struct{}{}
+	}
+	s.subs[userID][id] = ch
 	s.subMu.Unlock()
 
 	return ch, func() {
 		s.subMu.Lock()
-		delete(s.subs, id)
+		if userSubs := s.subs[userID]; userSubs != nil {
+			delete(userSubs, id)
+			if len(userSubs) == 0 {
+				delete(s.subs, userID)
+			}
+		}
 		s.subMu.Unlock()
 	}
 }
@@ -96,17 +103,25 @@ func (s *Store) Subscribe() (<-chan int64, func()) {
 func (s *Store) notify(userID int64) {
 	s.subMu.Lock()
 	defer s.subMu.Unlock()
-	for _, ch := range s.subs {
+	for _, ch := range s.subs[userID] {
 		select {
-		case ch <- userID:
-		default: // a slow/dead subscriber must never block a notification write
+		case ch <- struct{}{}:
+		default: // already has a pending refresh queued
 		}
 	}
 }
 
+func copyIntPtr(p *int) *int {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
 func (s *Store) Add(userID int64, typ Type, title, detail string, status Status, progress *int) Notification {
 	n := Notification{
-		ID: uuid.NewString(), Type: typ, Title: title, Detail: detail, Status: status, Progress: progress,
+		ID: uuid.NewString(), Type: typ, Title: title, Detail: detail, Status: status, Progress: copyIntPtr(progress),
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	}
 	s.mu.Lock()
@@ -135,7 +150,7 @@ func (s *Store) Update(userID int64, id string, patch Patch) {
 			list[i].Detail = *patch.Detail
 		}
 		if patch.Progress != nil {
-			list[i].Progress = patch.Progress
+			list[i].Progress = copyIntPtr(patch.Progress)
 		}
 		if patch.Title != nil {
 			list[i].Title = *patch.Title

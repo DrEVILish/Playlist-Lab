@@ -98,14 +98,20 @@ func allowedURL(rawURL string, domains []string) bool {
 	return false
 }
 
+// scrapeSlots caps concurrent headless Chromium tabs to avoid OOM spikes.
+var scrapeSlots = make(chan struct{}, 3)
+
 // Scrape limits navigation, redirects, and HTTP subresources to the
 // provider's HTTPS hosts. Each scrape gets an isolated browser context.
 func Scrape(ctx context.Context, label string, timeout time.Duration, pageURL string, domains []string, actions ...chromedp.Action) error {
 	if !allowedURL(pageURL, domains) {
 		return fmt.Errorf("%s requires an HTTPS URL on the provider domain", label)
 	}
-	if err := ctx.Err(); err != nil {
-		return err
+	select {
+	case scrapeSlots <- struct{}{}:
+		defer func() { <-scrapeSlots }()
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 	parent, err := sharedBrowser()
 	if err != nil {
@@ -141,8 +147,18 @@ func Scrape(ctx context.Context, label string, timeout time.Duration, pageURL st
 			return
 		}
 		go func() {
-			executor := cdp.WithExecutor(tabCtx, chromedp.FromContext(tabCtx).Target)
-			if !allowedURL(paused.Request.URL, domains) {
+			if tabCtx.Err() != nil {
+				return
+			}
+			c := chromedp.FromContext(tabCtx)
+			if c == nil || c.Target == nil {
+				return
+			}
+			executor := cdp.WithExecutor(tabCtx, c.Target)
+			if !allowedURL(paused.Request.URL, domains) ||
+				paused.ResourceType == network.ResourceTypeImage ||
+				paused.ResourceType == network.ResourceTypeMedia ||
+				paused.ResourceType == network.ResourceTypeFont {
 				_ = fetch.FailRequest(paused.RequestID, network.ErrorReasonBlockedByClient).Do(executor)
 				return
 			}

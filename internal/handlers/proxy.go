@@ -107,10 +107,11 @@ func (h *ProxyHandler) image(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "private, max-age=86400")
 	if _, err := w.Write(prefix[:n]); err != nil {
 		return
 	}
-	if _, err := io.Copy(w, body); err != nil {
+	if _, err := io.Copy(w, io.LimitReader(body, 10<<20)); err != nil {
 		slog.Debug("image proxy: copy failed", "error", err, "userId", user.ID)
 	}
 }

@@ -40,6 +40,9 @@ func Open(path string) (*sql.DB, error) {
 
 	for _, pragma := range []string{
 		"PRAGMA journal_mode = WAL",
+		"PRAGMA synchronous = NORMAL",
+		"PRAGMA temp_store = MEMORY",
+		"PRAGMA cache_size = -16000",
 		"PRAGMA foreign_keys = ON",
 	} {
 		if _, err := sqlDB.Exec(pragma); err != nil {

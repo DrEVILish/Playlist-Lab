@@ -2,6 +2,7 @@ package deemix
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -95,5 +96,70 @@ func TestInstallTrackHandlesConcurrentWritersWithoutOverwriting(t *testing.T) {
 	data, err := os.ReadFile(path)
 	if err != nil || string(data) != "second" {
 		t.Fatalf("file = %q, error = %v, want second", data, err)
+	}
+}
+
+func TestRunAlbumDownloadRecordsErrorsAndAbortsOnFatalFS(t *testing.T) {
+	svc := New(Config{ARL: "test"}, nil, nil)
+	svc.settings.DownloadLocation = filepath.Join(t.TempDir(), "readonly")
+	if err := os.MkdirAll(svc.settings.DownloadLocation, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(svc.settings.DownloadLocation, 0o755)
+
+	// Album with 2 tracks; media server returns a URL so download reaches disk
+	gwServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"error": map[string]any{},
+			"results": map[string]any{
+				"checkForm": "tok",
+				"USER":      map[string]any{"USER_ID": "1", "OPTIONS": map[string]any{"license_token": "lic", "web_hq": true}},
+			},
+		})
+	}))
+	defer gwServer.Close()
+	mediaServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{{"media": []map[string]any{{"sources": []map[string]any{{"url": "http://127.0.0.1:1/unused"}}}}}},
+		})
+	}))
+	defer mediaServer.Close()
+	svc.dz.gwLightURL = gwServer.URL
+	svc.dz.mediaURL = mediaServer.URL
+
+	tracks := []gwTrack{
+		{SNG_ID: "1", SNG_TITLE: "One", ART_NAME: "Artist", ALB_TITLE: "Album", TRACK_TOKEN: "t1"},
+		{SNG_ID: "2", SNG_TITLE: "Two", ART_NAME: "Artist", ALB_TITLE: "Album", TRACK_TOKEN: "t2"},
+	}
+	svc.runAlbumDownload("album_test_1", tracks, "3")
+	item, _ := svc.GetQueueItem("album_test_1")
+	if item == nil || item.Status != "failed" {
+		t.Fatalf("item = %+v, want status=failed", item)
+	}
+	if len(item.Errors) == 0 || item.Errors[0].Message == "" {
+		t.Fatalf("expected non-empty QueueItem.Errors on album failure, got %+v", item.Errors)
+	}
+}
+
+func TestSweepOrphanedPartFiles(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "Artist", "Album")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	orphan := filepath.Join(sub, ".playlist-lab-abc.part")
+	keep := filepath.Join(sub, "01 - Track.flac")
+	if err := os.WriteFile(orphan, []byte("partial"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keep, []byte("real"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sweepOrphanedPartFiles(dir)
+	if _, err := os.Stat(orphan); !os.IsNotExist(err) {
+		t.Fatalf("expected orphaned .part file to be removed, stat err = %v", err)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatalf("expected real track to stay, stat err = %v", err)
 	}
 }

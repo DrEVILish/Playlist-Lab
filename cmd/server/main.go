@@ -120,6 +120,9 @@ func main() {
 
 	r := chi.NewRouter()
 	r.Use(middleware.Logger)
+	// Gzip HTML/CSS/JS/JSON/SVG (~10x smaller on large playlist tables).
+	// chi's Compress skips text/event-stream by default so SSE still flushes.
+	r.Use(middleware.Compress(5))
 	// handlers.Recoverer replaces chi's default: same recover+log-stack
 	// behavior, but answers with the themed error page (DESIGN.md §10)
 	// instead of chi's plain "500 Internal Server Error" text body.

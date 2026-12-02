@@ -20,7 +20,11 @@ func fetchTracksByScraping(ctx context.Context, playlistID string) (adapters.Pla
 	pageURL := "https://open.spotify.com/playlist/" + url.PathEscape(playlistID)
 	var raw string
 	err := browser.Scrape(ctx, "Spotify Browser", 3*time.Minute, pageURL, []string{"spotify.com", "scdn.co", "spotifycdn.com"},
-		chromedp.WaitVisible(`a[href*="/track/"]`, chromedp.ByQuery),
+		chromedp.ActionFunc(func(ctx context.Context) error {
+			waitCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+			defer cancel()
+			return chromedp.WaitVisible(`a[href*="/track/"]`, chromedp.ByQuery).Do(waitCtx)
+		}),
 		chromedp.Evaluate(`window.__plTracks = new Map()`, nil),
 		chromedp.ActionFunc(collectPlaylist),
 		chromedp.Evaluate(`JSON.stringify(Array.from(window.__plTracks.values()))`, &raw),
@@ -42,17 +46,19 @@ func fetchTracksByScraping(ctx context.Context, playlistID string) (adapters.Pla
 
 func collectPlaylist(ctx context.Context) error {
 	type scrollState struct {
-		Count int
-		AtEnd bool
+		Count     int
+		AtEnd     bool
+		ScrollTop int
 	}
 	var prev scrollState
 	stable := 0
-	for stable < 4 {
+	const maxIterations = 250
+	for i := 0; i < maxIterations && stable < 4; i++ {
 		var current scrollState
 		if err := chromedp.Evaluate(collectTracksJS, &current).Do(ctx); err != nil {
 			return err
 		}
-		if current.AtEnd && current == prev {
+		if (current.AtEnd && current.Count == prev.Count) || (i > 0 && current.Count == prev.Count && current.ScrollTop == prev.ScrollTop) {
 			stable++
 		} else {
 			stable = 0
@@ -80,14 +86,14 @@ const collectTracksJS = `(() => {
     if (title && artist) window.__plTracks.set(id, { title, artist, album: '' });
   });
   const track = document.querySelector('a[href*="/track/"]');
-  let scroller = track?.parentElement;
+  let scroller = track?.closest('[data-overlayscrollbars-viewport]') || track?.parentElement;
   while (scroller && (scroller.scrollHeight <= scroller.clientHeight || !/auto|scroll/.test(getComputedStyle(scroller).overflowY))) {
     scroller = scroller.parentElement;
   }
   scroller ||= document.scrollingElement;
   const atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
   if (!atEnd) scroller.scrollBy(0, Math.max(100, Math.floor(scroller.clientHeight * .75)));
-  return {Count: window.__plTracks.size, AtEnd: atEnd};
+  return {Count: window.__plTracks.size, AtEnd: atEnd, ScrollTop: Math.round(scroller.scrollTop)};
 })()`
 
 // oembedTitle gets the playlist's display name from Spotify's public,

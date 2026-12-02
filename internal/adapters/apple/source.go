@@ -119,7 +119,7 @@ const scrapeJS = `(() => {
 func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID int64) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
 	var raw string
 	err := browser.Scrape(ctx, "Apple Music Browser", browser.DefaultTimeout, playlistURLOrID, []string{"apple.com", "mzstatic.com"},
-		chromedp.WaitVisible(`img`, chromedp.ByQuery),
+		chromedp.WaitVisible(`[data-testid="track-row"], .songs-list-row, a[href*="/song/"]`, chromedp.ByQuery),
 		chromedp.Evaluate(scrapeJS, &raw),
 	)
 	if err != nil {

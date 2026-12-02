@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -91,8 +92,8 @@ func (s *Service) buildTrackMeta(track gwTrack, settings Settings, album albumAs
 	if composer := track.SNG_CONTRIBUTORS["composer"]; len(composer) > 0 {
 		meta.Composer = strings.Join(composer, ", ")
 	}
-	if settings.Tags.ReplayGain && track.GAIN != "" {
-		meta.ReplayGain = track.GAIN + " dB"
+	if settings.Tags.ReplayGain && track.GAIN.String() != "" {
+		meta.ReplayGain = track.GAIN.String() + " dB"
 	}
 	if settings.Tags.Rating {
 		meta.Rating = computeRating(int(rank))
@@ -240,6 +241,8 @@ func (p *progressReader) Read(buf []byte) (int, error) {
 	return n, err
 }
 
+var downloadHTTPClient = &http.Client{Timeout: 10 * time.Minute}
+
 // downloadAndDecrypt streams url (a Deezer BF_CBC_STRIPE-ciphered track
 // URL) straight into destPath, decrypting as it goes so the whole file
 // never needs to fit in memory.
@@ -249,8 +252,7 @@ func downloadAndDecrypt(url, trackID string, dst io.Writer, onProgress func(read
 		return err
 	}
 	req.Header.Set("User-Agent", dzUserAgent)
-	client := &http.Client{Timeout: 10 * time.Minute}
-	resp, err := client.Do(req)
+	resp, err := downloadHTTPClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -281,6 +283,12 @@ func downloadAndDecrypt(url, trackID string, dst io.Writer, onProgress func(read
 // deemix's own getPreferredBitrate/Track.checkAndRenewTrackToken combo)
 // then downloads, decrypts, and tags it. Returns the final file path.
 func (s *Service) downloadOneTrack(track gwTrack, bitrate string, settings Settings, albumTrack bool, loadAlbum func(gwTrack) albumAssets, onProgress func(read, total int64)) (string, error) {
+	release := s.acquireDownloadSlot(settings.QueueConcurrency)
+	defer release()
+	return s.downloadOneTrackLocked(track, bitrate, settings, albumTrack, loadAlbum, onProgress, true)
+}
+
+func (s *Service) downloadOneTrackLocked(track gwTrack, bitrate string, settings Settings, albumTrack bool, loadAlbum func(gwTrack) albumAssets, onProgress func(read, total int64), allowTokenRefresh bool) (string, error) {
 	preferred := formatForBitrate(bitrate)
 	chain := fallbackChain(preferred, settings.FallbackBitrate)
 
@@ -288,6 +296,12 @@ func (s *Service) downloadOneTrack(track gwTrack, bitrate string, settings Setti
 	var lastErr error
 	for _, format := range chain {
 		u, err := s.dz.getTrackURL(track.TRACK_TOKEN, format)
+		if errors.Is(err, errTrackTokenExpired) && allowTokenRefresh {
+			if fresh, ferr := s.dz.getTrack(track.SNG_ID.String()); ferr == nil && fresh.TRACK_TOKEN != "" {
+				track.TRACK_TOKEN = fresh.TRACK_TOKEN
+				u, err = s.dz.getTrackURL(track.TRACK_TOKEN, format)
+			}
+		}
 		if err == nil && u != "" {
 			downloadURL, usedFormat = u, format
 			break
@@ -296,17 +310,25 @@ func (s *Service) downloadOneTrack(track gwTrack, bitrate string, settings Setti
 	}
 
 	if downloadURL == "" {
-		if track.FALLBACK != nil {
-			if fbID := track.FALLBACK.SNG_ID.String(); fbID != "" && fbID != "0" {
+		if fb := track.FALLBACK.Ptr(); fb != nil && !errors.Is(lastErr, errWrongLicense) {
+			if fbID := fb.SNG_ID.String(); fbID != "" && fbID != "0" {
 				if fbTrack, err := s.dz.getTrack(fbID); err == nil {
 					slog.Warn("[Deemix] track unavailable, trying its fallback release", "trackId", track.SNG_ID.String(), "fallbackId", fbID)
-					// A fallback release is the last attempt. Its own fallback can cycle back here.
-					fbTrack.FALLBACK = nil
-					return s.downloadOneTrack(*fbTrack, bitrate, settings, albumTrack, loadAlbum, onProgress)
+					// Preserve original album placement & numbering when downloading as
+					// part of an album so fallback tracks don't scatter into another folder.
+					if albumTrack {
+						fbTrack.ALB_ID = track.ALB_ID
+						fbTrack.ALB_TITLE = track.ALB_TITLE
+						fbTrack.ALB_PICTURE = track.ALB_PICTURE
+						fbTrack.TRACK_NUMBER = track.TRACK_NUMBER
+						fbTrack.DISK_NUMBER = track.DISK_NUMBER
+					}
+					fbTrack.FALLBACK = flexObject[gwFallbackRef]{}
+					return s.downloadOneTrackLocked(*fbTrack, bitrate, settings, albumTrack, loadAlbum, onProgress, false)
 				}
 			}
 		}
-		if settings.FeelingLucky {
+		if settings.FeelingLucky && (lastErr == nil || errors.Is(lastErr, errNoTrackURL)) {
 			if u, ok := legacyCryptedStreamURL(track.SNG_ID.String(), track.MD5_ORIGIN, track.MEDIA_VERSION.String(), bitrate); ok {
 				slog.Info("[Deemix] get_url failed, trying the legacy CDN URL scheme (feelingLucky)", "trackId", track.SNG_ID.String())
 				downloadURL, usedFormat = u, formatForBitrate(bitrate)
@@ -338,7 +360,7 @@ func (s *Service) downloadOneTrack(track gwTrack, bitrate string, settings Setti
 			return err
 		}
 		if err := tagFile(tmp.Name(), usedFormat, meta, settings.Tags); err != nil {
-			slog.Warn("[Deemix] downloaded but failed to tag", "path", dest, "error", err)
+			return fmt.Errorf("tagging track: %w", err)
 		}
 		return nil
 	})
@@ -404,8 +426,18 @@ func installTrack(dest, mode string, write func(*os.File) error) (bool, error) {
 		if errors.Is(err, os.ErrExist) {
 			return false, nil
 		}
+		if errors.Is(err, syscall.EOPNOTSUPP) || errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.ENOSYS) {
+			if _, statErr := os.Stat(dest); statErr == nil {
+				return false, nil
+			}
+			err = os.Rename(tmp.Name(), dest)
+		}
 	}
 	return err == nil, err
+}
+
+func isFatalFSError(err error) bool {
+	return errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EROFS) || errors.Is(err, syscall.ENOSPC)
 }
 
 // runPostDownloadCommand runs Settings.ExecuteCommand (admin-only, same
@@ -445,12 +477,16 @@ func (s *Service) runTrackDownload(uuid string, track gwTrack, bitrate string) {
 		}
 	}()
 	settings := s.Settings()
+	lastPct := -1
 	_, err := s.downloadOneTrack(track, bitrate, settings, false, s.albumAssetsFor(settings), func(read, total int64) {
 		pct := 0
 		if total > 0 {
 			pct = int(read * 100 / total)
 		}
-		report("downloading", pct, "")
+		if pct != lastPct {
+			lastPct = pct
+			report("downloading", pct, "")
+		}
 	})
 	if err != nil {
 		slog.Error("[Deemix] download failed", "uuid", uuid, "title", title, "error", err)
@@ -480,10 +516,12 @@ func (s *Service) runAlbumDownload(uuid string, tracks []gwTrack, bitrate string
 
 	var mu sync.Mutex
 	var downloaded, failed int
+	var firstErr string
+	var fatalFS error
 	report := func() {
 		mu.Lock()
 		defer mu.Unlock()
-		d, f := downloaded, failed
+		d, f, errMsg := downloaded, failed, firstErr
 		status, progress := "downloading", 0
 		if total > 0 {
 			progress = d * 100 / total
@@ -499,7 +537,11 @@ func (s *Service) runAlbumDownload(uuid string, tracks []gwTrack, bitrate string
 				status = "completed"
 			}
 		}
-		s.setQueueItem(uuid, QueueItem{Status: status, Progress: progress, Title: title, Artist: artist, Size: total, Downloaded: d})
+		item := QueueItem{Status: status, Progress: progress, Title: title, Artist: artist, Size: total, Downloaded: d}
+		if errMsg != "" {
+			item.Errors = []queueError{{Message: errMsg}}
+		}
+		s.setQueueItem(uuid, item)
 	}
 	report()
 
@@ -512,6 +554,16 @@ func (s *Service) runAlbumDownload(uuid string, tracks []gwTrack, bitrate string
 	sem := make(chan struct{}, concurrency)
 	var wg sync.WaitGroup
 	for _, track := range tracks {
+		mu.Lock()
+		aborted := fatalFS
+		mu.Unlock()
+		if aborted != nil {
+			mu.Lock()
+			failed++
+			mu.Unlock()
+			report()
+			continue
+		}
 		wg.Add(1)
 		sem <- struct{}{}
 		go func(track gwTrack) {
@@ -522,6 +574,9 @@ func (s *Service) runAlbumDownload(uuid string, tracks []gwTrack, bitrate string
 					slog.Error("[Deemix] album track worker panicked", "uuid", uuid, "track", track.SNG_TITLE, "panic", r)
 					mu.Lock()
 					failed++
+					if firstErr == "" {
+						firstErr = fmt.Sprintf("internal error: %v", r)
+					}
 					mu.Unlock()
 					report()
 				}
@@ -532,6 +587,12 @@ func (s *Service) runAlbumDownload(uuid string, tracks []gwTrack, bitrate string
 				}
 				mu.Lock()
 				failed++
+				if firstErr == "" {
+					firstErr = err.Error()
+				}
+				if isFatalFSError(err) && fatalFS == nil {
+					fatalFS = err
+				}
 				mu.Unlock()
 			} else {
 				mu.Lock()

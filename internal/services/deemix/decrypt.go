@@ -52,8 +52,7 @@ func decryptStream(dst io.Writer, src io.Reader, trackID string) error {
 	for {
 		n, readErr := io.ReadFull(src, buf)
 		if n > 0 {
-			out := make([]byte, n)
-			copy(out, buf[:n])
+			out := buf[:n]
 			if n >= chunkSize {
 				cbc := cipher.NewCBCDecrypter(block, blowfishIV)
 				cbc.CryptBlocks(out[:chunkSize], out[:chunkSize])

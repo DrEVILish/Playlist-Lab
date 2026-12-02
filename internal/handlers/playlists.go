@@ -1364,7 +1364,7 @@ func (h *PlaylistsHandler) rename(w http.ResponseWriter, r *http.Request) {
 	h.Notifications.Add(user.ID, notifications.TypeAction, "Rename playlist", name, notifications.StatusSuccess, nil)
 	// Back to this same playlist's editor, not home - the user is mid-edit,
 	// not done with it just because they renamed it.
-	w.Header().Set("HX-Redirect", "/playlists/"+plexID)
+	w.Header().Set("HX-Redirect", "/playlists/"+url.PathEscape(plexID))
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -1382,6 +1382,9 @@ func (h *PlaylistsHandler) uploadCover(w http.ResponseWriter, r *http.Request) {
 	if err := parseLimitedMultipart(w, r, maxCoverUploadSize); err != nil {
 		http.Error(w, "cover image too large (max 5MB)", http.StatusRequestEntityTooLarge)
 		return
+	}
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
 	}
 	file, _, err := r.FormFile("cover")
 	if err != nil {
@@ -1418,7 +1421,7 @@ func (h *PlaylistsHandler) uploadCover(w http.ResponseWriter, r *http.Request) {
 	h.Notifications.Add(user.ID, notifications.TypeAction, "Upload playlist cover", "Uploaded", notifications.StatusSuccess, nil)
 	// Back to this same playlist's editor, not home - same reasoning as
 	// rename above.
-	w.Header().Set("HX-Redirect", "/playlists/"+plexID)
+	w.Header().Set("HX-Redirect", "/playlists/"+url.PathEscape(plexID))
 	w.WriteHeader(http.StatusOK)
 }
 

@@ -232,3 +232,12 @@ func TestParseFriendIDs_MalformedAndNonNumeric(t *testing.T) {
 		t.Fatalf("ids = %v, want [101 202]", ids)
 	}
 }
+
+func TestSwitchToManagedUser_RejectsPathTraversal(t *testing.T) {
+	c := NewPlexClient("test-client-id", "Playlist Lab")
+	for _, badID := range []string{"", "../admin", "123/switch", "123?foo=1", "user id"} {
+		if _, err := c.SwitchToManagedUser("tok", badID); err == nil {
+			t.Fatalf("expected SwitchToManagedUser to reject %q", badID)
+		}
+	}
+}

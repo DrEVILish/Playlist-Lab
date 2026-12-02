@@ -147,7 +147,7 @@ func tagMP3File(path string, meta trackMeta, tags TagSettings) error {
 	}
 	defer tag.Close()
 	tag.SetVersion(3)
-	tag.SetDefaultEncoding(id3v2.EncodingUTF8)
+	tag.SetDefaultEncoding(id3v2.EncodingUTF16)
 
 	if tags.Title {
 		tag.SetTitle(meta.Title)

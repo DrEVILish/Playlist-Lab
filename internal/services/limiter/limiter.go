@@ -31,10 +31,9 @@ func Run[T any](s Semaphore, fn func() (T, error)) (T, error) {
 	return fn()
 }
 
-// One in-flight call per resource type, app-wide - see task-queues.ts for
-// why this is capped to strictly one rather than a small pool.
+// Bounded in-flight concurrency per resource type, app-wide.
 var (
-	Plex     = New(1)
-	External = New(1)
+	Plex     = New(4)
+	External = New(4)
 	Matching = New(1)
 )

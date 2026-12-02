@@ -452,8 +452,24 @@ func parseFriendIDs(body io.Reader) ([]int, error) {
 // SwitchToManagedUser obtains a Plex Home managed user's own auth token via
 // the account-level switch endpoint - requires the Plex Home owner's
 // (admin's) token.
+func validPlexHomeUserID(id string) bool {
+	if id == "" || len(id) > 128 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		ch := id[i]
+		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '-' || ch == '_') {
+			return false
+		}
+	}
+	return true
+}
+
 func (c *PlexClient) SwitchToManagedUser(adminToken, plexHomeUserID string) (string, error) {
-	req, err := http.NewRequest(http.MethodPost, plexAPIBase+"/home/users/"+plexHomeUserID+"/switch", nil)
+	if !validPlexHomeUserID(plexHomeUserID) {
+		return "", fmt.Errorf("invalid Plex Home user ID")
+	}
+	req, err := http.NewRequest(http.MethodPost, plexAPIBase+"/home/users/"+url.PathEscape(plexHomeUserID)+"/switch", nil)
 	if err != nil {
 		return "", err
 	}

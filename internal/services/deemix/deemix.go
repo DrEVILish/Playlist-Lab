@@ -11,11 +11,11 @@ package deemix
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
-	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -127,6 +127,10 @@ type Service struct {
 
 	reconcileSlots limiter.Semaphore
 
+	downloadSemMu  sync.Mutex
+	downloadSemCap int
+	downloadSem    chan struct{}
+
 	scanMu       sync.Mutex
 	pendingScans map[[2]string]bool
 
@@ -223,30 +227,37 @@ func (s *Service) ReloadSettings() {
 // raw top results, caller picks one. No login required (deezer-js's api.js
 // search_track is unauthenticated), matching this method's original
 // deemix-server-proxied behavior.
+// acquireDownloadSlot bounds total concurrent track downloads across all
+// single-track and album jobs to Settings.QueueConcurrency, preventing OOM
+// and Deezer throttling during bulk "Deemix All" batches.
+func (s *Service) acquireDownloadSlot(limit int) func() {
+	if limit < 1 {
+		limit = 1
+	}
+	s.downloadSemMu.Lock()
+	if s.downloadSem == nil || s.downloadSemCap != limit {
+		s.downloadSem = make(chan struct{}, limit)
+		s.downloadSemCap = limit
+	}
+	sem := s.downloadSem
+	s.downloadSemMu.Unlock()
+	sem <- struct{}{}
+	return func() { <-sem }
+}
+
 func (s *Service) SearchTrack(term string) ([]SearchResult, error) {
 	if s.Settings().LogSearched {
 		slog.Info("[Deemix] searching", "term", term)
 	}
-	req, err := http.NewRequest(http.MethodGet, "https://api.deezer.com/search/track", nil)
-	if err != nil {
-		return nil, err
-	}
-	q := req.URL.Query()
+	q := url.Values{}
 	q.Set("q", term)
 	q.Set("index", "0")
-	q.Set("limit", "5")
-	req.URL.RawQuery = q.Encode()
+	q.Set("limit", "10")
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
 	var data struct {
 		Data []SearchResult `json:"data"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+	if err := publicAPIGet("https://api.deezer.com/search/track?"+q.Encode(), &data); err != nil {
 		return nil, err
 	}
 	return data.Data, nil
@@ -332,21 +343,11 @@ func (s *Service) FindBestMatches(title, artist string, settings matching.Settin
 	return scored, nil
 }
 
-var deezerPublicHTTP = &http.Client{Timeout: 15 * time.Second}
-
 func (s *Service) fetchTrackISRC(trackID int) string {
-	resp, err := deezerPublicHTTP.Get(fmt.Sprintf("https://api.deezer.com/track/%d", trackID))
-	if err != nil {
-		return ""
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return ""
-	}
 	var data struct {
 		ISRC string `json:"isrc"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&data); err != nil {
+	if err := publicAPIGet(fmt.Sprintf("https://api.deezer.com/track/%d", trackID), &data); err != nil {
 		return ""
 	}
 	return strings.TrimSpace(data.ISRC)
@@ -357,16 +358,11 @@ func (s *Service) fetchTrackISRC(trackID int) string {
 // real multi-track album/EP. Returns (0, false) on any failure so the
 // caller falls back to downloading just the matched track.
 func (s *Service) getAlbumTrackCount(albumID int) (int, bool) {
-	resp, err := deezerPublicHTTP.Get(fmt.Sprintf("https://api.deezer.com/album/%d", albumID))
-	if err != nil {
-		slog.Warn("[Deemix] Failed to fetch album track count, downloading matched track only", "albumId", albumID, "error", err)
-		return 0, false
-	}
-	defer resp.Body.Close()
 	var data struct {
 		NbTracks int `json:"nb_tracks"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+	if err := publicAPIGet(fmt.Sprintf("https://api.deezer.com/album/%d", albumID), &data); err != nil {
+		slog.Warn("[Deemix] Failed to fetch album track count, downloading matched track only", "albumId", albumID, "error", err)
 		return 0, false
 	}
 	return data.NbTracks, true
@@ -574,6 +570,9 @@ func (s *Service) StartDownload(req DownloadRequest) {
 // ResumeDownloads reports interrupted downloads at startup. The native
 // worker runs inside this process, so users must retry interrupted work.
 func (s *Service) ResumeDownloads() {
+	if loc := s.Settings().DownloadLocation; loc != "" {
+		sweepOrphanedPartFiles(loc)
+	}
 	rows, err := db.GetActiveDeemixDownloads(s.db, resumeMaxAge)
 	if err != nil {
 		slog.Error("[Deemix] Failed to read in-flight downloads to resume", "error", err)
@@ -640,14 +639,17 @@ func (s *Service) trackDownload(opt trackOptions) {
 			return
 		}
 		if item.Status == "failed" || item.Status == "withErrors" {
-			if opt.reconcile != nil && item.Downloaded > 0 {
-				s.queuePlexScan(*opt.reconcile)
-			}
 			errMsg := "Download failed"
 			if len(item.Errors) > 0 && item.Errors[0].Message != "" {
 				errMsg = item.Errors[0].Message
 			}
 			slog.Error("[Deemix] Download failed", "uuid", opt.uuid, "userId", opt.userID, "status", item.Status, "error", errMsg)
+			if item.Status == "withErrors" && opt.reconcile != nil && item.Downloaded > 0 {
+				// Partial album success may still include the missing track the user
+				// asked for; reconcile it into Plex rather than abandoning it.
+				s.reconcileDownloadedTrack(opt.userID, opt.notificationID, opt.reconcile, "withErrors")
+				return
+			}
 			status := notifications.StatusError
 			s.notifications.Update(opt.userID, opt.notificationID, notifications.Patch{Status: &status, Detail: &errMsg})
 			return
@@ -688,8 +690,29 @@ func (s *Service) queuePlexScan(reconcile ReconcileContext) {
 		s.scanMu.Unlock()
 		client := plex.NewClient(reconcile.ServerURL, reconcile.PlexToken, "", "Playlist Lab")
 		if err := client.ScanLibrary(reconcile.LibraryID, ""); err != nil {
-			slog.Warn("[Deemix] Could not trigger a Plex library scan", "error", err)
+			slog.Warn("[Deemix] Could not trigger a Plex library scan, retrying once", "error", err)
+			time.Sleep(5 * time.Second)
+			if err2 := client.ScanLibrary(reconcile.LibraryID, ""); err2 != nil {
+				slog.Warn("[Deemix] Plex library scan retry failed", "error", err2)
+			}
 		}
+	})
+}
+
+// sweepOrphanedPartFiles removes leftover .playlist-lab-*.part temp files left
+// behind by crashes or SIGKILL before any new downloads start.
+func sweepOrphanedPartFiles(root string) {
+	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		name := d.Name()
+		if strings.HasPrefix(name, ".playlist-lab-") && strings.HasSuffix(name, ".part") {
+			if rmErr := os.Remove(path); rmErr == nil {
+				slog.Info("[Deemix] Removed orphaned partial download", "path", path)
+			}
+		}
+		return nil
 	})
 }
 

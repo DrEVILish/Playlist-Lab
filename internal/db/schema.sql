@@ -471,3 +471,12 @@ CREATE TABLE IF NOT EXISTS musicbrainz_cache (
   found INTEGER NOT NULL DEFAULT 0,
   checked_at INTEGER NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_musicbrainz_cache_checked_at ON musicbrainz_cache(checked_at);
+CREATE INDEX IF NOT EXISTS idx_collections_dynamic_set_id ON collections(dynamic_set_id);
+CREATE INDEX IF NOT EXISTS idx_collections_server_id ON collections(server_id);
+CREATE INDEX IF NOT EXISTS idx_schedules_playlist_id ON schedules(playlist_id);
+CREATE INDEX IF NOT EXISTS idx_schedules_collection_id ON schedules(collection_id);
+CREATE INDEX IF NOT EXISTS idx_schedule_executions_user_started ON schedule_executions(user_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_manual_matches_norm_lookup ON manual_matches(user_id, LOWER(TRIM(title)), LOWER(TRIM(artist)));
+CREATE INDEX IF NOT EXISTS idx_deemix_downloads_created_at ON deemix_downloads(created_at);
