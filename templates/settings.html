@@ -5,8 +5,8 @@
   <!-- Vertical tab rail + one panel per section. Switching is layout.html's
        generic [data-tabs] script, which also keeps the slug in the URL hash
        (#matching, #admin-users, ...) so a tab can be bookmarked. -->
-  <div class="columns" style="--columns: 14rem minmax(0, 1fr)">
-    <div class="tabs" aria-orientation="vertical" role="tablist" aria-label="Settings sections" data-tabs="hash">
+  <div class="columns is-sidebar">
+    <div class="tabs" aria-orientation="vertical" data-responsive-orientation role="tablist" aria-label="Settings sections" data-tabs="hash">
       <button type="button" class="tab" role="tab" data-tab="servers" id="settings-tab-servers" aria-controls="settings-pane-servers" aria-selected="false" tabindex="-1">Plex Servers</button>
       <button type="button" class="tab is-active" role="tab" data-tab="matching" id="settings-tab-matching" aria-controls="settings-pane-matching" aria-selected="true" tabindex="0">Matching</button>
       <button type="button" class="tab" role="tab" data-tab="mixes" id="settings-tab-mixes" aria-controls="settings-pane-mixes" aria-selected="false" tabindex="-1">Mixes</button>
@@ -243,8 +243,8 @@
             {{range .Themes}}
             {{$t := .}}
             <option value="{{.Slug}}" data-slug="{{.Slug}}" title="{{.Description}}"{{with .Tint}} data-tint-token="{{.Token}}" data-tint-default="{{.Default}}" data-tint-label="{{.Label}}"{{end}}{{with index $.Tints .Slug}} data-tint="{{.}}"{{end}} {{if and (eq $.ThemeChoice .Slug) (not $.VariantChoice)}}selected{{end}}>{{.Label}}</option>
-            {{range .Variants}}
-            <option value="{{$t.Slug}}/{{.ID}}" data-slug="{{$t.Slug}}" data-variant="{{.ID}}"{{with $t.Tint}} data-tint-token="{{.Token}}" data-tint-default="{{.Default}}" data-tint-label="{{.Label}}"{{end}}{{with index $.Tints $t.Slug}} data-tint="{{.}}"{{end}} {{if and (eq $.ThemeChoice $t.Slug) (eq $.VariantChoice .ID)}}selected{{end}}>&nbsp;&nbsp;&nbsp;{{$t.Label}}: {{.Label}}</option>
+            {{range .Variants}}{{$v := .}}
+            <option value="{{$t.Slug}}/{{.ID}}" data-slug="{{$t.Slug}}" data-variant="{{.ID}}"{{with $t.Tint}} data-tint-token="{{.Token}}" data-tint-default="{{if $v.Tint}}{{$v.Tint}}{{else}}{{.Default}}{{end}}" data-tint-label="{{.Label}}"{{end}}{{with index $.Tints $t.Slug}} data-tint="{{.}}"{{end}} {{if and (eq $.ThemeChoice $t.Slug) (eq $.VariantChoice .ID)}}selected{{end}}>&nbsp;&nbsp;&nbsp;{{$t.Label}}: {{.Label}}</option>
             {{end}}
             {{end}}
           </select>

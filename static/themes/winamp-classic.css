@@ -3704,6 +3704,7 @@ html[data-motion="reduced"] .typing::before { animation: none; }
   gap: var(--columns-gap, calc(var(--space-m) * 1.25 * var(--density)));
   align-items: start;
 }
+.columns.is-sidebar { --columns: var(--columns-sidebar, 14rem minmax(0, 1fr)); }
 .columns > * { min-width: 0; }
 @media (max-width: 900px) {
   .columns { grid-template-columns: var(--columns-narrow, minmax(0, 1fr)); }
@@ -4032,6 +4033,7 @@ input[type="color"] { min-block-size: var(--tap-min); min-inline-size: var(--tap
 /* A scroll region with a height cap, as an inline API like --columns:
    <div class="scroll" style="--scroll-max: 12rem">. */
 .scroll { max-block-size: var(--scroll-max, none); }
+.scroll.is-viewport { --scroll-max: var(--scroll-viewport-max, 75vh); }
 
 /* A table's own horizontal scroller, so a wide table scrolls inside its
    panel, card or modal instead of being cut off or widening the page. */
@@ -4169,22 +4171,29 @@ input[type="color"] { min-block-size: var(--tap-min); min-inline-size: var(--tap
 .field-row > .slider { flex: 1 1 8rem; min-inline-size: 0; }
 /* Windows and inline modals never get wider than their box. */
 .modal { max-inline-size: 100%; }
-/* Indeterminate progress: a sweeping segment (static with reduced motion). */
-progress.progress:indeterminate {
+/* Indeterminate progress: a sweeping segment (static with reduced motion).
+   Works on native <progress class="progress"> (no value attribute), on
+   .progress.is-indeterminate, and on .progress-bar.is-indeterminate. */
+:is(progress.progress:indeterminate, .progress.is-indeterminate, .progress-bar.is-indeterminate) {
   background-image: linear-gradient(90deg, transparent, var(--progress-fill, var(--accent)), transparent);
   background-size: 40% 100%;
   background-repeat: no-repeat;
   background-position: 50% 0;
 }
+.progress-bar.is-indeterminate {
+  width: 100%;
+  background-color: transparent;
+}
+.progress.is-indeterminate > .progress-bar { display: none; }
 progress.progress:indeterminate::-webkit-progress-bar { background: transparent; }
 progress.progress:indeterminate::-moz-progress-bar { background: transparent; }
 @media (prefers-reduced-motion: no-preference) {
-  html:not([data-motion="reduced"]) progress.progress:indeterminate {
+  html:not([data-motion="reduced"], [data-motion="none"]) :is(progress.progress:indeterminate, .progress.is-indeterminate, .progress-bar.is-indeterminate) {
     animation: progress-sweep 1.4s ease-in-out infinite;
   }
 }
 
-  html[data-motion="always"]:not([data-motion="reduced"]) progress.progress:indeterminate {
+  html[data-motion="always"]:not([data-motion="reduced"], [data-motion="none"]) :is(progress.progress:indeterminate, .progress.is-indeterminate, .progress-bar.is-indeterminate) {
     animation: progress-sweep 1.4s ease-in-out infinite;
   }
 

@@ -141,8 +141,8 @@
         <div class="dropdown is-below is-end" id="columns-menu" hidden></div>
       </span>
     </div>
-    <div class="table-wrap scroll" style="--scroll-max: 75vh" tabindex="0" role="region" aria-label="Tracks">
-    <table id="tracks" class="table is-sticky">
+    <div class="table-wrap scroll is-viewport" tabindex="0" role="region" aria-label="Tracks">
+    <table id="tracks" class="table is-sticky is-stacked">
       <thead>
         <tr>
           <th aria-label="Reorder"></th>
@@ -172,11 +172,11 @@
             </button>
           </span></td>
           <td><input type="checkbox" class="checkbox" name="trackId" value="{{.RatingKey}}" aria-label="Select {{.Title}} for split"></td>
-          <td data-col="title">{{.Title}}</td>
-          <td data-col="artist">{{.Artist}}</td>
-          <td data-col="album">{{.Album}}</td>
-          <td data-col="duration" class="mono">{{formatTrackDuration .Duration}}</td>
-          <td data-col="codec" class="mono">{{.Codec}}</td>
+          <td data-col="title" data-label="Title">{{.Title}}</td>
+          <td data-col="artist" data-label="Artist">{{.Artist}}</td>
+          <td data-col="album" data-label="Album">{{.Album}}</td>
+          <td data-col="duration" data-label="Duration" class="mono">{{formatTrackDuration .Duration}}</td>
+          <td data-col="codec" data-label="Codec" class="mono">{{.Codec}}</td>
           <td class="col-actions cluster cluster-sm">
             <button type="button" class="btn btn-ghost btn-icon btn-sm" title="Remove from playlist" aria-label="Remove {{.Title}}"
               hx-delete="/playlists/{{$plexId}}/tracks/{{.PlaylistItemID}}" hx-target="closest tr" hx-swap="outerHTML swap:0s"
@@ -190,11 +190,11 @@
           <td></td>
           <td></td>
           <td></td>
-          <td data-col="title">{{.Title}}</td>
-          <td data-col="artist">{{.Artist}}</td>
-          <td data-col="album">{{.Album}}</td>
-          <td data-col="duration" class="mono">{{formatTrackDuration .Duration}}</td>
-          <td data-col="codec" class="mono">{{.Codec}}</td>
+          <td data-col="title" data-label="Title">{{.Title}}</td>
+          <td data-col="artist" data-label="Artist">{{.Artist}}</td>
+          <td data-col="album" data-label="Album">{{.Album}}</td>
+          <td data-col="duration" data-label="Duration" class="mono">{{formatTrackDuration .Duration}}</td>
+          <td data-col="codec" data-label="Codec" class="mono">{{.Codec}}</td>
           <td class="col-actions"><em>smart playlist - not editable</em></td>
         </tr>
         {{end}}

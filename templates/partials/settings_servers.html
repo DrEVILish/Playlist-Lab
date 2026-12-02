@@ -10,8 +10,8 @@
   {{if not .Servers}}
     <p class="field-hint">No Plex server linked yet.</p>
   {{else}}
-  <div>
-  <table class="table">
+  <div class="table-wrap">
+  <table class="table is-stacked">
     <thead>
       <tr>
         <th>Server</th>
@@ -25,11 +25,11 @@
     <tbody>
       {{range .Servers}}
       <tr>
-        <td>{{.ServerName}}</td>
-        <td class="mono">{{.ServerURL}}</td>
-        <td>{{if .IsOwner}}<span class="badge badge-accent">Owned</span>{{else}}<span class="badge">Shared</span>{{end}}</td>
-        <td>{{if .LibraryName.Valid}}{{.LibraryName.String}}{{else}}—{{end}}</td>
-        <td>
+        <td data-label="Server">{{.ServerName}}</td>
+        <td data-label="Connection" class="mono">{{.ServerURL}}</td>
+        <td data-label="Access">{{if .IsOwner}}<span class="badge badge-accent">Owned</span>{{else}}<span class="badge">Shared</span>{{end}}</td>
+        <td data-label="Library">{{if .LibraryName.Valid}}{{.LibraryName.String}}{{else}}—{{end}}</td>
+        <td data-label="Default">
           {{if .IsDefault}}<span class="badge badge-accent">Default</span>
           {{else}}<button type="button" class="btn btn-secondary btn-sm" hx-post="/settings/servers/{{.ID}}/default" hx-target="#settings-panel-servers" hx-swap="outerHTML">Make default</button>{{end}}
         </td>

@@ -27,7 +27,8 @@
      unmanaged (Plex-native) rows already have their own single "Delete
      from Plex" action and no local row to bulk-refresh. -->
 <div class="stack bulk-select-scope">
-<table class="table is-sticky">
+<div class="table-wrap">
+<table class="table is-sticky is-stacked">
   <thead>
     <tr>
       <th class="col-select"><input type="checkbox" class="checkbox select-all-in-table" aria-label="Select all collections"></th>
@@ -196,19 +197,19 @@
         {{if .ID}}<input type="checkbox" name="id" value="{{.ID}}" class="checkbox row-select" aria-label="Select {{.Name}}">
         {{else}}<input type="checkbox" name="unmanaged" value="{{.ServerID}}|{{.PlexCollectionID.String}}" class="checkbox row-select" aria-label="Select {{.Name}}">{{end}}
       </td>
-      <td>{{.Name}}{{if .ID}} <span class="text-muted" aria-hidden="true">&#9662;</span>{{end}}</td>
-      {{if $.MultiServer}}<td>{{.ServerName}}</td>{{end}}
-      <td>{{.LibraryDisplay}}</td>
-      <td>
+      <td data-label="Name">{{.Name}}{{if .ID}} <span class="text-muted" aria-hidden="true">&#9662;</span>{{end}}</td>
+      {{if $.MultiServer}}<td data-label="Server">{{.ServerName}}</td>{{end}}
+      <td data-label="Library">{{.LibraryDisplay}}</td>
+      <td data-label="Builder">
         {{if and (eq .BuilderType "external_list") .SourceLink}}
         <a class="badge badge-accent" href="{{.SourceLink}}" target="_blank" rel="noopener" title="View the source list/chart on {{.ProviderLabel}}">{{.ProviderLabel}}</a>
         {{else}}
         <span class="badge{{if eq .BuilderType "manual"}} badge-success{{end}}">{{if eq .BuilderType "manual"}}Manual{{else if eq .BuilderType "external_list"}}{{.ProviderLabel}}{{else if .ID}}Smart{{else if .IsSmart}}Smart{{else}}List{{end}}</span>
         {{end}}
       </td>
-      <td>{{if .RulesSummary}}{{.RulesSummary}}{{else}}—{{end}}</td>
-      <td>{{if not .ID}}—{{else if eq .SyncMode "add_only"}}Add only{{else}}Sync{{end}}</td>
-      <td>
+      <td data-label="Rules">{{if .RulesSummary}}{{.RulesSummary}}{{else}}—{{end}}</td>
+      <td data-label="Sync Mode">{{if not .ID}}—{{else if eq .SyncMode "add_only"}}Add only{{else}}Sync{{end}}</td>
+      <td data-label="Missing">
         <!-- Expands an inline row (below) scoped to just this collection's
              missing items via GET /collections/{id}/missing, same pattern
              as home.html's Missing Tracks column. -->
@@ -216,15 +217,15 @@
         {{else if eq .BuilderType "external_list"}}<span class="mono">0</span>
         {{else}}—{{end}}
       </td>
-      <td>
+      <td data-label="Schedule">
         {{if not .ID}}—
         {{else if .ScheduleID}}<button type="button" class="badge badge-button" title="Edit schedule{{if .NextRun}} - next run {{.NextRun}}{{end}}" hx-get="/collections/{{.ID}}/schedule" hx-target="#modal-root" hx-swap="innerHTML">{{.Frequency}}</button>
         {{else}}<button type="button" class="badge badge-button" title="Create schedule" hx-get="/collections/{{.ID}}/schedule" hx-target="#modal-root" hx-swap="innerHTML">off</button>{{end}}
       </td>
-      <td class="mono">{{if .LastRun}}<span title="{{dateFromUnix .LastRun}}">{{relativeUnix .LastRun}}</span>{{else}}—{{end}}</td>
-      <td class="mono">{{if .NextRunAt}}<span title="{{dateFromUnix .NextRunAt}}">{{.NextRun}}</span>{{else}}—{{end}}</td>
-      <td class="mono">{{if .ID}}<span title="{{dateFromUnix .UpdatedAt}}">{{relativeUnix .UpdatedAt}}</span>{{else}}—{{end}}</td>
-      <td class="mono">{{if .ID}}{{dateFromUnix .CreatedAt}}{{else}}—{{end}}</td>
+      <td data-label="Last Run" class="mono">{{if .LastRun}}<span title="{{dateFromUnix .LastRun}}">{{relativeUnix .LastRun}}</span>{{else}}—{{end}}</td>
+      <td data-label="Next Run" class="mono">{{if .NextRunAt}}<span title="{{dateFromUnix .NextRunAt}}">{{.NextRun}}</span>{{else}}—{{end}}</td>
+      <td data-label="Updated" class="mono">{{if .ID}}<span title="{{dateFromUnix .UpdatedAt}}">{{relativeUnix .UpdatedAt}}</span>{{else}}—{{end}}</td>
+      <td data-label="Added" class="mono">{{if .ID}}{{dateFromUnix .CreatedAt}}{{else}}—{{end}}</td>
       <td class="col-actions">
         <details class="anchor header-menu row-menu">
           <summary class="btn btn-ghost btn-icon btn-sm" title="Actions" aria-label="Actions for {{.Name}}">
@@ -247,6 +248,7 @@
     {{end}}
   </tbody>
 </table>
+</div>
 
 <!-- No separate mobile card view: that swap needed CSS media queries; on a
      phone the table scrolls sideways with .app-main. Shown while something

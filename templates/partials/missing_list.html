@@ -30,7 +30,7 @@
   {{$playlistName := .PlaylistName}}
   {{if $scope}}<div class="stack bulk-select-scope">{{end}}
   <div class="table-wrap">
-  <table class="table">
+  <table class="table is-stacked">
     <thead>
       <tr>
         <th class="col-select"><input type="checkbox" class="checkbox select-all-in-table" aria-label="Select all missing tracks in {{$playlistName}}"></th>
@@ -44,9 +44,9 @@
       {{range .Tracks}}
       <tr class="missing-track-row" id="missing-track-{{.ID}}" data-row-menu data-search="{{lower .Title}} {{lower .Artist}} {{lower $playlistName}}">
         <td class="col-select"><input type="checkbox" name="id" value="{{.ID}}" class="checkbox row-select" aria-label="Select {{.Title}}"></td>
-        <td>{{.Title}}</td>
-        <td>{{.Artist}}</td>
-        <td>{{if .Album.Valid}}{{.Album.String}}{{else}}—{{end}}</td>
+        <td data-label="Track">{{.Title}}</td>
+        <td data-label="Artist">{{.Artist}}</td>
+        <td data-label="Album">{{if .Album.Valid}}{{.Album.String}}{{else}}—{{end}}</td>
         <td class="col-actions">
           <!-- The two actions that resolve a track sit in the row; the rest
                are in its menu (a popover, so no scroller clips it). -->

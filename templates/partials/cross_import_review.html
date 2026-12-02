@@ -15,20 +15,21 @@
   <label class="check"><input class="checkbox" type="checkbox" id="ci-hide-matched"
     onchange="var hide=this.checked; document.querySelectorAll('#ci-track-list [data-status=matched]').forEach(function(r){r.style.display=hide?'none':''})"> Show only unmatched</label>
 
-  <table class="table">
+  <div class="table-wrap">
+  <table class="table is-stacked">
     <thead><tr><th>Source track</th><th>YouTube match</th><th>Confidence</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
     <tbody id="ci-track-list">
     {{range $i, $r := .Results}}
     {{$status := "unmatched"}}
     {{if $r.Skipped}}{{$status = "skipped"}}{{else if $r.Matched}}{{$status = "matched"}}{{end}}
     <tr id="ci-row-{{$i}}" data-status="{{$status}}">
-      <td>{{$r.SourceTrack.Title}}<br><span class="text-muted">{{$r.SourceTrack.Artist}}</span></td>
-      <td>
+      <td data-label="Source">{{$r.SourceTrack.Title}}<br><span class="text-muted">{{$r.SourceTrack.Artist}}</span></td>
+      <td data-label="YouTube match">
         {{if $r.Skipped}}<span class="status status-idle">Skipped</span>
         {{else if $r.Matched}}{{$r.TargetTitle}}<br><span class="text-muted">{{$r.TargetArtist}}</span>
         {{else}}<span class="status status-warn">Unmatched</span>{{end}}
       </td>
-      <td>
+      <td data-label="Confidence">
         {{if $r.Matched}}
         {{$conf := printf "%.0f" $r.Confidence}}
         <span class="badge{{if ge $r.Confidence 80.0}} badge-success{{else if ge $r.Confidence 50.0}} badge-warning{{else}} badge-danger{{end}}">{{$conf}}%</span>
@@ -60,6 +61,7 @@
     {{end}}
     </tbody>
   </table>
+  </div>
 
   <form class="field" hx-post="/cross-import/execute/{{$sid}}" hx-target="#notifications" hx-swap="innerHTML">
     <label class="label" for="ci-playlist-name">Playlist name</label>

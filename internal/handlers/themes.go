@@ -31,6 +31,7 @@ type ftlTheme struct {
 type ftlVariant struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
+	Tint  string `json:"tint,omitempty"`
 }
 
 type ftlTint struct {

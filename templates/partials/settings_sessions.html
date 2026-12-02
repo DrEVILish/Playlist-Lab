@@ -12,8 +12,8 @@
   {{else if not .Sessions}}
     <p class="field-hint">No active sessions.</p>
   {{else}}
-  <div>
-  <table class="table">
+  <div class="table-wrap">
+  <table class="table is-stacked">
     <thead>
       <tr>
         <th>Device</th>
@@ -26,10 +26,10 @@
     <tbody>
       {{range .Sessions}}
       <tr>
-        <td>{{.Device}}{{if .IsCurrent}} <span class="badge badge-accent">This device</span>{{end}}</td>
-        <td class="mono">{{if .IP}}{{.IP}}{{else}}&mdash;{{end}}</td>
-        <td class="mono">{{if .CreatedAt}}{{relativeUnix .CreatedAt}}{{else}}&mdash;{{end}}</td>
-        <td class="mono">{{if .LastSeenAt}}{{relativeUnix .LastSeenAt}}{{else}}&mdash;{{end}}</td>
+        <td data-label="Device">{{.Device}}{{if .IsCurrent}} <span class="badge badge-accent">This device</span>{{end}}</td>
+        <td data-label="IP address" class="mono">{{if .IP}}{{.IP}}{{else}}&mdash;{{end}}</td>
+        <td data-label="Signed in" class="mono">{{if .CreatedAt}}{{relativeUnix .CreatedAt}}{{else}}&mdash;{{end}}</td>
+        <td data-label="Last active" class="mono">{{if .LastSeenAt}}{{relativeUnix .LastSeenAt}}{{else}}&mdash;{{end}}</td>
         <td class="col-actions">
           <div class="cluster cluster-sm">
           <button type="button" class="btn btn-icon btn-sm" title="Revoke this session" aria-label="Revoke this session"

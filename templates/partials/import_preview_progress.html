@@ -24,7 +24,7 @@
       {{if gt $p.Total 0}}
       <div class="progress-bar" style="width: {{percent $p.Current $p.Total}}%"></div>
       {{else}}
-      <div class="progress-bar" style="width: 30%"></div>
+      <div class="progress-bar is-indeterminate"></div>
       {{end}}
     </div>
     {{if gt $p.Total 0}}

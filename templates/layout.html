@@ -4,6 +4,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Playlist Lab">
+  <meta name="theme-color" content="#0a1018">
   <title>{{if .PageTitle}}{{.PageTitle}} - {{end}}Playlist Lab</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="icon" type="image/x-icon" href="/static/favicon.ico">
@@ -52,6 +57,42 @@
     window.addEventListener('unhandledrejection', function (e) {
       reportClientError('promise', e.reason && (e.reason.message || e.reason));
     });
+
+    // Keep the iOS Safari / PWA status-bar theme-color synced to the active
+    // ftl-themes surface colour whenever the theme or variant changes.
+    (function () {
+      var meta = document.querySelector('meta[name="theme-color"]');
+      if (!meta) return;
+      function syncThemeColor() {
+        var bar = document.querySelector('.app-bar');
+        var bg = bar ? getComputedStyle(bar).backgroundColor : '';
+        if (!bg || bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent') {
+          bg = getComputedStyle(document.body).backgroundColor;
+        }
+        if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') {
+          meta.setAttribute('content', bg);
+        }
+      }
+      document.addEventListener('DOMContentLoaded', syncThemeColor);
+      window.addEventListener('load', syncThemeColor);
+      new MutationObserver(syncThemeColor).observe(document.documentElement, {
+        attributes: true, attributeFilter: ['data-theme', 'data-variant', 'style']
+      });
+    })();
+
+    // Responsive vertical tab rails (e.g. Settings) switch to horizontal
+    // scrollable tabs at <= 900px so iPhone/iPad users don't have to scroll
+    // past 20+ stacked tab buttons to reach the active panel.
+    (function () {
+      var mq = window.matchMedia('(max-width: 900px)');
+      function syncOrientation() {
+        document.querySelectorAll('[data-tabs][data-responsive-orientation]').forEach(function (bar) {
+          bar.setAttribute('aria-orientation', mq.matches ? 'horizontal' : 'vertical');
+        });
+      }
+      document.addEventListener('DOMContentLoaded', syncOrientation);
+      if (mq.addEventListener) mq.addEventListener('change', syncOrientation);
+    })();
 
     // htmx 4 event names (htmx:after:request, htmx:response:error,
     // htmx:error), not htmx 2's camelCase ones. Pending feedback needs no
@@ -320,9 +361,11 @@
       // item in a .header-menu. Column filters with inputs stay open.
       var menuItem = e.target.closest('details.header-menu :is(.dropdown-item, .context-menu-item)');
       if (menuItem) menuItem.closest('details').removeAttribute('open');
-      document.querySelectorAll('details.anchor[open]').forEach(function (d) {
+      document.querySelectorAll('details.anchor[open], details.nav-collapse[open]').forEach(function (d) {
         if (!d.contains(e.target)) d.removeAttribute('open');
       });
+      var navLink = e.target.closest('details.nav-collapse .nav-item');
+      if (navLink) navLink.closest('details').removeAttribute('open');
     });
 
     // A range slider's sibling <output for="id"> shows its live value.
@@ -354,6 +397,9 @@
           t.setAttribute('aria-selected', on);
           t.tabIndex = on ? 0 : -1;
         });
+        if (tab.scrollIntoView && bar.getAttribute('aria-orientation') !== 'vertical') {
+          tab.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+        }
         // tabshown lets a panel's lazy content load on first show
         // (hx-trigger="tabshown from:closest [data-tab-panel]").
         Array.prototype.forEach.call(panel.parentElement.children, function (p) {
