@@ -130,6 +130,9 @@ func main() {
 	}
 	r.Use(mw.WithSession)
 	r.Use(mw.OptionalAuth)
+	// After OptionalAuth so a logged failure carries the user id.
+	r.Use(handlers.LogFailures)
+	handlers.RegisterClientErrors(r, mw)
 
 	// Themed 404/405 (DESIGN.md §10) - both run through the same top-level
 	// middleware stack above (WithSession/OptionalAuth included), so .User

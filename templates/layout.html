@@ -33,6 +33,26 @@
     // to opt into.
     htmx.config.noSwap = [204, 304, '4xx', '5xx'];
 
+    // Browser-side failures go to the server log too (POST /client-errors),
+    // so something a user only saw as a toast can still be fixed later.
+    // Capped per page so a looping error can't flood the log.
+    window.reportClientError = (function () {
+      var sent = 0;
+      return function (kind, message, source) {
+        if (sent++ >= 20 || !navigator.sendBeacon) return;
+        navigator.sendBeacon('/client-errors', new Blob([JSON.stringify({
+          kind: kind, message: String(message || '').slice(0, 500),
+          page: location.pathname + location.search, source: source || ''
+        })], { type: 'application/json' }));
+      };
+    })();
+    window.addEventListener('error', function (e) {
+      reportClientError('script', e.message, (e.filename || '') + ':' + (e.lineno || 0));
+    });
+    window.addEventListener('unhandledrejection', function (e) {
+      reportClientError('promise', e.reason && (e.reason.message || e.reason));
+    });
+
     // htmx 4 event names (htmx:after:request, htmx:response:error,
     // htmx:error), not htmx 2's camelCase ones. Pending feedback needs no
     // script: core styles .htmx-request (dimmed, clicks blocked).
@@ -44,6 +64,8 @@
       var offlineBanner = document.getElementById('offline-banner');
       document.addEventListener('htmx:error', function (e) {
         if (offlineBanner && e.detail.ctx && !e.detail.ctx.response) offlineBanner.hidden = false;
+        var ctx = e.detail.ctx;
+        if (ctx && !ctx.response) reportClientError('network', e.detail.error || 'request did not complete', (ctx.request && ctx.request.method || '') + ' ' + (ctx.request && ctx.request.action || ''));
       });
       document.addEventListener('htmx:after:request', function () {
         if (offlineBanner) offlineBanner.hidden = true;

@@ -165,3 +165,31 @@ func TestDistinctTrackArtistDoesNotBypassGateViaAlbumArtist(t *testing.T) {
 		t.Fatalf("expected untrusted distinct-track-artist candidate to be penalized, got score=%.1f", scored.Score)
 	}
 }
+
+func TestFindPlexCandidates_ParentheticalOnlyTitleDoesNotSendEmptyFilter(t *testing.T) {
+	var sawEmptyTitle bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Has("track.title") && r.URL.Query().Get("track.title") == "" {
+			sawEmptyTitle = true
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"k1","title":"(Coffee's For Closers)","grandparentTitle":"Fall Out Boy"}]}}`))
+	}))
+	defer srv.Close()
+
+	settings := DefaultSettings()
+	settings.StrictSearch = true
+	client := plex.NewClient(srv.URL, "tok", "cid", "Playlist Lab")
+	got, err := FindPlexCandidates(Track{Title: "(Coffee's For Closers) (Album Version)", Artist: "Fall Out Boy"}, client, "1", settings, nil)
+	if err != nil {
+		t.Fatalf("FindPlexCandidates returned error: %v", err)
+	}
+	if sawEmptyTitle {
+		t.Fatal("FindPlexCandidates sent an empty track.title filter to Plex")
+	}
+	if len(got) == 0 {
+		t.Fatal("expected candidate for parenthetical-only title")
+	}
+}

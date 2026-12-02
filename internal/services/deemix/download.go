@@ -295,13 +295,6 @@ func (s *Service) downloadOneTrack(track gwTrack, bitrate string, settings Setti
 		lastErr = err
 	}
 
-	if downloadURL == "" && settings.FeelingLucky {
-		if u, ok := legacyCryptedStreamURL(track.SNG_ID.String(), track.MD5_ORIGIN, track.MEDIA_VERSION.String(), bitrate); ok {
-			slog.Info("[Deemix] get_url failed, trying the legacy CDN URL scheme (feelingLucky)", "trackId", track.SNG_ID.String())
-			downloadURL, usedFormat = u, formatForBitrate(bitrate)
-		}
-	}
-
 	if downloadURL == "" {
 		if track.FALLBACK != nil {
 			if fbID := track.FALLBACK.SNG_ID.String(); fbID != "" && fbID != "0" {
@@ -313,6 +306,15 @@ func (s *Service) downloadOneTrack(track gwTrack, bitrate string, settings Setti
 				}
 			}
 		}
+		if settings.FeelingLucky {
+			if u, ok := legacyCryptedStreamURL(track.SNG_ID.String(), track.MD5_ORIGIN, track.MEDIA_VERSION.String(), bitrate); ok {
+				slog.Info("[Deemix] get_url failed, trying the legacy CDN URL scheme (feelingLucky)", "trackId", track.SNG_ID.String())
+				downloadURL, usedFormat = u, formatForBitrate(bitrate)
+			}
+		}
+	}
+
+	if downloadURL == "" {
 		if lastErr == nil {
 			lastErr = errNoTrackURL
 		}

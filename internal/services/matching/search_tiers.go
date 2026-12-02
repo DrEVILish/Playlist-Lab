@@ -59,6 +59,12 @@ func FindPlexCandidates(track Track, client *plex.Client, libraryID string, sett
 
 	cleanedArtist := cleanArtistName(track.Artist, settings)
 	coreTitle := getCoreTitle(track.Title, settings)
+	// A title made only of parentheticals ("(Coffee's For Closers) (Album
+	// Version)") cleans down to nothing; an empty filter makes Plex return
+	// 400, which strict search treats as fatal.
+	if letterOrDigitOnlyPattern.ReplaceAllString(coreTitle, "") == "" {
+		coreTitle = track.Title
+	}
 
 	searchTitle := normalizeSearch(coreTitle)
 	searchArtist := normalizeSearch(cleanedArtist)
