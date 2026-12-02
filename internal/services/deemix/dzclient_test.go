@@ -76,3 +76,38 @@ func TestValidateARLDoesNotReplaceConfiguredCredential(t *testing.T) {
 		t.Fatal("candidate validation modified the configured credential or its status")
 	}
 }
+
+func TestGWTrackContributorsUnmarshal(t *testing.T) {
+	t.Run("object", func(t *testing.T) {
+		var tr gwTrack
+		if err := json.Unmarshal([]byte(`{"SNG_ID":"1","SNG_CONTRIBUTORS":{"main_artist":["Daft Punk"],"featuring":["Pharrell"]}}`), &tr); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(tr.SNG_CONTRIBUTORS["main_artist"]) != 1 || tr.SNG_CONTRIBUTORS["main_artist"][0] != "Daft Punk" {
+			t.Fatalf("unexpected main_artist: %#v", tr.SNG_CONTRIBUTORS)
+		}
+		if len(tr.SNG_CONTRIBUTORS["featuring"]) != 1 || tr.SNG_CONTRIBUTORS["featuring"][0] != "Pharrell" {
+			t.Fatalf("unexpected featuring: %#v", tr.SNG_CONTRIBUTORS)
+		}
+	})
+
+	t.Run("empty array from PHP gateway", func(t *testing.T) {
+		var tr gwTrack
+		if err := json.Unmarshal([]byte(`{"SNG_ID":"89011885","SNG_CONTRIBUTORS":[]}`), &tr); err != nil {
+			t.Fatalf("unexpected error for empty array SNG_CONTRIBUTORS: %v", err)
+		}
+		if len(tr.SNG_CONTRIBUTORS) != 0 {
+			t.Fatalf("expected empty contributors, got %#v", tr.SNG_CONTRIBUTORS)
+		}
+	})
+
+	t.Run("null", func(t *testing.T) {
+		var tr gwTrack
+		if err := json.Unmarshal([]byte(`{"SNG_ID":"4006595","SNG_CONTRIBUTORS":null}`), &tr); err != nil {
+			t.Fatalf("unexpected error for null SNG_CONTRIBUTORS: %v", err)
+		}
+		if tr.SNG_CONTRIBUTORS != nil {
+			t.Fatalf("expected nil contributors, got %#v", tr.SNG_CONTRIBUTORS)
+		}
+	})
+}

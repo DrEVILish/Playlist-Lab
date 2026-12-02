@@ -56,6 +56,7 @@ func RegisterAuth(r chi.Router, h *AuthHandler) {
 // this page only has to tell the user that and get out of the way.
 func (h *AuthHandler) callback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
 	fmt.Fprint(w, `<!doctype html><html><head><meta charset="utf-8">
 <title>Signed in - Playlist Lab</title></head>
 <body style="font-family:system-ui,sans-serif;background:#0a1018;color:#e8ecf1;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0">

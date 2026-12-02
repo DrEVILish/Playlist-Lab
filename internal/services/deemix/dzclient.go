@@ -255,8 +255,9 @@ type gwTrack struct {
 	// {"main_artist":["Daft Punk"],"author":["..."],"composer":["..."]}.
 	// Known roles (mirroring deemix's own tagger.js): main_artist,
 	// featuring, composer, author, engineer, mixer, producer, writer,
-	// musicpublisher.
-	SNG_CONTRIBUTORS map[string][]string `json:"SNG_CONTRIBUTORS"`
+	// musicpublisher. Uses gwContributors because Deezer's PHP gateway emits
+	// an empty JSON array ([]) instead of {} when no contributors are set.
+	SNG_CONTRIBUTORS gwContributors `json:"SNG_CONTRIBUTORS"`
 	// ARTISTS carries the main artist's own picture hash (ART_PICTURE) -
 	// reading it here avoids a separate artist lookup just to save an
 	// artist image file.
@@ -267,6 +268,26 @@ type gwTrack struct {
 	FALLBACK *struct {
 		SNG_ID json.Number `json:"SNG_ID"`
 	} `json:"FALLBACK"`
+}
+
+// gwContributors decodes Deezer's SNG_CONTRIBUTORS field, which is normally a
+// role -> names object ({"main_artist":["..."]}) but arrives as an empty JSON
+// array ([]) or null when a track has no credited contributors (PHP
+// json_encode([]) quirk).
+type gwContributors map[string][]string
+
+func (c *gwContributors) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || trimmed[0] == '[' {
+		*c = nil
+		return nil
+	}
+	var m map[string][]string
+	if err := json.Unmarshal(trimmed, &m); err != nil {
+		return err
+	}
+	*c = m
+	return nil
 }
 
 // artistPictureHash returns the main artist's cover-image hash (for

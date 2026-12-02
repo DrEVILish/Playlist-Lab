@@ -161,6 +161,18 @@ func main() {
 	r.Get("/favicon.ico", func(w http.ResponseWriter, req *http.Request) {
 		http.Redirect(w, req, "/static/favicon.ico", http.StatusMovedPermanently)
 	})
+	// Older builds registered a Service Worker at /sw.js. Returning 404 leaves
+	// stale workers polling on every navigation and potentially serving cached
+	// pre-update responses. Serving a self-unregistering worker cleanly clears
+	// old caches and removes the registration on the next browser check.
+	r.Get("/sw.js", func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = w.Write([]byte("self.addEventListener('install',function(){self.skipWaiting();});" +
+			"self.addEventListener('activate',function(e){e.waitUntil(" +
+			"caches.keys().then(function(k){return Promise.all(k.map(function(n){return caches.delete(n);}));})" +
+			".then(function(){return self.registration.unregister();}));});\n"))
+	})
 	r.Get("/healthz", func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok", "version": version.String()})

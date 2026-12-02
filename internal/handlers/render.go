@@ -11,6 +11,7 @@ import (
 // request handler down uncontrolled.
 func execute(w http.ResponseWriter, tmpl *template.Template, name string, data any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
 	if err := tmpl.ExecuteTemplate(w, name, data); err != nil {
 		slog.Error("template render failed", "template", name, "error", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)

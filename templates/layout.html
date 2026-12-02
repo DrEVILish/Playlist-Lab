@@ -14,8 +14,8 @@
   <link rel="icon" type="image/x-icon" href="/static/favicon.ico">
   <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png">
   <link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16x16.png">
-  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-  <link rel="manifest" href="/static/manifest.json">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v={{appVersion}}">
+  <link rel="manifest" href="/static/manifest.json?v={{appVersion}}">
   <!-- The app has no CSS of its own: every page is styled by exactly one
        ftl-themes bundle (github.com/DrEVILish/ftl-themes, CONTRACT.md
        "Loading a theme"). data-theme and the link are server-rendered from
@@ -23,8 +23,8 @@
        hash ("Cache-busting"). Text size (Settings > Appearance) is the root
        font-size above - everything in the bundles is rem/em-sized. -->
   <link id="theme-stylesheet" rel="stylesheet" href="/static/themes/{{.Theme}}.css?v={{.ThemeVersion}}">
-  <script src="/static/js/htmx.min.js"></script>
-  <script src="/static/js/htmx-sse.min.js"></script>
+  <script src="/static/js/htmx.min.js?v={{appVersion}}"></script>
+  <script src="/static/js/htmx-sse.min.js?v={{appVersion}}"></script>
   <script>
     // htmx 4 swaps every response body into its target by default, even a
     // 4xx/5xx one - only 204/304 are skipped out of the box. Every error

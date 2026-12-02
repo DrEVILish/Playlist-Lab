@@ -157,6 +157,9 @@ var tmplFuncs = template.FuncMap{
 	// add backs 1-based row numbers in list partials (e.g. cross-import's
 	// playlist list falling back to a plain index when there's no cover art).
 	"add": func(a, b int) int { return a + b },
+	// appVersion exposes the running build version to pages and partials for
+	// cache-busting static JS and manifest URLs (?v={{appVersion}}).
+	"appVersion": version.String,
 	// serviceLogo backs the import-page source picker (ServiceMeta.Icon is
 	// an internal id like "deezer"/"youtube-music", not literal display
 	// text - it used to render as the id string itself before this
@@ -582,6 +585,7 @@ func (t *Templates) RenderErrorPage(w http.ResponseWriter, r *http.Request, code
 		"ErrorMessage": message,
 	})
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(code)
 	if err := tmpl.ExecuteTemplate(w, "base", m); err != nil {
 		slog.Error("error page render failed", "code", code, "error", err)
