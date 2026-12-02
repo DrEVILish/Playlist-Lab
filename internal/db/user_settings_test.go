@@ -235,3 +235,32 @@ func TestCopyServerConfig(t *testing.T) {
 		t.Fatalf("expected access_token NOT to be copied, got %v", got[0].AccessToken)
 	}
 }
+
+func TestCopyServerConfigWithTokensAndDecryptCache(t *testing.T) {
+	SetEncryptionKey("test-key-1")
+	defer SetEncryptionKey("")
+
+	sqlDB := newTestDB(t)
+	u1, _ := CreateUser(sqlDB, "p1", "admin", "tok-admin", "")
+	u2, _ := CreateUser(sqlDB, "p2", "friend", "tok-friend", "")
+	_, _ = AddUserServer(sqlDB, u1.ID, "Music", "client-a", "http://a", "1", "Music", "admin-srv-tok", true)
+	_, _ = AddUserServer(sqlDB, u1.ID, "Movies", "client-b", "http://b", "2", "Movies", "admin-srv-tok-2", true)
+
+	// Only client-a has a friend token; client-b must be skipped instead of inserted with NULL token.
+	if err := CopyServerConfigWithTokens(sqlDB, u1.ID, u2.ID, map[string]string{"client-a": "friend-srv-tok"}); err != nil {
+		t.Fatalf("CopyServerConfigWithTokens: %v", err)
+	}
+	got, err := GetUserServers(sqlDB, u2.ID)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("expected 1 server with token, got %d (err=%v)", len(got), err)
+	}
+	if got[0].AccessToken.String != "friend-srv-tok" || !got[0].IsDefault {
+		t.Fatalf("unexpected copied server: %+v", got[0])
+	}
+
+	// Second read hits decryptCache and returns identical plaintext.
+	got2, err := GetUserServers(sqlDB, u2.ID)
+	if err != nil || got2[0].AccessToken.String != "friend-srv-tok" {
+		t.Fatalf("cached decrypt failed: %+v, %v", got2, err)
+	}
+}

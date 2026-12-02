@@ -19,17 +19,42 @@ import (
 // themed error page (DESIGN.md §10) instead of chi's plain-text 500, while
 // keeping the same "log the panic + stack trace, then answer 500" behavior.
 // Registered in cmd/server/main.go in place of middleware.Recoverer.
+type startedResponseWriter struct {
+	http.ResponseWriter
+	started bool
+}
+
+func (w *startedResponseWriter) WriteHeader(code int) {
+	w.started = true
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *startedResponseWriter) Write(b []byte) (int, error) {
+	w.started = true
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *startedResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
 func Recoverer(tmpl *Templates) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sw := &startedResponseWriter{ResponseWriter: w}
 			defer func() {
 				if rvr := recover(); rvr != nil {
+					if rvr == http.ErrAbortHandler {
+						panic(rvr)
+					}
 					slog.Error("panic recovered", "error", rvr, "path", r.URL.Path, "stack", string(debug.Stack()))
-					tmpl.RenderErrorPage(w, r, http.StatusInternalServerError, "Something went wrong",
-						"An unexpected error occurred. Try again, or head back home.")
+					if !sw.started {
+						tmpl.RenderErrorPage(w, r, http.StatusInternalServerError, "Something went wrong",
+							"An unexpected error occurred. Try again, or head back home.")
+					}
 				}
 			}()
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(sw, r)
 		})
 	}
 }

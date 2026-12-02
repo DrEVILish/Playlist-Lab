@@ -571,7 +571,7 @@ func (s *Service) StartDownload(req DownloadRequest) {
 // worker runs inside this process, so users must retry interrupted work.
 func (s *Service) ResumeDownloads() {
 	if loc := s.Settings().DownloadLocation; loc != "" {
-		sweepOrphanedPartFiles(loc)
+		go sweepOrphanedPartFilesWithMaxAge(loc, time.Hour)
 	}
 	rows, err := db.GetActiveDeemixDownloads(s.db, resumeMaxAge)
 	if err != nil {
@@ -700,14 +700,24 @@ func (s *Service) queuePlexScan(reconcile ReconcileContext) {
 }
 
 // sweepOrphanedPartFiles removes leftover .playlist-lab-*.part temp files left
-// behind by crashes or SIGKILL before any new downloads start.
+// behind by crashes or SIGKILL.
 func sweepOrphanedPartFiles(root string) {
+	sweepOrphanedPartFilesWithMaxAge(root, 0)
+}
+
+func sweepOrphanedPartFilesWithMaxAge(root string, minAge time.Duration) {
+	cutoff := time.Now().Add(-minAge)
 	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil
 		}
 		name := d.Name()
 		if strings.HasPrefix(name, ".playlist-lab-") && strings.HasSuffix(name, ".part") {
+			if minAge > 0 {
+				if info, ierr := d.Info(); ierr != nil || info.ModTime().After(cutoff) {
+					return nil
+				}
+			}
 			if rmErr := os.Remove(path); rmErr == nil {
 				slog.Info("[Deemix] Removed orphaned partial download", "path", path)
 			}

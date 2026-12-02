@@ -1610,7 +1610,7 @@ func (h *PlaylistsHandler) share(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := db.RecordPlaylistShare(h.DB, sourceRow.ID, user.ID, targetUserID, plexID, name); err != nil {
+	if err := db.RecordPlaylistShare(h.DB, sourceRow.ID, user.ID, targetUserID, newPlaylist.RatingKey, name); err != nil {
 		slog.Error("share: failed to record share", "error", err)
 	}
 	h.Notifications.Add(user.ID, notifications.TypeAction, "Share playlist", fmt.Sprintf("Shared %q with %s", name, targetUser.PlexUsername), notifications.StatusSuccess, nil)

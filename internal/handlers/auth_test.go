@@ -32,6 +32,16 @@ func fakePlexHomeServer(t *testing.T, homeUserIDs, friendIDs []int, failHome boo
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"users": users})
 	})
+	mux.HandleFunc("/resources", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode([]map[string]any{{
+			"name":             "Admin Server",
+			"clientIdentifier": "client-1",
+			"provides":         "server",
+			"accessToken":      "friend-srv-tok",
+			"connections":      []map[string]any{{"uri": "http://plex.example"}},
+		}})
+	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/xml")
 		w.Write([]byte("<MediaContainer>"))
@@ -101,6 +111,9 @@ func TestHandleLogin_SecondUserApprovedViaPlexHome(t *testing.T) {
 	}
 	if servers[0].ServerURL != "http://plex.example" {
 		t.Errorf("copied server URL = %q, want the admin's http://plex.example", servers[0].ServerURL)
+	}
+	if servers[0].AccessToken.String != "friend-srv-tok" {
+		t.Errorf("copied server AccessToken = %q, want friend-srv-tok", servers[0].AccessToken.String)
 	}
 }
 

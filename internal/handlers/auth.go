@@ -254,8 +254,21 @@ func (h *AuthHandler) reverifyMembership(admin, user *db.User, plexUserID int) e
 	}
 	if approved {
 		if servers, err := db.GetUserServers(h.DB, user.ID); err == nil && len(servers) == 0 {
-			if err := db.CopyServerConfig(h.DB, admin.ID, user.ID); err != nil {
-				slog.Warn("could not copy Plex server configuration", "error", err, "userId", user.ID)
+			// Resolve the friend's own server access tokens from plex.tv before
+			// copying so Plex Media Server doesn't 401 on their account token.
+			// If we can't resolve them, skip copying and let /setup run.
+			if friendServers, serr := h.Plex.GetServers(user.PlexToken); serr == nil && len(friendServers) > 0 {
+				tokens := make(map[string]string, len(friendServers))
+				for _, fs := range friendServers {
+					if fs.ClientIdentifier != "" && fs.AccessToken != "" {
+						tokens[fs.ClientIdentifier] = fs.AccessToken
+					}
+				}
+				if len(tokens) > 0 {
+					if err := db.CopyServerConfigWithTokens(h.DB, admin.ID, user.ID, tokens); err != nil {
+						slog.Warn("could not copy Plex server configuration", "error", err, "userId", user.ID)
+					}
+				}
 			}
 		}
 	}

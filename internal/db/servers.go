@@ -221,6 +221,14 @@ func scanUserServer(row *sql.Row) (*UserServer, error) {
 // GetUserServers already returns default-first, so the copy's default
 // lands on the equivalent server with no extra call.
 func CopyServerConfig(sqlDB *sql.DB, fromUserID, toUserID int64) error {
+	return CopyServerConfigWithTokens(sqlDB, fromUserID, toUserID, nil)
+}
+
+// CopyServerConfigWithTokens copies fromUserID's servers to toUserID, storing
+// each server's friend-specific access_token from tokensByClientID when
+// provided. If tokensByClientID is non-nil, servers without a resolved token
+// are skipped so a shared friend is never left with a NULL access_token.
+func CopyServerConfigWithTokens(sqlDB *sql.DB, fromUserID, toUserID int64, tokensByClientID map[string]string) error {
 	servers, err := GetUserServers(sqlDB, fromUserID)
 	if err != nil || len(servers) == 0 {
 		return err
@@ -235,15 +243,29 @@ func CopyServerConfig(sqlDB *sql.DB, fromUserID, toUserID int64) error {
 	if err := tx.QueryRow("SELECT COUNT(*) FROM user_servers WHERE user_id = ?", toUserID).Scan(&existing); err != nil {
 		return err
 	}
-	for i, src := range servers {
-		isDefault := existing == 0 && i == 0
+	inserted := 0
+	for _, src := range servers {
+		var accessTok any
+		if tokensByClientID != nil {
+			tok := tokensByClientID[src.ServerClientID]
+			if tok == "" {
+				continue
+			}
+			enc, err := encryptSecret(tok)
+			if err != nil {
+				return err
+			}
+			accessTok = enc
+		}
+		isDefault := existing == 0 && inserted == 0
 		if _, err := tx.Exec(
 			`INSERT INTO user_servers (user_id, server_name, server_client_id, server_url, library_id, library_name, access_token, is_owner, is_default)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			toUserID, src.ServerName, src.ServerClientID, src.ServerURL, nullIfEmpty(src.LibraryID.String), nullIfEmpty(src.LibraryName.String), nil, false, isDefault,
+			toUserID, src.ServerName, src.ServerClientID, src.ServerURL, nullIfEmpty(src.LibraryID.String), nullIfEmpty(src.LibraryName.String), accessTok, false, isDefault,
 		); err != nil {
 			return err
 		}
+		inserted++
 	}
 	return tx.Commit()
 }

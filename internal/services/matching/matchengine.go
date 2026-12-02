@@ -3,6 +3,7 @@ package matching
 import (
 	"fmt"
 	"log/slog"
+	"sort"
 	"sync"
 
 	"github.com/drevilish/playlist-lab/internal/services/limiter"
@@ -155,9 +156,12 @@ func FindBestMatch(track Track, client *plex.Client, libraryID string, settings 
 		minScore *= 100
 	}
 
-	var best *Match
-	var bestResult plex.Track
-	var bestScored ScoredCandidate
+	type passingCandidate struct {
+		result         plex.Track
+		scored         ScoredCandidate
+		effectiveTrack Track
+	}
+	var passing []passingCandidate
 
 	for _, result := range allResults {
 		effectiveTrack, effectiveGate := PickEffectiveVariant(variants, result, settings)
@@ -181,22 +185,49 @@ func FindBestMatch(track Track, client *plex.Client, libraryID string, settings 
 		}
 
 		scored := ScorePlexCandidate(effectiveTrack.Title, effectiveTrack.Artist, result, settings)
-		if scored.Score >= minScore &&
-			!hasAlternateVersionIndicator(effectiveTrack.Title) &&
-			!hasAlternateVersionIndicator(result.Title) &&
-			!hasAlternateAlbumIndicator(result.ParentTitle) {
-			if mbid := result.MusicBrainzRecordingID(); mbid != "" && isLiveByMBID(mbid) {
-				scored.Score = max(0, scored.Score-35)
-				scored.RankScore -= 35
+		passing = append(passing, passingCandidate{result: result, scored: scored, effectiveTrack: effectiveTrack})
+	}
+
+	if len(passing) == 0 {
+		return nil, attempt, nil
+	}
+
+	// Rank candidates before hitting MusicBrainz so we check the top candidate
+	// first and stop as soon as we confirm a non-live studio winner.
+	sort.SliceStable(passing, func(i, j int) bool {
+		return IsPreferredCandidate(passing[i].result, passing[i].scored, passing[j].result, passing[j].scored)
+	})
+
+	var best *Match
+	var bestResult plex.Track
+	var bestScored ScoredCandidate
+	for i := range passing {
+		cand := &passing[i]
+		checkedLive := false
+		if cand.scored.Score >= minScore &&
+			!hasAlternateVersionIndicator(cand.effectiveTrack.Title) &&
+			!hasAlternateVersionIndicator(cand.result.Title) &&
+			!hasAlternateAlbumIndicator(cand.result.ParentTitle) {
+			if mbid := cand.result.MusicBrainzRecordingID(); mbid != "" {
+				if isLiveByMBID(mbid) {
+					cand.scored.Score = max(0, cand.scored.Score-35)
+					cand.scored.RankScore -= 35
+					checkedLive = true
+				}
 			}
 		}
-		if best == nil || IsPreferredCandidate(result, scored, bestResult, bestScored) {
+		if best == nil || IsPreferredCandidate(cand.result, cand.scored, bestResult, bestScored) {
 			best = &Match{
-				RatingKey: result.RatingKey, Score: scored.Score, PlexTitle: scored.PlexTitle,
-				PlexArtist: scored.PlexArtist, PlexAlbum: scored.PlexAlbum, PlexCodec: scored.PlexCodec, PlexBitrate: scored.PlexBitrate,
+				RatingKey: cand.result.RatingKey, Score: cand.scored.Score, PlexTitle: cand.scored.PlexTitle,
+				PlexArtist: cand.scored.PlexArtist, PlexAlbum: cand.scored.PlexAlbum, PlexCodec: cand.scored.PlexCodec, PlexBitrate: cand.scored.PlexBitrate,
 			}
-			bestResult = result
-			bestScored = scored
+			bestResult = cand.result
+			bestScored = cand.scored
+		}
+		// Since passing is already sorted best-first, the first non-penalized
+		// candidate cannot be beaten by any lower-ranked candidate.
+		if !checkedLive {
+			break
 		}
 	}
 

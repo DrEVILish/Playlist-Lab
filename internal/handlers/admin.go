@@ -584,15 +584,9 @@ func (h *AdminHandler) enableUser(w http.ResponseWriter, r *http.Request) {
 		h.renderUsersPanel(w, r, err.Error())
 		return
 	}
-	// Auto-assign the admin's own server config if the user doesn't have one
-	// yet, same as login-time auto-approval (auth.go's reverifyMembership) -
-	// ports admin.ts's enable route so a manually-enabled user doesn't have
-	// to run the server/library picker themselves.
-	if admin != nil {
-		if servers, _ := db.GetUserServers(h.DB, userID); len(servers) == 0 {
-			_ = db.CopyServerConfig(h.DB, admin.ID, userID)
-		}
-	}
+	// Do not copy a NULL-token server row here: shared Plex friends need their
+	// own server access_token (resolved during login / /setup), otherwise PMS
+	// rejects their account token with 401 and loops back to /login.
 	h.notifyUserAction(admin.ID, "Enable user", username, nil)
 	h.renderUsersPanel(w, r, "")
 }
@@ -978,6 +972,9 @@ func (h *AdminHandler) saveLidarrConfig(w http.ResponseWriter, r *http.Request) 
 	admin := auth.CurrentUser(r)
 	_ = r.ParseForm()
 	lidarrURL := strings.TrimSuffix(strings.TrimSpace(r.FormValue("url")), "/")
+	if r.FormValue("clear") == "1" && !r.PostForm.Has("url") {
+		lidarrURL = h.Lidarr.GetConfig().URL
+	}
 	apiKey := submittedSecret(r, "apiKey", h.Lidarr.GetConfig().APIKey)
 	if err := db.SetAdminConfig(h.DB, configKeyLidarrURL, lidarrURL); err != nil {
 		slog.Error("failed to save Lidarr config", "error", err, "adminId", admin.ID)

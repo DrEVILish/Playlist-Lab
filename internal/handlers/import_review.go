@@ -409,7 +409,7 @@ func (h *ImportHandler) confirmImport(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, old := range originals {
 		if old.RatingKey != createdKey {
-			if err := client.DeletePlaylist(old.RatingKey); err != nil {
+			if err := deleteOnePlaylist(h.DB, client, user.ID, userServer.ServerClientID, old.RatingKey); err != nil {
 				slog.Warn("overwrite: could not delete previous playlist", "error", err, "ratingKey", old.RatingKey)
 				status = notifications.StatusError
 			}

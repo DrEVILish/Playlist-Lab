@@ -22,8 +22,8 @@ import (
 )
 
 const (
-	geminiModel = "gemini-2.0-flash-exp"
-	grokModel   = "grok-beta"
+	geminiModel = "gemini-2.5-flash"
+	grokModel   = "grok-3-mini"
 )
 
 // geminiAPIBase/grokAPIBase are vars, not consts, purely so tests can point
@@ -31,7 +31,7 @@ const (
 // and reasoning as auth.SetPlexAPIBaseForTest. Never reassigned outside
 // tests.
 var (
-	geminiAPIBase = "https://generativelanguage.googleapis.com/v1"
+	geminiAPIBase = "https://generativelanguage.googleapis.com/v1beta"
 	grokAPIBase   = "https://api.x.ai/v1"
 )
 
@@ -103,7 +103,7 @@ func geminiGenerate(ctx context.Context, apiKey, prompt string, temperature floa
 	const maxAIResponseBytes = 2 << 20
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxAIResponseBytes))
 
-	if resp.StatusCode == 400 || resp.StatusCode == 401 || resp.StatusCode == 403 {
+	if resp.StatusCode == 401 || resp.StatusCode == 403 {
 		return "", &AuthError{Status: resp.StatusCode, Body: string(respBody)}
 	}
 	if resp.StatusCode >= 400 {
@@ -198,7 +198,7 @@ func grokChat(ctx context.Context, apiKey, content string, temperature float64, 
 	const maxAIResponseBytes = 2 << 20
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxAIResponseBytes))
 
-	if resp.StatusCode == 400 || resp.StatusCode == 401 || resp.StatusCode == 403 {
+	if resp.StatusCode == 401 || resp.StatusCode == 403 {
 		return "", &AuthError{Status: resp.StatusCode, Body: string(respBody)}
 	}
 	if resp.StatusCode >= 400 {

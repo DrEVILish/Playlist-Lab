@@ -13,7 +13,12 @@ const encryptedSecretPrefix = "enc:v1:"
 var (
 	encryptionKeyMu sync.RWMutex
 	encryptionKey   string
+
+	decryptCacheMu sync.RWMutex
+	decryptCache   = map[string]string{}
 )
+
+const maxDecryptCacheEntries = 256
 
 // SetEncryptionKey configures the key used to encrypt sensitive tokens and API
 // keys stored in SQLite. Pass "" to disable encryption (the default in tests).
@@ -21,6 +26,10 @@ func SetEncryptionKey(secret string) {
 	encryptionKeyMu.Lock()
 	encryptionKey = secret
 	encryptionKeyMu.Unlock()
+
+	decryptCacheMu.Lock()
+	clear(decryptCache)
+	decryptCacheMu.Unlock()
 }
 
 func currentEncryptionKey() string {
@@ -52,11 +61,26 @@ func decryptSecret(stored string) string {
 	if key == "" {
 		return stored
 	}
+	decryptCacheMu.RLock()
+	if plain, ok := decryptCache[stored]; ok {
+		decryptCacheMu.RUnlock()
+		return plain
+	}
+	decryptCacheMu.RUnlock()
+
 	plain, err := crypto.Decrypt(strings.TrimPrefix(stored, encryptedSecretPrefix), key)
 	if err != nil {
 		slog.Warn("failed to decrypt stored secret", "error", err)
 		return ""
 	}
+	// Cache successful decrypts to avoid running 100k PBKDF2 iterations on
+	// every authenticated request and /proxy/image thumbnail.
+	decryptCacheMu.Lock()
+	if len(decryptCache) >= maxDecryptCacheEntries {
+		clear(decryptCache)
+	}
+	decryptCache[stored] = plain
+	decryptCacheMu.Unlock()
 	return plain
 }
 
