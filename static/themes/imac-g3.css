@@ -963,7 +963,8 @@ dialog.modal:modal:not(:where(.is-maximized, .window-max:checked + .modal)) {
   min-width: 10rem;
 }
 .dropdown-item {
-  display: block;
+  display: flex;
+  align-items: center;
   width: 100%;
   padding: 0.45em 0.7em;
   border-radius: var(--dropdown-radius, var(--radius));
@@ -2580,8 +2581,8 @@ html[data-motion="reduced"] .scrollspy-body { scroll-behavior: auto; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2.2em;
-  height: 2.2em;
+  min-inline-size: max(2.2em, var(--tap-min, 24px));
+  min-block-size: max(2.2em, var(--tap-min, 24px));
   border: var(--input-border-width, 1px) solid var(--border);
   border-radius: var(--radius);
   color: var(--text);
@@ -2598,6 +2599,19 @@ html[data-motion="reduced"] .scrollspy-body { scroll-behavior: auto; }
     align-items: stretch;
     gap: 0.25rem;
     margin-block-start: 0.5rem;
+  }
+  /* Inside .app-bar, open the collapsed nav as an overlay dropdown below the
+     bar instead of reflowing the header inline and pushing page content down. */
+  .app-bar .nav-collapse[open] > .nav {
+    position: absolute;
+    inset-inline: 0;
+    top: 100%;
+    z-index: var(--z-dropdown);
+    margin-block-start: 0;
+    padding: var(--space-xs) var(--space-m);
+    background: var(--app-bar-bg, var(--nav-bg, var(--surface)));
+    border-bottom: var(--app-bar-rule-width, 1px) solid var(--app-bar-rule, var(--border));
+    box-shadow: var(--panel-shadow, 0 6px 18px rgb(0 0 0 / 0.2));
   }
 }
 @media (min-width: 901px) {
@@ -3713,6 +3727,12 @@ html[data-motion="reduced"] .typing::before { animation: none; }
   .columns { grid-template-columns: minmax(0, 1fr); }
 }
 :is(.select, .input).is-auto { width: auto; flex: none; }
+/* .form-measure — caps form-heavy views to a readable line length on wide
+   and ultrawide displays while tables keep the full shell width. */
+.form-measure {
+  max-inline-size: var(--form-max, 48rem);
+  inline-size: 100%;
+}
 
 /* --- Print baseline ------------------------------------------------------
  *
@@ -3815,7 +3835,7 @@ html[data-motion="reduced"] .typing::before { animation: none; }
  * (data-pointer="touch"). Controls grow to it with min sizes, so a theme's
  * look is kept and only the hit area is enforced. */
 :root { --tap-min: 24px; }
-@media (max-width: 900px), (any-pointer: coarse) {
+@media (max-width: 900px), (pointer: coarse), (any-pointer: coarse) {
   :root { --tap-min: 44px; }
 }
 html[data-pointer="touch"] { --tap-min: 44px; }
@@ -16849,11 +16869,110 @@ html[data-motion="reduced"] :is(.table-wrap > .table, .table.is-frozen-1, .table
 }
 
 /* --- Tables on small screens: stacked cards (§7) -------------------------
- * Opt in with .table.is-stacked: below the Tablet tier (the nearest .modal,
- * .drawer or .cq container, or the viewport) each row becomes a card and each
- * cell shows its column name from data-label. The thead stays for screen
- * readers. The block is written twice: once for a container, once for the
- * viewport when there is no container. */
+ * Opt in with .table.is-stacked (<= 480px) or .table.is-stacked-md (<= 760px,
+ * for wide tables on landscape phones, unfolded foldables, and portrait mini
+ * tablets): each row becomes a card and each cell shows its column name from
+ * data-label. Below 720px, .is-frozen-2 also unfreezes column 2 so frozen
+ * columns don't consume >50% of the scroll width. At <= 360px (foldable cover
+ * screens), [data-label] stacks its label above the value. The thead stays for
+ * screen readers. Each block is written twice: once for a container, once for
+ * the viewport when there is no container. */
+@media (max-width: 720px) {
+  .table.is-frozen-2 > * > tr > :nth-child(2) {
+    position: static;
+    inset-inline-start: auto;
+    border-inline-end: 0;
+    filter: none;
+    animation: none;
+  }
+}
+@container (max-width: 720px) {
+  .table.is-frozen-2 > * > tr > :nth-child(2) {
+    position: static;
+    inset-inline-start: auto;
+    border-inline-end: 0;
+    filter: none;
+    animation: none;
+  }
+}
+@media (max-width: 760px) {
+  .table.is-stacked-md,
+  .table.is-stacked-md > :is(thead, tbody, tfoot),
+  .table.is-stacked-md > * > tr:not([hidden]),
+  .table.is-stacked-md > * > tr > :is(th, td):nth-child(n) { display: block; }
+  .table.is-stacked-md > thead {
+    position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .table.is-stacked-md > * > tr {
+    margin-block-end: var(--space-xs);
+    border: 1px solid var(--table-card-border, var(--border));
+    border-radius: var(--table-card-radius, var(--radius));
+    background: var(--table-card-bg, transparent);
+    overflow: hidden;
+  }
+  .table.is-stacked-md > * > tr > :is(th, td):nth-child(n) {
+    padding: var(--space-2xs) var(--space-s);
+    text-align: start;
+    height: auto;
+  }
+  .table.is-stacked-md > * > tr > td:is(.is-editable, .is-editing, [tabindex]:not([tabindex="-1"])) { min-block-size: var(--tap-min); }
+  .table.is-stacked-md > * > tr > :last-child { border-bottom: 0; }
+  .table.is-stacked-md > * > tr > [data-label]:nth-child(n) {
+    display: grid;
+    grid-template-columns: minmax(0, var(--table-label-size, 38%)) minmax(0, 1fr) auto;
+    gap: var(--space-xs);
+    align-items: center;
+  }
+  .table.is-stacked-md > * > tr > [data-label]::before {
+    content: attr(data-label);
+    color: var(--table-label-fg, var(--muted));
+    font-size: 0.78em;
+    text-transform: var(--table-head-transform, uppercase);
+    letter-spacing: var(--table-head-tracking, 0.06em);
+  }
+  .table.is-stacked-md > * > tr > [data-label] > * { min-inline-size: 0; }
+  .table.is-stacked-md > * > tr > :first-child { inline-size: auto; }
+  .table.is-stacked-md > * > tr:is(.is-selected, :is([aria-selected="true"], :where(:has(> input:is([type="radio"], [type="checkbox"]):checked, > td:first-child input[type="checkbox"]:checked)))) { --table-label-fg: var(--row-selected-fg, color-mix(in srgb, currentColor 75%, transparent)); }
+}
+@container (max-width: 760px) {
+  .table.is-stacked-md,
+  .table.is-stacked-md > :is(thead, tbody, tfoot),
+  .table.is-stacked-md > * > tr:not([hidden]),
+  .table.is-stacked-md > * > tr > :is(th, td):nth-child(n) { display: block; }
+  .table.is-stacked-md > thead {
+    position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .table.is-stacked-md > * > tr {
+    margin-block-end: var(--space-xs);
+    border: 1px solid var(--table-card-border, var(--border));
+    border-radius: var(--table-card-radius, var(--radius));
+    background: var(--table-card-bg, transparent);
+    overflow: hidden;
+  }
+  .table.is-stacked-md > * > tr > :is(th, td):nth-child(n) {
+    padding: var(--space-2xs) var(--space-s);
+    text-align: start;
+    height: auto;
+  }
+  .table.is-stacked-md > * > tr > td:is(.is-editable, .is-editing, [tabindex]:not([tabindex="-1"])) { min-block-size: var(--tap-min); }
+  .table.is-stacked-md > * > tr > :last-child { border-bottom: 0; }
+  .table.is-stacked-md > * > tr > [data-label]:nth-child(n) {
+    display: grid;
+    grid-template-columns: minmax(0, var(--table-label-size, 38%)) minmax(0, 1fr) auto;
+    gap: var(--space-xs);
+    align-items: center;
+  }
+  .table.is-stacked-md > * > tr > [data-label]::before {
+    content: attr(data-label);
+    color: var(--table-label-fg, var(--muted));
+    font-size: 0.78em;
+    text-transform: var(--table-head-transform, uppercase);
+    letter-spacing: var(--table-head-tracking, 0.06em);
+  }
+  .table.is-stacked-md > * > tr > [data-label] > * { min-inline-size: 0; }
+  .table.is-stacked-md > * > tr > :first-child { inline-size: auto; }
+  .table.is-stacked-md > * > tr:is(.is-selected, :is([aria-selected="true"], :where(:has(> input:is([type="radio"], [type="checkbox"]):checked, > td:first-child input[type="checkbox"]:checked)))) { --table-label-fg: var(--row-selected-fg, color-mix(in srgb, currentColor 75%, transparent)); }
+}
 @media (max-width: 480px) {
   .table.is-stacked,
   .table.is-stacked > :is(thead, tbody, tfoot),
@@ -16931,6 +17050,22 @@ html[data-motion="reduced"] :is(.table-wrap > .table, .table.is-frozen-1, .table
   .table.is-stacked > * > tr > [data-label] > * { min-inline-size: 0; }
   .table.is-stacked > * > tr > :first-child { inline-size: auto; }
   .table.is-stacked > * > tr:is(.is-selected, :is([aria-selected="true"], :where(:has(> input:is([type="radio"], [type="checkbox"]):checked, > td:first-child input[type="checkbox"]:checked)))) { --table-label-fg: var(--row-selected-fg, color-mix(in srgb, currentColor 75%, transparent)); }
+}
+/* Cover screens (280–360px): stack data-label above the cell value so values
+   and action buttons aren't cramped into <175px. */
+@media (max-width: 360px) {
+  .table:is(.is-stacked, .is-stacked-md) > * > tr > [data-label]:nth-child(n) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3xs, 0.2rem);
+    align-items: start;
+  }
+}
+@container (max-width: 360px) {
+  .table:is(.is-stacked, .is-stacked-md) > * > tr > [data-label]:nth-child(n) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3xs, 0.2rem);
+    align-items: start;
+  }
 }
 
 /* --- Column resize and reorder (§18) ------------------------------------
@@ -18476,6 +18611,7 @@ html[data-motion="reduced"] :is(.table-wrap > .table, .table.is-frozen-1, .table
 
 .app-bar {
   grid-area: bar;
+  position: relative;
   display: flex;
   /* A bar that doesn't fit wraps its last items onto a second line rather
      than overflowing the screen. */
@@ -18659,26 +18795,38 @@ html[data-motion="reduced"] :is(.table-wrap > .table, .table.is-frozen-1, .table
 @media (display-mode: standalone) and (horizontal-viewport-segments: 2) {
   :root { --folding-mode: book; }
   .app {
-    grid-template-areas: var(--app-fold-book-areas, "bar main");
+    grid-template-areas: var(--app-fold-book-areas, "bar bar" "rail main");
     grid-template-columns: env(viewport-segment-width 0 0) env(viewport-segment-width 1 0);
-    grid-template-rows: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
     column-gap: max(0px, calc(env(viewport-segment-left 1 0) - env(viewport-segment-right 0 0)));
   }
-  .app-rail { display: none !important; }
+  .app-rail:not([hidden]):not(:empty) { display: flex; }
   .app-status { position: fixed; inset-inline-start: env(viewport-segment-left 1 0); inset-block-end: 0; inline-size: env(viewport-segment-width 1 0); }
   .app-main { padding-block-end: var(--app-fold-status-space, 3rem); }
-  .app:not(:has(> .app-rail:not([hidden]))) {
-    grid-template-areas: var(--app-fold-book-areas, "bar main");
+  /* Without a visible non-empty rail, let .app-main span both segments instead
+     of leaving the left screen empty beneath a horizontal .app-bar. */
+  .app:not(:has(> .app-rail:not([hidden]):not(:empty))) {
+    grid-template-areas: var(--app-fold-book-areas-no-rail, "bar bar" "main main");
     grid-template-columns: env(viewport-segment-width 0 0) env(viewport-segment-width 1 0);
+  }
+  .app:not(:has(> .app-rail:not([hidden]):not(:empty))) > .app-status {
+    inset-inline-start: 0;
+    inline-size: 100%;
   }
 }
 @media (display-mode: standalone) and (vertical-viewport-segments: 2) {
   :root { --folding-mode: tabletop; }
   .app {
+    --app-fold-hinge-y: max(0px, calc(env(viewport-segment-top 0 1) - env(viewport-segment-bottom 0 0)));
     grid-template-areas: var(--app-fold-tabletop-areas, "bar" "main");
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    row-gap: 0;
+  }
+  /* Opt-in split-screen tabletop layout (e.g. media viewer top, controls bottom). */
+  .app.is-tabletop-split {
     grid-template-rows: env(viewport-segment-height 0 0) env(viewport-segment-height 0 1);
-    row-gap: max(0px, calc(env(viewport-segment-top 0 1) - env(viewport-segment-bottom 0 0)));
+    row-gap: var(--app-fold-hinge-y);
   }
   .app-rail { display: none !important; }
   .app-status { position: fixed; inset-inline-start: 0; inset-block-end: 0; inline-size: 100%; }
@@ -18686,6 +18834,9 @@ html[data-motion="reduced"] :is(.table-wrap > .table, .table.is-frozen-1, .table
   .app:not(:has(> .app-rail:not([hidden]))) {
     grid-template-areas: var(--app-fold-tabletop-areas, "bar" "main");
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .app.is-tabletop-split:not(:has(> .app-rail:not([hidden]))) {
     grid-template-rows: env(viewport-segment-height 0 0) env(viewport-segment-height 0 1);
   }
 }

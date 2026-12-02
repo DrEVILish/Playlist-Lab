@@ -2,7 +2,7 @@
 # Vendor one reviewed ftl-themes revision into the assets embedded by Go.
 set -euo pipefail
 
-revision=dc2d1c59d7e332f0553a77fa0f29b5729e2ff5bc
+revision=96306b3a5660debfcf1bc668fb3510f1c8709548
 root="$(cd "$(dirname "$0")/.." && pwd)"
 stage="$(mktemp -d "$root/static/.ftl-themes.XXXXXX")"
 trap 'rm -rf -- "$stage"' EXIT

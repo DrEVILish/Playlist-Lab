@@ -16,7 +16,7 @@
     onchange="var hide=this.checked; document.querySelectorAll('#ci-track-list [data-status=matched]').forEach(function(r){r.style.display=hide?'none':''})"> Show only unmatched</label>
 
   <div class="table-wrap">
-  <table class="table is-stacked">
+  <table class="table is-stacked-md">
     <thead><tr><th>Source track</th><th>YouTube match</th><th>Confidence</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
     <tbody id="ci-track-list">
     {{range $i, $r := .Results}}
