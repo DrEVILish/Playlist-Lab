@@ -5,7 +5,7 @@
      "Browse" loads that user's public playlists into the shared
      #import-search-results card grid (partials/import_playlist_cards.html). */}}
 {{define "partials/import_spotify_users.html"}}
-<div id="import-spotify-users">
+<div id="import-spotify-users" class="stack stack-sm">
   {{if not .Users}}
   <p class="field-hint">No saved Spotify usernames yet.</p>
   {{else}}

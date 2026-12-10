@@ -6,7 +6,7 @@
      already uses) so the tab's own "revealed, change from:#settings-tab-servers"
      trigger keeps finding this element on repeat visits. */}}
 {{define "partials/settings_servers.html"}}
-<div id="settings-panel-servers">
+<div id="settings-panel-servers" class="stack">
   {{if not .Servers}}
     <p class="field-hint">No Plex server linked yet.</p>
   {{else}}

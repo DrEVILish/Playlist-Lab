@@ -1,7 +1,7 @@
 {{/* Plex Home user picker: a row of user buttons. Clicking a user loads
      their playlists into #plex-home-playlists. */}}
 {{define "partials/plex_home_users.html"}}
-<div id="plex-home-users">
+<div id="plex-home-users" class="stack stack-sm">
   {{if .Error}}
     <p class="alert alert-warning">{{.Error}}</p>
   {{else if not .Users}}

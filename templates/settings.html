@@ -19,7 +19,7 @@
       <button type="button" class="tab" role="tab" data-tab="sessions" id="settings-tab-sessions" aria-controls="settings-pane-sessions" aria-selected="false" tabindex="-1">Sessions</button>
       <button type="button" class="tab" role="tab" data-tab="info" id="settings-tab-info" aria-controls="settings-pane-info" aria-selected="false" tabindex="-1">Server Info</button>
       {{if .IsAdmin}}
-      <span class="field-group-title">Administration</span>
+      <span class="field-group-title mt-s">Administration</span>
       <button type="button" class="tab" role="tab" data-tab="admin-stats" id="settings-tab-admin-stats" aria-controls="settings-pane-admin-stats" aria-selected="false" tabindex="-1">Statistics</button>
       <button type="button" class="tab" role="tab" data-tab="admin-users" id="settings-tab-admin-users" aria-controls="settings-pane-admin-users" aria-selected="false" tabindex="-1">Users</button>
       <button type="button" class="tab" role="tab" data-tab="admin-missing" id="settings-tab-admin-missing" aria-controls="settings-pane-admin-missing" aria-selected="false" tabindex="-1">Missing Tracks</button>
@@ -97,7 +97,7 @@
       <section class="panel stack" data-tab-panel="mixes" id="settings-pane-mixes" role="tabpanel" aria-labelledby="settings-tab-mixes" tabindex="0" hidden>
         <div class="panel-header">Mixes</div>
         <p class="text-muted">Tune how each mix type is generated. Changes save automatically.</p>
-        <form>
+        <form class="stack">
           <div class="grid">
             <div class="card stack stack-sm">
               <h3>Weekly Mix</h3>
@@ -201,7 +201,7 @@
           <form hx-post="/settings/scan-library" hx-target="#library-scan-result" hx-swap="innerHTML">
             <button type="submit" class="btn btn-primary btn-sm">Scan Entire Library</button>
           </form>
-          <div class="field">
+          <div class="field stack stack-sm">
             <label class="label">Scan a specific folder</label>
             <div id="library-folders" hx-get="/settings/library-folders" hx-trigger="revealed once" hx-swap="innerHTML">
               <p class="text-muted">Loading folders...</p>
@@ -384,7 +384,7 @@
       <section class="panel stack" data-tab-panel="admin-stats" id="settings-pane-admin-stats" role="tabpanel" aria-labelledby="settings-tab-admin-stats" tabindex="0" hidden>
         <div class="panel-header">Statistics</div>
         <p class="text-muted">Usage across every user of this Playlist Lab instance.</p>
-        <div id="settings-panel-admin-stats" hx-get="/admin/stats" hx-trigger="revealed once" hx-swap="innerHTML">
+        <div id="settings-panel-admin-stats" class="stack" hx-get="/admin/stats" hx-trigger="revealed once" hx-swap="innerHTML">
           <p class="text-muted">Loading statistics...</p>
         </div>
       </section>
@@ -400,7 +400,7 @@
       <section class="panel stack" data-tab-panel="admin-missing" id="settings-pane-admin-missing" role="tabpanel" aria-labelledby="settings-tab-admin-missing" tabindex="0" hidden>
         <div class="panel-header">Most Common Missing Tracks</div>
         <p class="text-muted">Tracks that multiple users are missing from their libraries.</p>
-        <div id="settings-panel-admin-missing" hx-get="/admin/missing-list" hx-trigger="revealed once" hx-swap="innerHTML">
+        <div id="settings-panel-admin-missing" class="stack" hx-get="/admin/missing-list" hx-trigger="revealed once" hx-swap="innerHTML">
           <p class="text-muted">Loading missing tracks...</p>
         </div>
       </section>

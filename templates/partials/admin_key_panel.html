@@ -1,5 +1,5 @@
 {{define "partials/admin_key_panel.html"}}{{$p := .Panel}}
-<form hx-post="/admin/{{$p.Slug}}/config" hx-target="#settings-panel-admin-{{$p.Slug}}" hx-swap="innerHTML">
+<form class="stack stack-sm" hx-post="/admin/{{$p.Slug}}/config" hx-target="#settings-panel-admin-{{$p.Slug}}" hx-swap="innerHTML">
   <div class="stack">
     <div class="field">
       <label class="label" for="{{$p.Slug}}-api-key">{{$p.Label}}</label>

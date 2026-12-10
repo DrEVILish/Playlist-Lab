@@ -130,7 +130,7 @@
        same technique as the playlists page. The column-visibility
        checkboxes added below are deliberately left without a "name"
        attribute so FormData(form) skips them on this same submit. -->
-  <form hx-post="/playlists/{{$plexId}}/split" hx-target="#notifications" hx-swap="innerHTML">
+  <form class="stack" hx-post="/playlists/{{$plexId}}/split" hx-target="#notifications" hx-swap="innerHTML">
     <div class="toolbar is-plain">
       <div class="btn-group">
         <input type="text" name="name" placeholder="Name for a new playlist" aria-label="Name for a new playlist from the checked tracks" class="input input-sm is-auto" required>

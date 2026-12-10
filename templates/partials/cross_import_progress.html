@@ -14,7 +14,7 @@
 
 {{define "partials/cross_import_progress.html"}}
 {{$p := .Progress}}
-<div id="cross-import-match-status"
+<div id="cross-import-match-status" class="stack"
      {{if or (eq $p.Phase "fetching") (eq $p.Phase "matching")}}
      hx-get="/cross-import/match/{{.SessionID}}/status" hx-trigger="every 1s" hx-swap="outerHTML" hx-sync="#cross-import-match-status:drop"
      {{end}}>

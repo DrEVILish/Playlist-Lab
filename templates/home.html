@@ -303,33 +303,33 @@
   <!-- Column filters: popovers (top layer, so the scrolling table can't clip
        them), each opened by its header's funnel button. On a phone the table
        scrolls sideways with the checkbox and name columns frozen. -->
-  <form class="dropdown th-filter-menu" popover id="filter-name" method="get" action="/">
+  <form class="dropdown stack stack-sm th-filter-menu" popover id="filter-name" method="get" action="/">
     {{range $k, $v := $.Query}}{{if ne $k "q"}}<input type="hidden" name="{{$k}}" value="{{index $v 0}}">{{end}}{{end}}
     <input type="search" name="q" value="{{.Filter.Search}}" placeholder="Playlist name contains" aria-label="Playlist name contains" class="input input-sm">
     <button type="submit" class="btn btn-primary btn-sm">Apply</button>
   </form>
-  <div class="dropdown th-filter-menu" popover id="filter-source">
+  <div class="dropdown stack stack-sm th-filter-menu" popover id="filter-source">
     <a class="dropdown-item th-filter-option{{if not .Filter.Source}} is-active{{end}}" href="{{.Query.With "fSource" ""}}">All sources</a>
     {{range .Sources}}<a class="dropdown-item th-filter-option{{if eq . $.Filter.Source}} is-active{{end}}" href="{{$.Query.With "fSource" .}}">{{sourceLabel .}}</a>{{end}}
   </div>
-  <form class="dropdown th-filter-menu" popover id="filter-tracks" method="get" action="/">
+  <form class="dropdown stack stack-sm th-filter-menu" popover id="filter-tracks" method="get" action="/">
     {{range $k, $v := $.Query}}{{if and (ne $k "fTracksMin") (ne $k "fTracksMax")}}<input type="hidden" name="{{$k}}" value="{{index $v 0}}">{{end}}{{end}}
     <input type="number" min="0" name="fTracksMin" value="{{.Filter.TracksMin}}" placeholder="At least" aria-label="At least this many tracks" class="input input-sm">
     <input type="number" min="0" name="fTracksMax" value="{{.Filter.TracksMax}}" placeholder="At most" aria-label="At most this many tracks" class="input input-sm">
     <button type="submit" class="btn btn-primary btn-sm">Apply</button>
   </form>
-  <form class="dropdown th-filter-menu" popover id="filter-duration" method="get" action="/">
+  <form class="dropdown stack stack-sm th-filter-menu" popover id="filter-duration" method="get" action="/">
     {{range $k, $v := $.Query}}{{if and (ne $k "fDurationMin") (ne $k "fDurationMax")}}<input type="hidden" name="{{$k}}" value="{{index $v 0}}">{{end}}{{end}}
     <input type="number" min="0" name="fDurationMin" value="{{.Filter.DurationMin}}" placeholder="At least (min)" aria-label="At least this many minutes" class="input input-sm">
     <input type="number" min="0" name="fDurationMax" value="{{.Filter.DurationMax}}" placeholder="At most (min)" aria-label="At most this many minutes" class="input input-sm">
     <button type="submit" class="btn btn-primary btn-sm">Apply</button>
   </form>
-  <div class="dropdown th-filter-menu" popover id="filter-missing">
+  <div class="dropdown stack stack-sm th-filter-menu" popover id="filter-missing">
     <a class="dropdown-item th-filter-option{{if not .Filter.Missing}} is-active{{end}}" href="{{.Query.With "fMissing" ""}}">Any</a>
     <a class="dropdown-item th-filter-option{{if eq .Filter.Missing "has"}} is-active{{end}}" href="{{.Query.With "fMissing" "has"}}">Has missing tracks</a>
     <a class="dropdown-item th-filter-option{{if eq .Filter.Missing "none"}} is-active{{end}}" href="{{.Query.With "fMissing" "none"}}">No missing tracks</a>
   </div>
-  <div class="dropdown th-filter-menu" popover id="filter-schedule">
+  <div class="dropdown stack stack-sm th-filter-menu" popover id="filter-schedule">
     <a class="dropdown-item th-filter-option{{if not (or .Filter.Schedule .Filter.NextRun .Filter.LastRun)}} is-active{{end}}" href="{{.Query.Without "fSchedule" "fNextRun" "fLastRun"}}">Any</a>
     <a class="dropdown-item th-filter-option{{if eq .Filter.Schedule "on"}} is-active{{end}}" href="{{.Query.With "fSchedule" "on"}}">Scheduled</a>
     <a class="dropdown-item th-filter-option{{if eq .Filter.Schedule "off"}} is-active{{end}}" href="{{.Query.With "fSchedule" "off"}}">Not scheduled</a>
@@ -337,7 +337,7 @@
     <a class="dropdown-item th-filter-option{{if eq .Filter.LastRun "failed"}} is-active{{end}}" href="{{.Query.With "fLastRun" "failed"}}">Last run failed</a>
     <a class="dropdown-item th-filter-option{{if eq .Filter.LastRun "never"}} is-active{{end}}" href="{{.Query.With "fLastRun" "never"}}">Never run</a>
   </div>
-  <form class="dropdown th-filter-menu" popover id="filter-added" method="get" action="/">
+  <form class="dropdown stack stack-sm th-filter-menu" popover id="filter-added" method="get" action="/">
     {{range $k, $v := $.Query}}{{if and (ne $k "fAddedAfter") (ne $k "fAddedBefore")}}<input type="hidden" name="{{$k}}" value="{{index $v 0}}">{{end}}{{end}}
     <label class="label" for="filter-added-after">From</label>
     <input type="date" id="filter-added-after" name="fAddedAfter" value="{{.Filter.AddedAfter}}" class="input input-sm">
