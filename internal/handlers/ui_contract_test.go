@@ -280,3 +280,34 @@ func TestUIContract_ScheduleFormRendersExistingSchedule(t *testing.T) {
 		t.Fatalf("schedule_form.html missing expected existing-schedule fields: %s", body)
 	}
 }
+
+// TestUIContract_NavBadgeAndNotificationsLayout guards against three spacing
+// regressions: .nav-item with a badge needs an explicit gap class, .btn-icon
+// must never wrap a badge/spinner (it is a fixed 2.2em square), and the
+// notifications popover must use ftl-themes's .popover.notifications +
+// .notifications-header classes so its title never wraps mid-word.
+func TestUIContract_NavBadgeAndNotificationsLayout(t *testing.T) {
+	layoutBytes, err := templates.FS.ReadFile("layout.html")
+	if err != nil {
+		t.Fatalf("read layout.html: %v", err)
+	}
+	layout := string(layoutBytes)
+
+	if strings.Contains(layout, `class="btn btn-ghost btn-icon btn-sm" id="notification-bell"`) {
+		t.Errorf("notification-bell must not use .btn-icon while holding a badge/spinner")
+	}
+	if !strings.Contains(layout, `class="popover notifications" popover id="notification-panel"`) {
+		t.Errorf("notification-panel must include .notifications class for 24rem popover width")
+	}
+	if !strings.Contains(layout, `nav-item is-gap-`) {
+		t.Errorf("nav-item with Missing badge must include an is-gap-* class so flex does not collapse the space")
+	}
+
+	notifBytes, err := templates.FS.ReadFile("partials/notifications.html")
+	if err != nil {
+		t.Fatalf("read partials/notifications.html: %v", err)
+	}
+	if !strings.Contains(string(notifBytes), `class="notifications-header"`) {
+		t.Errorf("partials/notifications.html must use .notifications-header")
+	}
+}

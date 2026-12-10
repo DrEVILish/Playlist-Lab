@@ -6,9 +6,9 @@
      the same SSE payload updates them out-of-band by id. -->
 <span id="notification-bell-badge" class="badge badge-accent" hx-swap-oob="true"{{if not .Count}} hidden{{end}}>{{.Count}}</span>
 <span id="notification-bell-spinner" class="spinner" hx-swap-oob="true"{{if not .HasInProgress}} hidden{{end}}></span>
-<div class="row is-items-center is-justify-between">
-  <strong>Notifications</strong>
-  <span class="cluster cluster-sm">
+<div class="notifications-header">
+  <h3>Notifications</h3>
+  <span class="cluster cluster-sm push">
     {{if .HasSuccess}}<button type="button" class="btn btn-ghost btn-sm" hx-post="/notifications/clear" hx-vals='{"completedOnly":"true"}' hx-target="#notifications" hx-swap="innerHTML" title="Clear the ones that finished successfully, keeping failures and running jobs">Clear complete</button>{{end}}
     {{if .HasNonInProgress}}<button type="button" class="btn btn-ghost btn-sm" hx-post="/notifications/clear" hx-vals='{"completedOnly":"false"}' hx-target="#notifications" hx-swap="innerHTML" title="Clear everything that has finished, keeping running jobs">Clear all</button>{{end}}
   </span>
