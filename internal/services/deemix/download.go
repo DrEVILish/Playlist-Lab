@@ -245,8 +245,8 @@ var downloadHTTPClient = &http.Client{Timeout: 10 * time.Minute}
 // downloadAndDecrypt streams url (a Deezer BF_CBC_STRIPE-ciphered track
 // URL) straight into destPath, decrypting as it goes so the whole file
 // never needs to fit in memory.
-func downloadAndDecrypt(url, trackID string, dst io.Writer, onProgress func(read, total int64)) error {
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+func downloadAndDecrypt(ctx context.Context, url, trackID string, dst io.Writer, onProgress func(read, total int64)) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
@@ -281,13 +281,19 @@ func downloadAndDecrypt(url, trackID string, dst io.Writer, onProgress func(read
 // bitrate chain, and to track.FALLBACK's alternate release, same as
 // deemix's own getPreferredBitrate/Track.checkAndRenewTrackToken combo)
 // then downloads, decrypts, and tags it. Returns the final file path.
-func (s *Service) downloadOneTrack(track gwTrack, bitrate string, settings Settings, albumTrack bool, loadAlbum func(gwTrack) albumAssets, onProgress func(read, total int64)) (string, error) {
-	release := s.acquireDownloadSlot(settings.QueueConcurrency)
+func (s *Service) downloadOneTrack(ctx context.Context, track gwTrack, bitrate string, settings Settings, albumTrack bool, loadAlbum func(gwTrack) albumAssets, onProgress func(read, total int64)) (string, error) {
+	release, err := s.acquireDownloadSlot(ctx, settings.QueueConcurrency)
+	if err != nil {
+		return "", err
+	}
 	defer release()
-	return s.downloadOneTrackLocked(track, bitrate, settings, albumTrack, loadAlbum, onProgress, true)
+	return s.downloadOneTrackLocked(ctx, track, bitrate, settings, albumTrack, loadAlbum, onProgress, true)
 }
 
-func (s *Service) downloadOneTrackLocked(track gwTrack, bitrate string, settings Settings, albumTrack bool, loadAlbum func(gwTrack) albumAssets, onProgress func(read, total int64), allowTokenRefresh bool) (string, error) {
+func (s *Service) downloadOneTrackLocked(ctx context.Context, track gwTrack, bitrate string, settings Settings, albumTrack bool, loadAlbum func(gwTrack) albumAssets, onProgress func(read, total int64), allowTokenRefresh bool) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	preferred := formatForBitrate(bitrate)
 	chain := fallbackChain(preferred, settings.FallbackBitrate)
 
@@ -323,7 +329,7 @@ func (s *Service) downloadOneTrackLocked(track gwTrack, bitrate string, settings
 						fbTrack.DISK_NUMBER = track.DISK_NUMBER
 					}
 					fbTrack.FALLBACK = flexObject[gwFallbackRef]{}
-					return s.downloadOneTrackLocked(*fbTrack, bitrate, settings, albumTrack, loadAlbum, onProgress, false)
+					return s.downloadOneTrackLocked(ctx, *fbTrack, bitrate, settings, albumTrack, loadAlbum, onProgress, false)
 				}
 			}
 		}
@@ -352,7 +358,7 @@ func (s *Service) downloadOneTrackLocked(track gwTrack, bitrate string, settings
 		return "", fmt.Errorf("creating download directory: %w", err)
 	}
 	installed, err := installTrack(dest, settings.OverwriteFile, func(tmp *os.File) error {
-		if err := downloadAndDecrypt(downloadURL, track.SNG_ID.String(), tmp, onProgress); err != nil {
+		if err := downloadAndDecrypt(ctx, downloadURL, track.SNG_ID.String(), tmp, onProgress); err != nil {
 			return err
 		}
 		if err := tmp.Close(); err != nil {
@@ -489,6 +495,8 @@ func runPostDownloadCommand(command, path string) {
 // download+tag, reporting progress into the in-memory queue trackDownload
 // (deemix.go) polls.
 func (s *Service) runTrackDownload(uuid string, track gwTrack, bitrate string) {
+	ctx, cleanup := s.registerCancel(uuid)
+	defer cleanup()
 	title, artist := track.SNG_TITLE, track.ART_NAME
 	var path string
 	report := func(status string, progress int, errMsg string) {
@@ -514,7 +522,7 @@ func (s *Service) runTrackDownload(uuid string, track gwTrack, bitrate string) {
 	}()
 	settings := s.Settings()
 	lastPct := -1
-	path, err := s.downloadOneTrack(track, bitrate, settings, false, s.albumAssetsFor(settings), func(read, total int64) {
+	path, err := s.downloadOneTrack(ctx, track, bitrate, settings, false, s.albumAssetsFor(settings), func(read, total int64) {
 		pct := 0
 		if total > 0 {
 			pct = int(read * 100 / total)
@@ -525,6 +533,9 @@ func (s *Service) runTrackDownload(uuid string, track gwTrack, bitrate string) {
 		}
 	})
 	if err != nil {
+		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+			return
+		}
 		slog.Error("[Deemix] download failed", "uuid", uuid, "title", title, "error", err)
 		report("failed", 0, err.Error())
 		return
@@ -537,6 +548,8 @@ func (s *Service) runTrackDownload(uuid string, track gwTrack, bitrate string) {
 // once, and the queue item's Downloaded/Size track how many are done for
 // trackDownload's "%d/%d tracks" progress detail.
 func (s *Service) runAlbumDownload(uuid string, tracks []gwTrack, bitrate string) {
+	ctx, cleanup := s.registerCancel(uuid)
+	defer cleanup()
 	if len(tracks) == 0 {
 		s.setQueueItem(uuid, QueueItem{Status: "failed", Progress: 100, Errors: []queueError{{Message: "album has no tracks"}}})
 		return
@@ -594,6 +607,9 @@ func (s *Service) runAlbumDownload(uuid string, tracks []gwTrack, bitrate string
 	sem := make(chan struct{}, concurrency)
 	var wg sync.WaitGroup
 	for _, track := range tracks {
+		if ctx.Err() != nil {
+			break
+		}
 		mu.Lock()
 		aborted := fatalFS
 		mu.Unlock()
@@ -604,8 +620,16 @@ func (s *Service) runAlbumDownload(uuid string, tracks []gwTrack, bitrate string
 			report()
 			continue
 		}
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			break
+		}
+		if ctx.Err() != nil {
+			<-sem
+			break
+		}
 		wg.Add(1)
-		sem <- struct{}{}
 		go func(track gwTrack) {
 			defer wg.Done()
 			defer func() { <-sem }()
@@ -630,7 +654,10 @@ func (s *Service) runAlbumDownload(uuid string, tracks []gwTrack, bitrate string
 					report()
 				}
 			}
-			if _, err := s.downloadOneTrack(track, bitrate, settings, true, loadAlbum, markStarted); err != nil {
+			if _, err := s.downloadOneTrack(ctx, track, bitrate, settings, true, loadAlbum, markStarted); err != nil {
+				if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+					return
+				}
 				if settings.LogErrors {
 					slog.Warn("[Deemix] album track failed", "uuid", uuid, "track", track.SNG_TITLE, "error", err)
 				}

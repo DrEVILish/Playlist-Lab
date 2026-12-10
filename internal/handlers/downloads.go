@@ -35,6 +35,8 @@ func RegisterDownloads(r chi.Router, mw *auth.Middleware, h *DownloadsHandler) {
 		r.Get("/downloads/search", h.search)
 		r.Post("/downloads/queue", h.queue)
 		r.Get("/downloads/queue", h.queueFragment)
+		r.Post("/downloads/queue/cancel", h.cancel)
+		r.Post("/downloads/queue/clear", h.clearCompleted)
 	})
 }
 
@@ -168,22 +170,51 @@ func (h *DownloadsHandler) queueFragment(w http.ResponseWriter, r *http.Request)
 	h.renderQueue(w, "", "")
 }
 
+func (h *DownloadsHandler) cancel(w http.ResponseWriter, r *http.Request) {
+	_ = r.ParseForm()
+	uuid := strings.TrimSpace(r.FormValue("uuid"))
+	if uuid == "" || h.Deemix == nil {
+		h.renderQueue(w, "", "Download not found in queue.")
+		return
+	}
+	if h.Deemix.CancelDownload(uuid) {
+		h.renderQueue(w, "Download cancelled.", "")
+		return
+	}
+	h.renderQueue(w, "", "")
+}
+
+func (h *DownloadsHandler) clearCompleted(w http.ResponseWriter, r *http.Request) {
+	if h.Deemix == nil {
+		h.renderQueue(w, "", "")
+		return
+	}
+	n := h.Deemix.ClearCompletedQueue()
+	if n > 0 {
+		h.renderQueue(w, fmt.Sprintf("Cleared %d finished item(s).", n), "")
+		return
+	}
+	h.renderQueue(w, "", "")
+}
+
 func (h *DownloadsHandler) renderQueue(w http.ResponseWriter, notice, errMsg string) {
 	var items []deemix.QueueEntry
-	hasActive := false
+	hasActive, hasFinished := false, false
 	if h.Deemix != nil {
 		items = h.Deemix.ListQueue()
 		for _, it := range items {
 			if it.Active {
 				hasActive = true
-				break
+			} else {
+				hasFinished = true
 			}
 		}
 	}
 	h.Tmpl.RenderPartial(w, "partials/downloads_queue.html", map[string]any{
-		"Items":     items,
-		"HasActive": hasActive,
-		"Notice":    notice,
-		"Error":     errMsg,
+		"Items":       items,
+		"HasActive":   hasActive,
+		"HasFinished": hasFinished,
+		"Notice":      notice,
+		"Error":       errMsg,
 	})
 }

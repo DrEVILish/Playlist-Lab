@@ -2,6 +2,12 @@
 {{if .HasActive}}<div hx-get="/downloads/queue" hx-trigger="every 2s" hx-target="#downloads-queue" hx-swap="innerHTML"></div>{{end}}
 {{if .Notice}}<div class="alert alert-success">{{.Notice}}</div>{{end}}
 {{if .Error}}<div class="alert alert-danger">{{.Error}}</div>{{end}}
+{{if .HasFinished}}
+<div class="cluster">
+  <button type="button" class="btn btn-secondary btn-sm push"
+    hx-post="/downloads/queue/clear" hx-target="#downloads-queue" hx-swap="innerHTML" hx-disabled-elt="this">Clear completed</button>
+</div>
+{{end}}
 {{if not .Items}}
 <div class="empty-state">
   <span class="empty-state-title">Queue is empty</span>
@@ -18,7 +24,13 @@
       </div>
       <div class="cluster cluster-sm">
         {{if gt .Item.Size 1}}<span class="mono text-muted">{{.Item.Downloaded}} / {{.Item.Size}}</span>{{end}}
-        <span class="badge{{if eq .Item.Status "completed"}} badge-success{{else if or (eq .Item.Status "failed") (eq .Item.Status "withErrors")}} badge-danger{{else}} badge-accent{{end}}">{{.Item.Status}}</span>
+        <span class="badge{{if eq .Item.Status "completed"}} badge-success{{else if or (eq .Item.Status "failed") (eq .Item.Status "withErrors")}} badge-danger{{else if eq .Item.Status "cancelled"}} badge-warning{{else}} badge-accent{{end}}">{{.Item.Status}}</span>
+        {{if .Active}}
+        <button type="button" class="btn btn-danger btn-sm"
+          hx-post="/downloads/queue/cancel"
+          hx-vals='{"uuid":"{{.UUID}}"}'
+          hx-target="#downloads-queue" hx-swap="innerHTML" hx-disabled-elt="this">Cancel</button>
+        {{end}}
       </div>
     </div>
     {{if .Active}}

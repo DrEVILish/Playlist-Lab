@@ -135,6 +135,7 @@ type Service struct {
 	queueMu         sync.Mutex
 	queue           map[string]QueueItem
 	activeDownloads map[string]string
+	cancels         map[string]context.CancelFunc
 	downloadsIdle   chan struct{}
 
 	reconcileSlots limiter.Semaphore
@@ -185,6 +186,7 @@ func New(cfg Config, sqlDB *sql.DB, notifStore *notifications.Store) *Service {
 		settings:        settings,
 		queue:           map[string]QueueItem{},
 		activeDownloads: map[string]string{},
+		cancels:         map[string]context.CancelFunc{},
 		reconcileSlots:  limiter.New(reconcileMaxConcurrent),
 		pendingScans:    map[[2]string]bool{},
 	}
@@ -238,7 +240,7 @@ func (s *Service) ReloadSettings() {
 // acquireDownloadSlot bounds total concurrent track downloads across all
 // single-track and album jobs to Settings.QueueConcurrency, preventing OOM
 // and Deezer throttling during bulk "Deemix All" batches.
-func (s *Service) acquireDownloadSlot(limit int) func() {
+func (s *Service) acquireDownloadSlot(ctx context.Context, limit int) (func(), error) {
 	if limit < 1 {
 		limit = 1
 	}
@@ -249,8 +251,12 @@ func (s *Service) acquireDownloadSlot(limit int) func() {
 	}
 	sem := s.downloadSem
 	s.downloadSemMu.Unlock()
-	sem <- struct{}{}
-	return func() { <-sem }
+	select {
+	case sem <- struct{}{}:
+		return func() { <-sem }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // SearchTrack searches Deezer's public track-search API for "term" - the
@@ -294,7 +300,7 @@ func (s *Service) SearchAlbum(term string) ([]AlbumSearchResult, error) {
 }
 
 // ListQueue returns a snapshot of the in-memory download queue with active
-// downloads listed before completed/failed ones.
+// downloads listed before completed/failed/cancelled ones.
 func (s *Service) ListQueue() []QueueEntry {
 	s.queueMu.Lock()
 	defer s.queueMu.Unlock()
@@ -312,6 +318,72 @@ func (s *Service) ListQueue() []QueueEntry {
 		}
 	}
 	return append(active, finished...)
+}
+
+func (s *Service) registerCancel(uuid string) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	s.queueMu.Lock()
+	if s.cancels == nil {
+		s.cancels = map[string]context.CancelFunc{}
+	}
+	if cur, ok := s.queue[uuid]; ok && cur.Status == "cancelled" {
+		s.queueMu.Unlock()
+		cancel()
+		return ctx, func() {}
+	}
+	s.cancels[uuid] = cancel
+	s.queueMu.Unlock()
+	return ctx, func() {
+		s.queueMu.Lock()
+		delete(s.cancels, uuid)
+		s.queueMu.Unlock()
+		cancel()
+	}
+}
+
+// CancelDownload aborts an in-progress or queued download by UUID.
+func (s *Service) CancelDownload(uuid string) bool {
+	s.queueMu.Lock()
+	item, ok := s.queue[uuid]
+	if !ok || !item.active() {
+		s.queueMu.Unlock()
+		return false
+	}
+	item.Status = "cancelled"
+	item.Errors = nil
+	s.queue[uuid] = item
+	cancel := s.cancels[uuid]
+	delete(s.cancels, uuid)
+	key, _, _ := strings.Cut(uuid, "/")
+	if s.activeDownloads[key] == uuid {
+		delete(s.activeDownloads, key)
+		if len(s.activeDownloads) == 0 && s.downloadsIdle != nil {
+			close(s.downloadsIdle)
+			s.downloadsIdle = nil
+		}
+	}
+	s.queueMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	slog.Info("[Deemix] Download cancelled", "component", "deemix", "uuid", uuid, "title", item.Title)
+	return true
+}
+
+// ClearCompletedQueue removes all finished (completed, failed, withErrors,
+// cancelled) items from the in-memory queue and returns how many were cleared.
+func (s *Service) ClearCompletedQueue() int {
+	s.queueMu.Lock()
+	defer s.queueMu.Unlock()
+	cleared := 0
+	for uuid, item := range s.queue {
+		if !item.active() {
+			delete(s.queue, uuid)
+			delete(s.cancels, uuid)
+			cleared++
+		}
+	}
+	return cleared
 }
 
 // ScoredMatch is one FindBestMatches result: the raw hit plus the score it
@@ -483,8 +555,13 @@ func parseTrackOrAlbumURL(u string) (typ, id string, ok bool) {
 func (s *Service) setQueueItem(uuid string, item QueueItem) {
 	s.queueMu.Lock()
 	previous := s.queue[uuid]
+	if previous.Status == "cancelled" {
+		s.queueMu.Unlock()
+		return
+	}
 	s.queue[uuid] = item
 	if previous.active() && !item.active() {
+		delete(s.cancels, uuid)
 		key, _, _ := strings.Cut(uuid, "/")
 		if s.activeDownloads[key] == uuid {
 			delete(s.activeDownloads, key)
@@ -711,6 +788,11 @@ func (s *Service) trackDownload(opt trackOptions) {
 				status, progress := notifications.StatusSuccess, 100
 				s.notifications.Update(opt.userID, opt.notificationID, notifications.Patch{Status: &status, Progress: &progress})
 			}
+			return
+		}
+		if item.Status == "cancelled" {
+			status, detail := notifications.StatusError, "Cancelled"
+			s.notifications.Update(opt.userID, opt.notificationID, notifications.Patch{Status: &status, Detail: &detail})
 			return
 		}
 		if item.Status == "failed" || item.Status == "withErrors" {

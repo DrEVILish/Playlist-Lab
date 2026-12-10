@@ -2,6 +2,7 @@ package deemix
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -27,7 +28,7 @@ func TestDownloadRejectsEmptyOrTruncatedTrack(t *testing.T) {
 			}))
 			defer server.Close()
 			var out bytes.Buffer
-			err := downloadAndDecrypt(server.URL, "123", &out, nil)
+			err := downloadAndDecrypt(context.Background(), server.URL, "123", &out, nil)
 			if (err != nil) != tc.wantError {
 				t.Fatalf("download error = %v, want error: %t", err, tc.wantError)
 			}
@@ -166,5 +167,44 @@ func TestSweepOrphanedPartFiles(t *testing.T) {
 	}
 	if _, err := os.Stat(keep); err != nil {
 		t.Fatalf("expected real track to stay, stat err = %v", err)
+	}
+}
+
+func TestCancelDownloadAndClearCompletedQueue(t *testing.T) {
+	svc := New(Config{ARL: "test"}, nil, nil)
+
+	ctx, cleanup := svc.registerCancel("active_1")
+	defer cleanup()
+	svc.setQueueItem("active_1", QueueItem{Title: "Song A", Status: "downloading"})
+	svc.setQueueItem("queued_1", QueueItem{Title: "Song B", Status: "inQueue"})
+	svc.setQueueItem("done_1", QueueItem{Title: "Song C", Status: "completed", Progress: 100})
+	svc.setQueueItem("failed_1", QueueItem{Title: "Song D", Status: "failed"})
+
+	if !svc.CancelDownload("active_1") {
+		t.Fatalf("expected CancelDownload(active_1) to return true")
+	}
+	if ctx.Err() != context.Canceled {
+		t.Fatalf("expected active_1 context to be canceled, got %v", ctx.Err())
+	}
+	// Late worker status updates must not overwrite cancelled.
+	svc.setQueueItem("active_1", QueueItem{Title: "Song A", Status: "failed"})
+	item, _ := svc.GetQueueItem("active_1")
+	if item == nil || item.Status != "cancelled" {
+		t.Fatalf("active_1 = %+v, want status=cancelled", item)
+	}
+	if svc.CancelDownload("done_1") {
+		t.Fatalf("expected CancelDownload on completed item to return false")
+	}
+	if svc.CancelDownload("missing") {
+		t.Fatalf("expected CancelDownload on unknown uuid to return false")
+	}
+
+	removed := svc.ClearCompletedQueue()
+	if removed != 3 {
+		t.Fatalf("ClearCompletedQueue() removed %d, want 3 (completed, failed, cancelled)", removed)
+	}
+	remaining := svc.ListQueue()
+	if len(remaining) != 1 || remaining[0].UUID != "queued_1" {
+		t.Fatalf("remaining queue = %+v, want only queued_1", remaining)
 	}
 }
