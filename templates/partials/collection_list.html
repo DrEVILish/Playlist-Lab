@@ -109,6 +109,7 @@
               <button type="button" class="dropdown-item th-filter-option{{if eq .Filter.Provider "imdb"}} is-active{{end}}" hx-get="{{.Query.SetProvider "imdb"}}" hx-target="#collections-list" hx-swap="innerHTML" hx-push-url="true">IMDb</button>
               <button type="button" class="dropdown-item th-filter-option{{if eq .Filter.Provider "tvdb"}} is-active{{end}}" hx-get="{{.Query.SetProvider "tvdb"}}" hx-target="#collections-list" hx-swap="innerHTML" hx-push-url="true">TVDb</button>
               <button type="button" class="dropdown-item th-filter-option{{if eq .Filter.Provider "letterboxd"}} is-active{{end}}" hx-get="{{.Query.SetProvider "letterboxd"}}" hx-target="#collections-list" hx-swap="innerHTML" hx-push-url="true">Letterboxd</button>
+              <button type="button" class="dropdown-item th-filter-option{{if eq .Filter.Provider "trakt"}} is-active{{end}}" hx-get="{{.Query.SetProvider "trakt"}}" hx-target="#collections-list" hx-swap="innerHTML" hx-push-url="true">Trakt</button>
             </div>
           </details>
         </div>
@@ -253,8 +254,8 @@
 <!-- No separate mobile card view: that swap needed CSS media queries; on a
      phone the table scrolls sideways with .app-main. Shown while something
      is checked (data-table.js). -->
-<div class="toolbar sticky-bottom" data-bulk-bar hidden>
-  <strong>Selected</strong>
+<div class="toolbar sticky-bottom" role="toolbar" aria-label="Selected collections" data-bulk-bar hidden>
+  <strong data-bulk-count aria-live="polite">Selected</strong>
   <!-- "closest .bulk-select-scope [name='id']:checked" (this button's
        previous value, and the same pattern copy-pasted into missing_list.html/
        missing_media_list.html) never actually worked - confirmed live with a

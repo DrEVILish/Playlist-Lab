@@ -14,7 +14,11 @@ func GetAdminConfig(sqlDB *sql.DB, key string) (string, bool, error) {
 		return "", false, err
 	}
 	if isSecretAdminConfigKey(key) {
-		value = decryptSecret(value)
+		var ok bool
+		value, ok = decryptSecretChecked(value)
+		if !ok {
+			return "", false, nil
+		}
 	}
 	return value, true, nil
 }

@@ -313,10 +313,14 @@ func (h *AdminLogsHandler) stream(w http.ResponseWriter, r *http.Request) {
 			if err := h.Tmpl.partials.ExecuteTemplate(&buf, "adminLogEntry", e); err != nil {
 				continue
 			}
-			writeSSEEvent(w, buf.String())
+			if err := writeSSEEvent(w, buf.String()); err != nil {
+				return
+			}
 			flusher.Flush()
 		case <-keepAlive.C:
-			fmt.Fprint(w, ": keep-alive\n\n")
+			if _, err := fmt.Fprint(w, ": keep-alive\n\n"); err != nil {
+				return
+			}
 			flusher.Flush()
 		case <-r.Context().Done():
 			return

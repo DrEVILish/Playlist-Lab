@@ -6,12 +6,14 @@
 package youtubeplain
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -114,9 +116,30 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 	}
 
 	var tracks []adapters.TrackInfo
-	for _, item := range contents {
-		if track, ok := extractVideoTrack(item); ok {
-			tracks = append(tracks, track)
+	extractPage := func(items []any) (nextToken string) {
+		for _, item := range items {
+			if track, ok := extractVideoTrack(item); ok {
+				tracks = append(tracks, track)
+				continue
+			}
+			if tok := extractContinuationToken(item); tok != "" {
+				nextToken = tok
+			}
+		}
+		return nextToken
+	}
+
+	continuation := extractPage(contents)
+	if continuation != "" {
+		if apiKey := extractInnertubeAPIKey(body); apiKey != "" {
+			const maxContinuationPages = 20 // up to ~2,100 tracks
+			for page := 0; page < maxContinuationPages && continuation != ""; page++ {
+				nextItems, err := s.fetchContinuation(ctx, apiKey, continuation)
+				if err != nil || len(nextItems) == 0 {
+					break
+				}
+				continuation = extractPage(nextItems)
+			}
 		}
 	}
 	if len(contents) > 0 && len(tracks) == 0 {
@@ -125,6 +148,64 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 
 	playlist := adapters.PlaylistInfo{ID: "youtube-" + playlistID, Name: name, TrackCount: len(tracks)}
 	return playlist, tracks, nil
+}
+
+var innertubeAPIKeyRe = regexp.MustCompile(`"INNERTUBE_API_KEY"\s*:\s*"([^"]+)"`)
+
+func extractInnertubeAPIKey(body []byte) string {
+	m := innertubeAPIKeyRe.FindSubmatch(body)
+	if len(m) < 2 {
+		return ""
+	}
+	return string(m[1])
+}
+
+func extractContinuationToken(item any) string {
+	if tok, ok := shared.DigString(item, "continuationItemRenderer", "continuationEndpoint", "continuationCommand", "token"); ok {
+		return tok
+	}
+	return ""
+}
+
+func (s *Source) fetchContinuation(ctx context.Context, apiKey, token string) ([]any, error) {
+	payload, err := json.Marshal(map[string]any{
+		"context": map[string]any{
+			"client": map[string]any{
+				"clientName":    "WEB",
+				"clientVersion": "2.20250101.00.00",
+			},
+		},
+		"continuation": token,
+	})
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		"https://www.youtube.com/youtubei/v1/browse?key="+url.QueryEscape(apiKey), bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("youtube continuation HTTP %d", resp.StatusCode)
+	}
+	var data map[string]any
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 10<<20)).Decode(&data); err != nil {
+		return nil, err
+	}
+	actions := shared.DigArray(data, "onResponseReceivedActions")
+	for _, act := range actions {
+		if items := shared.DigArray(act, "appendContinuationItemsAction", "continuationItems"); len(items) > 0 {
+			return items, nil
+		}
+	}
+	return nil, nil
 }
 
 // extractVideoTrack reads a single playlist-page item. YouTube has migrated

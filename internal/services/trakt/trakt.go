@@ -236,13 +236,14 @@ func extractUserList(v string) (username, list string, err error) {
 	v = strings.TrimSpace(v)
 	v = strings.TrimPrefix(v, "https://")
 	v = strings.TrimPrefix(v, "http://")
+	v = strings.TrimPrefix(v, "www.")
 	v = strings.TrimPrefix(v, "trakt.tv/")
 	parts := strings.Split(v, "/")
 	if len(parts) < 4 || parts[0] != "users" || parts[2] != "lists" {
 		return "", "", fmt.Errorf("invalid Trakt list URL %q - expected https://trakt.tv/users/{username}/lists/{list}", v)
 	}
 	list = parts[3]
-	if q := strings.IndexByte(list, '?'); q != -1 {
+	if q := strings.IndexAny(list, "?#"); q != -1 {
 		list = list[:q]
 	}
 	return parts[1], list, nil

@@ -187,6 +187,9 @@ func (h *BackupHandler) restore(w http.ResponseWriter, r *http.Request) {
 	var results []restoreResult
 
 	for _, p := range data.Playlists {
+		if r.Context().Err() != nil {
+			break
+		}
 		tracks := make([]adapters.TrackInfo, len(p.Tracks))
 		for i, t := range p.Tracks {
 			tracks[i] = adapters.TrackInfo{Title: t.Title, Artist: t.Artist, Album: t.Album}
@@ -194,7 +197,7 @@ func (h *BackupHandler) restore(w http.ResponseWriter, r *http.Request) {
 
 		result, err := importsvc.ImportTracksFromFile(h.DB, client, p.Title, tracks, importsvc.Options{
 			UserID: user.ID, LibraryID: userServer.LibraryID.String,
-		}, nil, func() bool { return false })
+		}, nil, func() bool { return r.Context().Err() != nil })
 		if err != nil {
 			results = append(results, restoreResult{Name: p.Title, Total: len(p.Tracks), Error: err.Error()})
 			continue

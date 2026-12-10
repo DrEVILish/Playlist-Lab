@@ -442,11 +442,16 @@ func isFatalFSError(err error) bool {
 // deemix-server's old config) with the finished file's path as its one
 // argument. Limit how long it can hold the download worker.
 func runPostDownloadCommand(command, path string) {
+	parts := strings.Fields(command)
+	if len(parts) == 0 {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, command, path)
+	args := append(parts[1:], path)
+	cmd := exec.CommandContext(ctx, parts[0], args...)
 	if err := cmd.Run(); err != nil {
-		slog.Warn("[Deemix] post-download command failed", "command", command, "path", path, "error", err)
+		slog.Warn("[Deemix] post-download command failed", "component", "deemix", "command", command, "path", path, "error", err)
 	}
 }
 

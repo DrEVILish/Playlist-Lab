@@ -308,17 +308,30 @@ func (s *Service) FindBestMatches(title, artist string, settings matching.Settin
 	wantLive := matching.HasAlternateVersionIndicator(title)
 	if mb != nil && !wantLive && len(scored) > 0 {
 		filtered := make([]ScoredMatch, 0, len(scored))
-		for _, sm := range scored {
+		confirmed := 0
+		for i, sm := range scored {
 			if sm.Match.ID > 0 {
 				if isrc := s.fetchTrackISRC(sm.Match.ID); isrc != "" {
 					if isLive, found := mb.IsLiveByISRC(context.Background(), isrc); found && isLive {
-						slog.Info("[Deemix] penalizing live Deezer candidate via MusicBrainz", "trackId", sm.Match.ID, "isrc", isrc, "title", sm.Match.Title)
+						slog.Info("[Deemix] penalizing live Deezer candidate via MusicBrainz", "component", "deemix", "trackId", sm.Match.ID, "isrc", isrc, "title", sm.Match.Title)
 						sm.Score = max(0, sm.Score-35)
+					} else {
+						confirmed++
 					}
+				} else {
+					confirmed++
 				}
 			}
 			if sm.Score >= minScore {
 				filtered = append(filtered, sm)
+			}
+			// scored is sorted descending and MusicBrainz only penalizes, so once
+			// we have `limit` confirmed winners whose lowest score >= the next
+			// unchecked candidate, remaining candidates cannot overtake them.
+			if limit > 0 && confirmed >= limit && len(filtered) >= limit {
+				if i+1 >= len(scored) || filtered[limit-1].Score >= scored[i+1].Score {
+					break
+				}
 			}
 		}
 		scored = filtered

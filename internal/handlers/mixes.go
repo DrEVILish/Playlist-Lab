@@ -393,8 +393,17 @@ func (h *MixesHandler) run(userID int64, userServer *db.UserServer, mixType stri
 				return err
 			}
 		}
+		tracksPerArtist := getInt("tracksPerArtist", 3)
+		if tracksPerArtist < 1 {
+			tracksPerArtist = 3
+		}
+		targetTracks := getInt("trackCount", 50)
+		maxArtists := (targetTracks + tracksPerArtist - 1) / tracksPerArtist
+		if maxArtists < 1 {
+			maxArtists = 1
+		}
 		result, err = h.Mixes.GenerateArtistDiscoveryMix(serverURL, token, libraryID, mixes.ArtistDiscoverySettings{
-			SeedArtistKeys: []string{seed}, TracksPerArtist: getInt("tracksPerArtist", 3), MaxSimilarArtists: getInt("trackCount", 50),
+			SeedArtistKeys: []string{seed}, TracksPerArtist: tracksPerArtist, MaxSimilarArtists: maxArtists,
 		})
 		defaultName = "Artist Discovery"
 	case "mood":

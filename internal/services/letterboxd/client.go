@@ -171,7 +171,11 @@ func extractListPath(v string) string {
 	v = strings.TrimSpace(v)
 	v = strings.TrimPrefix(v, "https://")
 	v = strings.TrimPrefix(v, "http://")
+	v = strings.TrimPrefix(v, "www.")
 	v = strings.TrimPrefix(v, "letterboxd.com/")
+	if i := strings.IndexAny(v, "?#"); i >= 0 {
+		v = v[:i]
+	}
 	v = strings.Trim(v, "/")
 	if !strings.Contains(v, "/list/") {
 		return ""

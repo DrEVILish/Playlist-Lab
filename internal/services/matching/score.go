@@ -256,7 +256,8 @@ func EvaluateMatchGate(track Track, result plex.Track, settings Settings) MatchG
 // extra Plex round trip.
 func HasGateWorthyCandidate(track Track, results []plex.Track, settings Settings) bool {
 	for _, r := range results {
-		if EvaluateMatchGate(track, r, settings).Passes {
+		g := EvaluateMatchGate(track, r, settings)
+		if g.Passes && g.ArtistGateMatches {
 			return true
 		}
 	}

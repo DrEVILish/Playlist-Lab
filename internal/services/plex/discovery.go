@@ -379,11 +379,11 @@ func (c *Client) GetTracksWithAdvancedFilters(libraryID string, opts AdvancedFil
 			"or=1", "audioCodec=wav",
 			"pop=1")
 	case len(opts.AudioCodec) == 1:
-		filters = append(filters, "audioCodec="+opts.AudioCodec[0])
+		filters = append(filters, "audioCodec="+url.QueryEscape(opts.AudioCodec[0]))
 	case len(opts.AudioCodec) > 1:
-		filters = append(filters, "push=1", "audioCodec="+opts.AudioCodec[0])
+		filters = append(filters, "push=1", "audioCodec="+url.QueryEscape(opts.AudioCodec[0]))
 		for _, codec := range opts.AudioCodec[1:] {
-			filters = append(filters, "or=1", "audioCodec="+codec)
+			filters = append(filters, "or=1", "audioCodec="+url.QueryEscape(codec))
 		}
 		filters = append(filters, "pop=1")
 	}
@@ -402,11 +402,11 @@ func (c *Client) GetTracksWithAdvancedFilters(libraryID string, opts AdvancedFil
 		if mapped, ok := advancedFilterSortFields[opts.SortBy]; ok {
 			sortField = mapped
 		}
-		direction := opts.SortDirection
-		if direction == "" {
-			direction = "desc"
+		direction := "desc"
+		if opts.SortDirection == "asc" {
+			direction = "asc"
 		}
-		path += "&sort=" + sortField + ":" + direction
+		path += "&sort=" + url.QueryEscape(sortField) + ":" + direction
 	}
 	limit := opts.Limit
 	if limit <= 0 {

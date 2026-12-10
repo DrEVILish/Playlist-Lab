@@ -34,7 +34,7 @@
 
           <div class="field">
             <label class="label" for="schedule-run-time" title="Leave blank to run on the next check after the start date">Run Time</label>
-            <input id="schedule-run-time" class="input" type="time" name="runTime" value="{{if .Schedule}}{{.Config.RunTime}}{{else}}{{now.Format "15:04"}}{{end}}">
+            <input id="schedule-run-time" class="input" type="time" name="runTime" value="{{if .Schedule}}{{.Schedule.Config.RunTime}}{{else}}{{now.Format "15:04"}}{{end}}">
           </div>
         </div>
 
@@ -51,7 +51,7 @@
              a different setting under a misleading label. -->
         <div class="field">
           <label class="label">When the source changes</label>
-          {{$mode := "replace"}}{{if .Schedule}}{{if eq .Config.UpdateMode "accumulate"}}{{$mode = "accumulate"}}{{end}}{{end}}
+          {{$mode := "replace"}}{{if .Schedule}}{{if eq .Schedule.Config.UpdateMode "accumulate"}}{{$mode = "accumulate"}}{{end}}{{end}}
           <fieldset class="radio-group">
             <label class="check"><input class="radio" type="radio" name="updateMode" value="replace" {{if eq $mode "replace"}}checked{{end}}> <span><strong>Replace</strong> <span class="field-hint">The playlist mirrors the source. Tracks that drop out are removed.</span></span></label>
             <label class="check"><input class="radio" type="radio" name="updateMode" value="accumulate" {{if eq $mode "accumulate"}}checked{{end}}> <span><strong>Accumulate</strong> <span class="field-hint">New tracks are added and nothing is removed - builds a running archive.</span></span></label>
@@ -59,11 +59,11 @@
         </div>
         {{end}}
 
-        {{if .Schedule}}{{if .Executions}}
+        {{if .Schedule}}{{if .Schedule.Executions}}
         <div class="field">
           <label class="label">Recent runs</label>
           <ul class="list">
-            {{range .Executions}}
+            {{range .Schedule.Executions}}
             <li class="list-item row is-justify-between">
               <span>{{dateFromUnix .StartedAt}}</span>
               <span class="status{{if eq .Status "success"}} status-ok{{else if eq .Status "failed"}} status-error{{else}} status-idle{{end}}">{{.Status}}</span>

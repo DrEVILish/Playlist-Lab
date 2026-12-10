@@ -289,8 +289,8 @@ func (h *PlaylistsHandler) loadPlaylistRows(user *db.User, client *plex.Client, 
 func (h *PlaylistsHandler) exportCSV(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
-	if err != nil || userServer == nil {
-		http.Error(w, "no server selected", http.StatusBadRequest)
+	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
+		http.Error(w, "no server or library selected", http.StatusBadRequest)
 		return
 	}
 	loaded, err := h.loadPlaylistRows(user, client, userServer.ServerClientID, r.URL.Query())
@@ -803,8 +803,8 @@ func (h *PlaylistsHandler) moveTrack(w http.ResponseWriter, r *http.Request) {
 	afterID := r.FormValue("afterId")
 
 	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
-	if err != nil || userServer == nil {
-		http.Error(w, "no server selected", http.StatusBadRequest)
+	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
+		http.Error(w, "no server or library selected", http.StatusBadRequest)
 		return
 	}
 	if err := client.MovePlaylistItem(plexID, trackID, afterID); err != nil {
@@ -822,8 +822,8 @@ func (h *PlaylistsHandler) removeTrack(w http.ResponseWriter, r *http.Request) {
 	trackID := chi.URLParam(r, "trackId")
 
 	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
-	if err != nil || userServer == nil {
-		http.Error(w, "no server selected", http.StatusBadRequest)
+	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
+		http.Error(w, "no server or library selected", http.StatusBadRequest)
 		return
 	}
 	if err := client.RemoveFromPlaylist(plexID, trackID); err != nil {
@@ -853,8 +853,8 @@ func (h *PlaylistsHandler) clone(w http.ResponseWriter, r *http.Request) {
 	plexID := chi.URLParam(r, "plexId")
 
 	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
-	if err != nil || userServer == nil {
-		http.Error(w, "no server selected", http.StatusBadRequest)
+	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
+		http.Error(w, "no server or library selected", http.StatusBadRequest)
 		return
 	}
 
@@ -900,8 +900,8 @@ func (h *PlaylistsHandler) deletePlaylist(w http.ResponseWriter, r *http.Request
 	plexID := chi.URLParam(r, "plexId")
 
 	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
-	if err != nil || userServer == nil {
-		http.Error(w, "no server selected", http.StatusBadRequest)
+	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
+		http.Error(w, "no server or library selected", http.StatusBadRequest)
 		return
 	}
 	if err := deleteOnePlaylist(h.DB, client, user.ID, userServer.ServerClientID, plexID); err != nil {
@@ -933,8 +933,8 @@ func deleteOnePlaylist(sqlDB *sql.DB, client *plex.Client, userID int64, serverC
 func (h *PlaylistsHandler) bulkDelete(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
-	if err != nil || userServer == nil {
-		http.Error(w, "no server selected", http.StatusBadRequest)
+	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
+		http.Error(w, "no server or library selected", http.StatusBadRequest)
 		return
 	}
 	_ = r.ParseForm()
@@ -1064,8 +1064,8 @@ func (h *PlaylistsHandler) shuffle(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	plexID := chi.URLParam(r, "plexId")
 	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
-	if err != nil || userServer == nil {
-		http.Error(w, "no server selected", http.StatusBadRequest)
+	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
+		http.Error(w, "no server or library selected", http.StatusBadRequest)
 		return
 	}
 
@@ -1141,8 +1141,8 @@ func (h *PlaylistsHandler) sortTracks(w http.ResponseWriter, r *http.Request) {
 	descending := r.FormValue("direction") == "desc"
 
 	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
-	if err != nil || userServer == nil {
-		http.Error(w, "no server selected", http.StatusBadRequest)
+	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
+		http.Error(w, "no server or library selected", http.StatusBadRequest)
 		return
 	}
 
@@ -1191,8 +1191,8 @@ func (h *PlaylistsHandler) dedupe(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	plexID := chi.URLParam(r, "plexId")
 	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
-	if err != nil || userServer == nil {
-		http.Error(w, "no server selected", http.StatusBadRequest)
+	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
+		http.Error(w, "no server or library selected", http.StatusBadRequest)
 		return
 	}
 
@@ -1303,8 +1303,8 @@ func (h *PlaylistsHandler) rename(w http.ResponseWriter, r *http.Request) {
 	}
 
 	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
-	if err != nil || userServer == nil {
-		http.Error(w, "no server selected", http.StatusBadRequest)
+	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
+		http.Error(w, "no server or library selected", http.StatusBadRequest)
 		return
 	}
 	if err := client.RenamePlaylist(plexID, name); err != nil {
@@ -1395,8 +1395,8 @@ func (h *PlaylistsHandler) searchTracks(w http.ResponseWriter, r *http.Request) 
 	}
 
 	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
-	if err != nil || userServer == nil {
-		http.Error(w, "no server selected", http.StatusBadRequest)
+	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
+		http.Error(w, "no server or library selected", http.StatusBadRequest)
 		return
 	}
 	tracks, err := client.SearchTrack(q, userServer.LibraryID.String, "", "")
@@ -1432,8 +1432,8 @@ func (h *PlaylistsHandler) addTracks(w http.ResponseWriter, r *http.Request) {
 	}
 
 	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
-	if err != nil || userServer == nil {
-		http.Error(w, "no server selected", http.StatusBadRequest)
+	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
+		http.Error(w, "no server or library selected", http.StatusBadRequest)
 		return
 	}
 	machineID, err := client.GetMachineIdentifier()
@@ -1453,7 +1453,7 @@ func (h *PlaylistsHandler) addTracks(w http.ResponseWriter, r *http.Request) {
 	}
 	touchTrackedPlaylist(h.DB, user.ID, userServer.ServerClientID, plexID)
 	h.Notifications.Add(user.ID, notifications.TypeAction, "Add tracks", fmt.Sprintf("Added %d track(s)", len(trackIDs)), notifications.StatusSuccess, nil)
-	w.Header().Set("HX-Redirect", "/playlists/"+plexID)
+	w.Header().Set("HX-Redirect", "/playlists/"+url.PathEscape(plexID))
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -1503,8 +1503,8 @@ func (h *PlaylistsHandler) share(w http.ResponseWriter, r *http.Request) {
 	}
 
 	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
-	if err != nil || userServer == nil {
-		http.Error(w, "no server selected", http.StatusBadRequest)
+	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
+		http.Error(w, "no server or library selected", http.StatusBadRequest)
 		return
 	}
 	tracks, err := client.GetPlaylistTracks(plexID)

@@ -3,6 +3,8 @@ package db
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"strings"
 )
 
 // GetTextScale returns the user's saved Settings > Appearance text-size
@@ -55,14 +57,22 @@ func GetThemeVariant(sqlDB *sql.DB, userID int64) (string, error) {
 	return v.String, err
 }
 
+func jsonKeyPath(key string) string {
+	return fmt.Sprintf(`$."%s"`, strings.ReplaceAll(key, `"`, `\"`))
+}
+
 // SaveThemeSelection changes the current palette and its preset tint together.
 func SaveThemeSelection(sqlDB *sql.DB, userID int64, theme, variant string, resetTint bool) error {
 	if err := ensureUserSettingsRow(sqlDB, userID); err != nil {
 		return err
 	}
-	_, err := sqlDB.Exec(`UPDATE user_settings SET theme = ?, theme_variant = ?,
-		theme_tints = CASE WHEN ? THEN json_remove(COALESCE(NULLIF(theme_tints, ''), '{}'), ?) ELSE theme_tints END
-		WHERE user_id = ?`, theme, variant, resetTint, "$."+theme, userID)
+	if resetTint && theme != "" {
+		_, err := sqlDB.Exec(`UPDATE user_settings SET theme = ?, theme_variant = ?,
+			theme_tints = json_remove(COALESCE(NULLIF(theme_tints, ''), '{}'), ?)
+			WHERE user_id = ?`, theme, variant, jsonKeyPath(theme), userID)
+		return err
+	}
+	_, err := sqlDB.Exec(`UPDATE user_settings SET theme = ?, theme_variant = ? WHERE user_id = ?`, theme, variant, userID)
 	return err
 }
 
@@ -84,12 +94,15 @@ func GetThemeTints(sqlDB *sql.DB, userID int64) (map[string]string, error) {
 
 // SaveThemeTint updates only this theme's tint, including across concurrent saves.
 func SaveThemeTint(sqlDB *sql.DB, userID int64, slug, color string) error {
+	if slug == "" {
+		return nil
+	}
 	if err := ensureUserSettingsRow(sqlDB, userID); err != nil {
 		return err
 	}
 	_, err := sqlDB.Exec(`UPDATE user_settings
 		SET theme_tints = json_set(COALESCE(NULLIF(theme_tints, ''), '{}'), ?, ?)
-		WHERE user_id = ?`, "$."+slug, color, userID)
+		WHERE user_id = ?`, jsonKeyPath(slug), color, userID)
 	return err
 }
 

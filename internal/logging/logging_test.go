@@ -1,12 +1,13 @@
 package logging
 
 import (
+	"errors"
+	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"log/slog"
 )
 
 func TestSetup_WritesCombinedAndErrorLogs(t *testing.T) {
@@ -82,4 +83,26 @@ func TestParseLevel(t *testing.T) {
 			t.Errorf("ParseLevel(%q) = %v, want %v", in, got, want)
 		}
 	}
+}
+
+func TestRedactAttr_AndBroadcasterUnsubscribe(t *testing.T) {
+	if got := redactAttr(nil, slog.String("deemix_arl", "secret123")).Value.String(); got != "[REDACTED]" {
+		t.Errorf("deemix_arl = %q, want [REDACTED]", got)
+	}
+	if got := redactAttr(nil, slog.String("lidarr_api_key", "abc")).Value.String(); got != "[REDACTED]" {
+		t.Errorf("lidarr_api_key = %q, want [REDACTED]", got)
+	}
+	u, _ := url.Parse("https://plex.local/library?X-Plex-Token=topsecret&foo=bar")
+	if got := redactAttr(nil, slog.Any("url", u)).Value.String(); strings.Contains(got, "topsecret") || !strings.Contains(got, "foo=bar") {
+		t.Errorf("url redaction = %q", got)
+	}
+	errAttr := redactAttr(nil, slog.Any("error", errors.New("GET https://x?api_key=mykey failed")))
+	if got := errAttr.Value.String(); strings.Contains(got, "mykey") {
+		t.Errorf("error redaction = %q", got)
+	}
+
+	// Double unsubscribe must not panic.
+	_, unsub := Subscribe()
+	unsub()
+	unsub()
 }

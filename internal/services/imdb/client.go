@@ -27,8 +27,13 @@ import (
 var titleIDPattern = regexp.MustCompile(`/title/(tt\d+)/`)
 
 const extractJS = `(() => {
-	const el = document.querySelector('script[type="application/ld+json"]');
-	return el ? el.textContent : '';
+	const scripts = document.querySelectorAll('script[type="application/ld+json"]');
+	for (const el of scripts) {
+		if (el.textContent && el.textContent.includes('itemListElement')) {
+			return el.textContent;
+		}
+	}
+	return scripts.length ? scripts[0].textContent : '';
 })()`
 
 // GetListItems fetches a public IMDb list's items. listID accepts either a
@@ -61,7 +66,7 @@ func scrapeItemList(ctx context.Context, label, url string) ([]medialist.Item, e
 	var raw string
 	err := browser.Scrape(ctx, label, browser.DefaultTimeout, url, []string{"imdb.com", "media-amazon.com", "awswaf.com"},
 		func(ctx context.Context, p *browser.Page) error {
-			if err := p.Sleep(ctx, 3*time.Second); err != nil {
+			if err := p.WaitSelector(ctx, `script[type="application/ld+json"]`, 20*time.Second); err != nil {
 				return err
 			}
 			return p.Eval(ctx, extractJS, &raw)

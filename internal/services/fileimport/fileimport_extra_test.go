@@ -52,3 +52,32 @@ func TestParseCSV_UTF8BOMAndPartialHeaderFallback(t *testing.T) {
 		t.Fatalf("partial-header CSV tracks = %+v, want Daft Punk / One More Time", res.Tracks)
 	}
 }
+
+func TestParse_PlainTxtAndXSPFAttributesCDATA(t *testing.T) {
+	res, err := Parse("Radiohead - Karma Police\nPortishead - Glory Box\n", "favorites.txt")
+	if err != nil {
+		t.Fatalf("Parse plain .txt: %v", err)
+	}
+	if len(res.Tracks) != 2 || res.Tracks[0].Artist != "Radiohead" || res.Tracks[0].Title != "Karma Police" {
+		t.Fatalf("plain .txt tracks = %+v", res.Tracks)
+	}
+
+	xspf := `<?xml version="1.0" encoding="UTF-8"?>
+<playlist version="1" xmlns="http://xspf.org/ns/0/">
+  <title><![CDATA[My <Cool> List]]></title>
+  <trackList>
+    <track xml:lang="en">
+      <title><![CDATA[Paranoid Android]]></title>
+      <creator>Radiohead</creator>
+      <album>OK Computer</album>
+    </track>
+  </trackList>
+</playlist>`
+	res, err = Parse(xspf, "list.xspf")
+	if err != nil {
+		t.Fatalf("Parse XSPF: %v", err)
+	}
+	if res.Name != "My <Cool> List" || len(res.Tracks) != 1 || res.Tracks[0].Title != "Paranoid Android" || res.Tracks[0].Artist != "Radiohead" {
+		t.Fatalf("XSPF result = %+v", res)
+	}
+}

@@ -59,7 +59,7 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 	var raw string
 	err := browser.Scrape(ctx, "Amazon Music Browser", browser.DefaultTimeout, playlistURLOrID, []string{"amazon.com", "amazon.co.uk", "amazon.de", "amazon.fr", "amazon.ca", "amazon.com.au", "media-amazon.com", "ssl-images-amazon.com"},
 		func(ctx context.Context, p *browser.Page) error {
-			if err := p.WaitSelector(ctx, `body`, 20*time.Second); err != nil {
+			if err := p.WaitSelector(ctx, `[data-testid="tracklist-row"], .trackListRow, tr[class*="track"], music-image-row`, 20*time.Second); err != nil {
 				return err
 			}
 			return p.Eval(ctx, amazonScrapeJS, &raw)

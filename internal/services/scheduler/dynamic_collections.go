@@ -178,17 +178,18 @@ func GenerateDynamicCollections(sqlDB *sql.DB, client *plex.Client, dyn *db.Dyna
 	existingByKey := map[string]db.Collection{}
 	for _, c := range existing {
 		if c.DynamicKey.Valid {
-			existingByKey[c.DynamicKey.String] = c
+			existingByKey[strings.ToLower(c.DynamicKey.String)] = c
 		}
 	}
 
 	seen := map[string]bool{}
 	for _, key := range keys {
-		seen[key] = true
+		lowerKey := strings.ToLower(key)
+		seen[lowerKey] = true
 		title := titleFor(dyn, key)
-		targetKeys := targetsByLower[strings.ToLower(key)]
+		targetKeys := targetsByLower[lowerKey]
 
-		if row, ok := existingByKey[key]; ok {
+		if row, ok := existingByKey[lowerKey]; ok {
 			if title != row.Name {
 				_ = db.UpdateCollection(sqlDB, row.ID, db.CollectionUpdate{Name: &title})
 				row.Name = title

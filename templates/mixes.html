@@ -14,7 +14,7 @@
           <h2>From your listening history</h2>
           <p class="text-muted">Built from what you play and when.</p>
         </div>
-        <button type="button" class="btn btn-secondary btn-sm push" hx-post="/mixes/generate" hx-vals='{"mixType":"all"}' hx-target="#notifications" hx-swap="innerHTML" hx-confirm="Create all six listening-history mixes with their default settings?">Generate all six</button>
+        <button type="button" class="btn btn-secondary btn-sm push" hx-post="/mixes/generate" hx-vals='{"mixType":"all"}' hx-target="#notifications" hx-swap="innerHTML" hx-confirm="Create all four listening-history mixes (Weekly, Daily, Time Capsule, New Music) with their default settings?">Generate all four</button>
       </div>
       <div class="grid">
         <button type="button" class="card stack stack-sm" hx-get="/mixes/quick-settings/weekly" hx-target="#modal-root" hx-swap="innerHTML">

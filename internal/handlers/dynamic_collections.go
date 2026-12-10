@@ -268,6 +268,11 @@ func (h *DynamicCollectionsHandler) create(w http.ResponseWriter, r *http.Reques
 	}
 
 	h.enqueueGenerate(user, server, dyn, false)
+	if cur := r.Header.Get("HX-Current-URL"); cur != "" && !strings.Contains(cur, "/dynamic-collections") {
+		w.Header().Set("HX-Redirect", "/dynamic-collections")
+		w.WriteHeader(http.StatusOK)
+		return
+	}
 	h.listFragment(w, r)
 }
 

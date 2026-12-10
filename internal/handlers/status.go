@@ -94,7 +94,7 @@ func (h *StatusHandler) page(w http.ResponseWriter, r *http.Request) {
 			smartCount++
 		}
 		label := "Made in Plex"
-		if s, ok := sourceByPlexID[p.RatingKey]; ok && s != "plex" {
+		if s, ok := sourceByPlexID[p.RatingKey]; ok && s != "" && s != "plex" {
 			label = strings.ToUpper(s[:1]) + s[1:]
 			if l, ok := sourceLabels[s]; ok {
 				label = l

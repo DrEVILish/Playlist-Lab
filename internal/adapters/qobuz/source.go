@@ -57,7 +57,7 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 	var raw string
 	err := browser.Scrape(ctx, "Qobuz Browser", browser.DefaultTimeout, playlistURLOrID, []string{"qobuz.com", "qobuz-cdn.com"},
 		func(ctx context.Context, p *browser.Page) error {
-			if err := p.WaitSelector(ctx, `body`, 20*time.Second); err != nil {
+			if err := p.WaitSelector(ctx, `.track-row, [class*="TrackRow"], tr[class*="track"], .track__item`, 20*time.Second); err != nil {
 				return err
 			}
 			return p.Eval(ctx, qobuzScrapeJS, &raw)

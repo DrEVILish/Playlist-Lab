@@ -5,8 +5,8 @@ package fileimport
 
 import (
 	"encoding/csv"
+	"encoding/xml"
 	"fmt"
-	"html"
 	"regexp"
 	"sort"
 	"strings"
@@ -198,6 +198,15 @@ func parseM3U(content, filename string) (Result, error) {
 			continue
 		}
 		if !isValidM3UPathEntry(trimmed) {
+			// Plain-text .txt exports often list "Artist - Title" lines without
+			// audio file extensions. Accept those pairs while rejecting URLs/paths.
+			if strings.HasSuffix(strings.ToLower(filename), ".txt") &&
+				!strings.Contains(trimmed, "://") && !strings.Contains(trimmed, "\x00") && !strings.Contains(trimmed, "..") {
+				if before, after, ok := splitPair(trimmed); ok {
+					title, artist := resolvePair(before, after)
+					tracks = append(tracks, Track{Title: title, Artist: artist})
+				}
+			}
 			continue
 		}
 		base := trimmed
@@ -329,40 +338,34 @@ func parsePLS(content, filename string) (Result, error) {
 	return Result{Name: nameWithoutExt(filename), Tracks: tracks}, nil
 }
 
-var (
-	xspfTrackListPattern = regexp.MustCompile(`(?is)<trackList>.*?</trackList>`)
-	xspfTrackPattern     = regexp.MustCompile(`(?is)<track>.*?</track>`)
-	xspfTitlePattern     = regexp.MustCompile(`(?is)<title>(.*?)</title>`)
-	xspfCreatorPattern   = regexp.MustCompile(`(?is)<creator>(.*?)</creator>`)
-	xspfAlbumPattern     = regexp.MustCompile(`(?is)<album>(.*?)</album>`)
-)
-
-func xspfMatch(block string, pattern *regexp.Regexp) string {
-	m := pattern.FindStringSubmatch(block)
-	if m == nil {
-		return ""
-	}
-	return unescapeXML(strings.TrimSpace(m[1]))
+type xspfPlaylist struct {
+	Title  string      `xml:"title"`
+	Tracks []xspfTrack `xml:"trackList>track"`
 }
 
-func unescapeXML(s string) string {
-	return html.UnescapeString(s)
+type xspfTrack struct {
+	Title   string `xml:"title"`
+	Creator string `xml:"creator"`
+	Album   string `xml:"album"`
 }
 
-// parseXSPF parses XSPF: one <track> block per
-// entry, with <title>/<creator>/<album> children.
+// parseXSPF parses XSPF using encoding/xml so attributes, namespaces, and
+// CDATA sections are handled cleanly.
 func parseXSPF(content, filename string) (Result, error) {
-	blocks := xspfTrackPattern.FindAllString(content, -1)
+	var pl xspfPlaylist
+	if err := xml.Unmarshal([]byte(content), &pl); err != nil {
+		return Result{}, fmt.Errorf("invalid XSPF file: %w", err)
+	}
 	var tracks []Track
-	for _, block := range blocks {
-		title := xspfMatch(block, xspfTitlePattern)
+	for _, t := range pl.Tracks {
+		title := strings.TrimSpace(t.Title)
 		if title == "" {
 			continue
 		}
 		tracks = append(tracks, Track{
 			Title:  title,
-			Artist: orUnknown(xspfMatch(block, xspfCreatorPattern)),
-			Album:  xspfMatch(block, xspfAlbumPattern),
+			Artist: orUnknown(strings.TrimSpace(t.Creator)),
+			Album:  strings.TrimSpace(t.Album),
 		})
 	}
 
@@ -371,11 +374,8 @@ func parseXSPF(content, filename string) (Result, error) {
 	}
 
 	name := nameWithoutExt(filename)
-	headerOnly := xspfTrackListPattern.ReplaceAllString(content, "")
-	if m := xspfTitlePattern.FindStringSubmatch(headerOnly); m != nil {
-		if t := unescapeXML(strings.TrimSpace(m[1])); t != "" {
-			name = t
-		}
+	if t := strings.TrimSpace(pl.Title); t != "" {
+		name = t
 	}
 	return Result{Name: name, Tracks: tracks}, nil
 }

@@ -54,24 +54,29 @@ func encryptSecret(plaintext string) (string, error) {
 }
 
 func decryptSecret(stored string) string {
+	v, _ := decryptSecretChecked(stored)
+	return v
+}
+
+func decryptSecretChecked(stored string) (string, bool) {
 	if !strings.HasPrefix(stored, encryptedSecretPrefix) {
-		return stored
+		return stored, true
 	}
 	key := currentEncryptionKey()
 	if key == "" {
-		return stored
+		return "", false
 	}
 	decryptCacheMu.RLock()
 	if plain, ok := decryptCache[stored]; ok {
 		decryptCacheMu.RUnlock()
-		return plain
+		return plain, true
 	}
 	decryptCacheMu.RUnlock()
 
 	plain, err := crypto.Decrypt(strings.TrimPrefix(stored, encryptedSecretPrefix), key)
 	if err != nil {
 		slog.Warn("failed to decrypt stored secret", "error", err)
-		return ""
+		return "", false
 	}
 	// Cache successful decrypts to avoid running 100k PBKDF2 iterations on
 	// every authenticated request and /proxy/image thumbnail.
@@ -81,7 +86,7 @@ func decryptSecret(stored string) string {
 	}
 	decryptCache[stored] = plain
 	decryptCacheMu.Unlock()
-	return plain
+	return plain, true
 }
 
 func isSecretAdminConfigKey(key string) bool {

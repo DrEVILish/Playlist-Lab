@@ -114,16 +114,16 @@ var sensitiveQueryRe = regexp.MustCompile(`(?i)([?&](?:x-plex-token|arl|api_?key
 
 func isSensitiveKey(key string) bool {
 	k := strings.ToLower(strings.ReplaceAll(key, "_", ""))
-	switch k {
-	case "token", "secret", "password", "arl", "apikey", "authorization", "cookie",
-		"clientsecret", "accesstoken", "refreshtoken", "sessionsecret", "plextoken":
-		return true
+	for _, sub := range []string{"token", "secret", "password", "apikey", "authorization", "cookie"} {
+		if strings.Contains(k, sub) {
+			return true
+		}
 	}
-	return false
+	return k == "arl" || strings.HasSuffix(k, "arl")
 }
 
 // redactAttr masks secret attribute values and scrubs known credential query
-// parameters from logged strings/errors before any handler writes them.
+// parameters from logged strings/errors/stringers before any handler writes them.
 func redactAttr(_ []string, a slog.Attr) slog.Attr {
 	if isSensitiveKey(a.Key) {
 		return slog.String(a.Key, "[REDACTED]")
@@ -134,10 +134,20 @@ func redactAttr(_ []string, a slog.Attr) slog.Attr {
 			return slog.String(a.Key, scrubbed)
 		}
 	} else if a.Value.Kind() == slog.KindAny {
-		if err, ok := a.Value.Any().(error); ok && err != nil {
-			s := err.Error()
-			if scrubbed := sensitiveQueryRe.ReplaceAllString(s, "${1}[REDACTED]"); scrubbed != s {
-				return slog.String(a.Key, scrubbed)
+		switch v := a.Value.Any().(type) {
+		case error:
+			if v != nil {
+				s := v.Error()
+				if scrubbed := sensitiveQueryRe.ReplaceAllString(s, "${1}[REDACTED]"); scrubbed != s {
+					return slog.String(a.Key, scrubbed)
+				}
+			}
+		case fmt.Stringer:
+			if v != nil {
+				s := v.String()
+				if scrubbed := sensitiveQueryRe.ReplaceAllString(s, "${1}[REDACTED]"); scrubbed != s {
+					return slog.String(a.Key, scrubbed)
+				}
 			}
 		}
 	}

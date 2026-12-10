@@ -71,34 +71,6 @@ func FindBestMatch(track Track, client *plex.Client, libraryID string, settings 
 		}
 	}
 
-	alreadyPassing := false
-	for _, r := range allResults {
-		for _, v := range variants {
-			if EvaluateMatchGate(v, r, settings).Passes {
-				alreadyPassing = true
-				break
-			}
-		}
-		if alreadyPassing {
-			break
-		}
-	}
-	if !alreadyPassing {
-		for _, variant := range buildKanjiVariants(track) {
-			variantResults, err := FindPlexCandidates(variant, client, libraryID, settings)
-			if err != nil {
-				return nil, err
-			}
-			for _, r := range variantResults {
-				if !seen[r.RatingKey] {
-					seen[r.RatingKey] = true
-					allResults = append(allResults, r)
-				}
-			}
-			variants = append(variants, variant)
-		}
-	}
-
 	if len(allResults) == 0 {
 		return nil, nil
 	}

@@ -18,7 +18,7 @@
 
   <!-- Loads once; partials/missing_retry_status.html only keeps polling
        while a retry is actually running. -->
-  <div id="retry-status" hx-get="/missing/retry-status" hx-trigger="load" hx-swap="innerHTML"></div>
+  <div id="retry-status" aria-live="polite" hx-get="/missing/retry-status" hx-trigger="load" hx-swap="innerHTML"></div>
 
   <input type="search" id="missing-search" class="input" placeholder="Filter by track, artist or playlist" aria-label="Filter missing tracks" oninput="filterMissingTracks(this.value)">
 

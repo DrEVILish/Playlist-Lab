@@ -105,7 +105,7 @@
        lets the header's "N missing" pill (above) jump straight here. -->
   <details class="accordion-item" id="editor-missing-details">
     <summary class="accordion-trigger">Missing tracks{{if $header.MissingCount}} <span class="badge badge-warning">{{$header.MissingCount}}</span>{{end}}</summary>
-    <div class="accordion-panel missing-tracks-scope" hx-get="/missing/list?playlistId={{.DBID}}" hx-trigger="toggle from:closest details once" hx-swap="innerHTML"></div>
+    <div id="missing-row-{{.DBID}}-content" class="accordion-panel missing-tracks-scope" hx-get="/missing/list?playlistId={{.DBID}}" hx-trigger="toggle from:closest details once" hx-swap="innerHTML"></div>
   </details>
   {{end}}
 

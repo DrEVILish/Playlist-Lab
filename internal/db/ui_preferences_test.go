@@ -62,3 +62,19 @@ func TestEditorColumnsCRUD(t *testing.T) {
 		t.Fatalf("unexpected editor_columns: got %q, want %q", raw, want)
 	}
 }
+
+func TestSaveThemeSelection_EmptyResetTintAndSpecialSlug(t *testing.T) {
+	sqlDB := newTestDB(t)
+	u, _ := CreateUser(sqlDB, "plex-theme", "theme-user", "tok", "")
+
+	if err := SaveThemeSelection(sqlDB, u.ID, "", "", true); err != nil {
+		t.Fatalf("SaveThemeSelection with empty theme + resetTint failed: %v", err)
+	}
+	if err := SaveThemeTint(sqlDB, u.ID, "my.theme", "#ff0000"); err != nil {
+		t.Fatalf("SaveThemeTint with dotted slug failed: %v", err)
+	}
+	tints, err := GetThemeTints(sqlDB, u.ID)
+	if err != nil || tints["my.theme"] != "#ff0000" {
+		t.Fatalf("GetThemeTints = %v, %v; want my.theme=#ff0000", tints, err)
+	}
+}

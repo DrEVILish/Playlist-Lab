@@ -104,6 +104,7 @@ func (c *Client) CreateCollection(libraryID string, itemType int, title string, 
 	}
 	if len(batches) > 1 {
 		if err := c.putCollectionItemBatches(collections[0].RatingKey, batches[1:]); err != nil {
+			_ = c.DeleteCollection(collections[0].RatingKey)
 			return nil, err
 		}
 	}
@@ -270,6 +271,9 @@ func (c *Client) RemoveFromCollection(collectionRatingKey, itemRatingKey string)
 // DELETE /library/collections/{collectionRatingKey} - confirmed against a
 // live server.
 func (c *Client) DeleteCollection(collectionRatingKey string) error {
-	_, _, err := c.mutate(http.MethodDelete, "/library/collections/"+url.PathEscape(collectionRatingKey))
+	_, status, err := c.mutate(http.MethodDelete, "/library/collections/"+url.PathEscape(collectionRatingKey))
+	if status == http.StatusNotFound {
+		return nil
+	}
 	return err
 }

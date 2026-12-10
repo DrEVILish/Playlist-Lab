@@ -28,8 +28,8 @@ import (
 // ?listScope= so the modal doesn't need to know whether it was opened from
 // the standalone /missing page or a Playlists-row expando.
 func matchTargetSelector(r *http.Request) string {
-	if scope := r.URL.Query().Get("listScope"); scope != "" {
-		return "#missing-row-" + scope + "-content"
+	if scope := scopeParam(r); scope > 0 {
+		return "#missing-row-" + strconv.FormatInt(scope, 10) + "-content"
 	}
 	return "#missing-list"
 }

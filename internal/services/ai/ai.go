@@ -111,7 +111,8 @@ func geminiGenerate(ctx context.Context, apiKey, prompt string, temperature floa
 	const maxAIResponseBytes = 2 << 20
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxAIResponseBytes))
 
-	if resp.StatusCode == 401 || resp.StatusCode == 403 {
+	if resp.StatusCode == 401 || resp.StatusCode == 403 ||
+		(resp.StatusCode == 400 && strings.Contains(string(respBody), "API_KEY_INVALID")) {
 		return "", &AuthError{Status: resp.StatusCode, Body: string(respBody)}
 	}
 	if resp.StatusCode >= 400 {
@@ -170,7 +171,8 @@ func grokChat(ctx context.Context, apiKey, content string, temperature float64, 
 	const maxAIResponseBytes = 2 << 20
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxAIResponseBytes))
 
-	if resp.StatusCode == 401 || resp.StatusCode == 403 {
+	if resp.StatusCode == 401 || resp.StatusCode == 403 ||
+		(resp.StatusCode == 400 && strings.Contains(string(respBody), "API_KEY_INVALID")) {
 		return "", &AuthError{Status: resp.StatusCode, Body: string(respBody)}
 	}
 	if resp.StatusCode >= 400 {

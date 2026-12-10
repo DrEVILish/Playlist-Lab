@@ -79,7 +79,7 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 	var raw string
 	err := browser.Scrape(ctx, "Tidal Browser", browser.DefaultTimeout, playlistURLOrID, []string{"tidal.com", "tidalhifi.com"},
 		func(ctx context.Context, p *browser.Page) error {
-			if err := p.WaitSelector(ctx, `body`, 20*time.Second); err != nil {
+			if err := p.WaitSelector(ctx, `[data-test="tracklist-row"], [class*="TrackRow"], a[href*="/track/"]`, 20*time.Second); err != nil {
 				return err
 			}
 			return p.Eval(ctx, tidalScrapeJS, &raw)

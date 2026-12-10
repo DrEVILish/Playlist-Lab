@@ -49,9 +49,14 @@ func (b *broadcaster) subscribe() (<-chan string, func()) {
 	b.mu.Unlock()
 	return ch, func() {
 		b.mu.Lock()
-		delete(b.subs, ch)
+		_, ok := b.subs[ch]
+		if ok {
+			delete(b.subs, ch)
+		}
 		b.mu.Unlock()
-		close(ch)
+		if ok {
+			close(ch)
+		}
 	}
 }
 

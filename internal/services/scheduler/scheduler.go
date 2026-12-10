@@ -444,7 +444,7 @@ func resolveTargetPlaylistID(client *plex.Client, trackedPlexID, playlistName st
 		return "", err
 	}
 	for _, p := range playlists {
-		if p.Title == playlistName {
+		if p.Title == playlistName && (p.PlaylistType == "" || p.PlaylistType == "audio") && !p.Smart {
 			return p.RatingKey, nil
 		}
 	}
@@ -745,6 +745,15 @@ func refreshCollectionWithTargetsLocked(sqlDB *sql.DB, client *plex.Client, coll
 	if err != nil {
 		return 0, 0, err
 	}
+	// Persist the new Plex ID immediately so a failure during sort/reconcile
+	// never loses track of the collection and creates duplicates on retry.
+	isNewlyCreated := plexCollectionID != coll.PlexCollectionID.String
+	if isNewlyCreated {
+		if err := db.UpdateCollectionPlexID(sqlDB, coll.ID, plexCollectionID); err != nil {
+			return 0, 0, err
+		}
+		coll.PlexCollectionID = sql.NullString{String: plexCollectionID, Valid: true}
+	}
 
 	if coll.SortTitle.Valid && coll.SortTitle.String != "" {
 		if err := client.SetCollectionSortTitle(plexCollectionID, coll.SortTitle.String); err != nil {
@@ -755,6 +764,9 @@ func refreshCollectionWithTargetsLocked(sqlDB *sql.DB, client *plex.Client, coll
 	added, removed, err = reconcileCollectionMembership(client, plexCollectionID, targetKeys, coll.SyncMode, server.ServerClientID)
 	if err != nil {
 		return 0, 0, err
+	}
+	if isNewlyCreated && added == 0 {
+		added = len(targetKeys)
 	}
 
 	// An external-list/chart source is very often itself a ranking (IMDb's

@@ -571,26 +571,40 @@ func (s *Service) GenerateCustomMix(serverURL, plexToken, libraryID string, sett
 		}
 
 		emit(progress, "expanding_results", "Expanding results with similar artists...", 50)
-		if settings.SonicSeedTrackKey != "" && settings.SonicIncludeSameArtist {
-			seedTrack, _ := p.GetTrackDetails(settings.SonicSeedTrackKey)
-			if seedTrack != nil && seedTrack.GrandparentRatingKey != "" {
-				artistTracks, _ := p.GetArtistPopularTracks(libraryID, seedTrack.GrandparentRatingKey, 20)
-				tracks = append(tracks, artistTracks...)
-			}
+		var seedTrack *plex.Track
+		if settings.SonicSeedTrackKey != "" && (settings.SonicIncludeSameArtist || (settings.SonicIncludeSimilarArtists && settings.SonicSeedArtistKey == "")) {
+			seedTrack, _ = p.GetTrackDetails(settings.SonicSeedTrackKey)
+		}
+		if settings.SonicIncludeSameArtist && seedTrack != nil && seedTrack.GrandparentRatingKey != "" {
+			artistTracks, _ := p.GetArtistPopularTracks(libraryID, seedTrack.GrandparentRatingKey, 20)
+			tracks = append(tracks, artistTracks...)
 		}
 		if settings.SonicIncludeSimilarArtists {
 			seedArtistKey := settings.SonicSeedArtistKey
-			if seedArtistKey == "" && settings.SonicSeedTrackKey != "" {
-				if seedTrack, _ := p.GetTrackDetails(settings.SonicSeedTrackKey); seedTrack != nil {
-					seedArtistKey = seedTrack.GrandparentRatingKey
-				}
+			if seedArtistKey == "" && seedTrack != nil {
+				seedArtistKey = seedTrack.GrandparentRatingKey
 			}
 			if seedArtistKey != "" {
-				similar, _ := p.GetSimilarTracks(seedArtistKey, 50)
-				tracks = append(tracks, similar...)
+				if hubs, err := p.GetRelatedHubs(seedArtistKey); err == nil {
+					for i := range hubs {
+						t := strings.ToLower(hubs[i].Title)
+						if strings.Contains(t, "similar") || strings.Contains(t, "fans also like") {
+							if artists, err := plex.DecodeTracks(hubs[i].Metadata); err == nil {
+								for j, a := range artists {
+									if j >= 10 {
+										break
+									}
+									artistTracks, _ := p.GetArtistPopularTracks(libraryID, a.RatingKey, 5)
+									tracks = append(tracks, artistTracks...)
+								}
+							}
+							break
+						}
+					}
+				}
 			}
 		}
-		tracks = dedupeTracks(tracks)
+		tracks = applyClientSideFilters(dedupeTracks(tracks), settings)
 
 	default:
 		emit(progress, "fetching_tracks", "Fetching tracks from library...", 30)
@@ -1173,7 +1187,7 @@ type WorkoutMixSettings struct {
 
 func (s *Service) GenerateWorkoutMix(serverURL, plexToken, libraryID string, settings WorkoutMixSettings) (MixResult, error) {
 	p := s.client(serverURL, plexToken)
-	allTracks, err := p.GetTracksWithAdvancedFilters(libraryID, plex.AdvancedFilterOptions{Limit: settings.TrackCount * 3})
+	allTracks, err := p.GetTracksWithAdvancedFilters(libraryID, plex.AdvancedFilterOptions{Limit: settings.TrackCount * 3, SortBy: "random"})
 	if err != nil {
 		return MixResult{}, err
 	}

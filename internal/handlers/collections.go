@@ -880,6 +880,11 @@ func (h *CollectionsHandler) createPresetYears(w http.ResponseWriter, r *http.Re
 
 	h.Notifications.Add(user.ID, notifications.TypeAction, "Created "+strconv.Itoa(created)+" "+preset.Name+" collection(s)",
 		fmt.Sprintf("%d created, %d already existed - use Refresh Selected to populate them", created, skipped), notifications.StatusSuccess, nil)
+	if cur := r.Header.Get("HX-Current-URL"); cur != "" && strings.Contains(cur, "/dynamic-collections") {
+		w.Header().Set("HX-Redirect", "/collections")
+		w.WriteHeader(http.StatusOK)
+		return
+	}
 	h.renderList(w, r)
 }
 
@@ -1073,6 +1078,11 @@ func (h *CollectionsHandler) create(w http.ResponseWriter, r *http.Request) {
 		_ = db.UpdateCollection(h.DB, created.ID, db.CollectionUpdate{SortTitle: &sortTitle})
 	}
 	h.Notifications.Add(user.ID, notifications.TypeAction, "Create collection", name, notifications.StatusSuccess, nil)
+	if cur := r.Header.Get("HX-Current-URL"); cur != "" && strings.Contains(cur, "/dynamic-collections") {
+		w.Header().Set("HX-Redirect", "/collections")
+		w.WriteHeader(http.StatusOK)
+		return
+	}
 	h.renderList(w, r)
 }
 

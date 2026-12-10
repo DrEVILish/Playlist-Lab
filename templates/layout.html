@@ -251,7 +251,7 @@
               // A background job (e.g. Collections' "Refresh Now") can finish
               // after its request returned; collections-changed is a no-op on
               // pages without #collections-list.
-              if (status === 'success') document.body.dispatchEvent(new CustomEvent('collections-changed'));
+              if (status === 'success') document.body.dispatchEvent(new CustomEvent('collections-changed', { bubbles: true }));
             }
             toasted.set(id, status);
           });

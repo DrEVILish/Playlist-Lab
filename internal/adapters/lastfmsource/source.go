@@ -137,8 +137,8 @@ func extractTagName(rawURL string) string {
 		return "rock"
 	}
 	rest := rawURL[idx+len("/tag/"):]
-	if slash := strings.IndexByte(rest, '/'); slash >= 0 {
-		rest = rest[:slash]
+	if sep := strings.IndexAny(rest, "/?#"); sep >= 0 {
+		rest = rest[:sep]
 	}
 	if rest == "" {
 		return "rock"

@@ -105,26 +105,7 @@ func filterLibraryPage(items []Track, opts LibraryFilterOptions) []Track {
 // single-request cap silently had everything beyond it invisible to
 // matching, misreporting genuinely-owned items as missing.
 func (c *Client) GetLibraryItemsWithGuids(libraryID string, itemType int) ([]Track, error) {
-	const pageSize = 1000
-	path := "/library/sections/" + url.PathEscape(libraryID) + "/all?type=" + strconv.Itoa(itemType) + "&includeGuids=1"
-	var all []Track
-	for start := 0; ; start += pageSize {
-		mc, err := c.getWithHeaders(path, map[string]string{
-			"X-Plex-Container-Start": strconv.Itoa(start),
-			"X-Plex-Container-Size":  strconv.Itoa(pageSize),
-		})
-		if err != nil {
-			return nil, err
-		}
-		items, err := DecodeTracks(mc.MediaContainer.Metadata)
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, items...)
-		if len(items) < pageSize {
-			return all, nil
-		}
-	}
+	return c.getTrackPages("/library/sections/" + url.PathEscape(libraryID) + "/all?type=" + strconv.Itoa(itemType) + "&includeGuids=1")
 }
 
 // hubTypeForItemType maps itemType to the Hub.Type name Plex's /hubs/search

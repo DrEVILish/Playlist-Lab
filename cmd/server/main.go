@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -382,16 +383,18 @@ func main() {
 		slog.Info("background jobs disabled in development mode")
 	}
 
+	shutdownSignal, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+	defer browser.Close()
+
 	server := &http.Server{
 		Addr:              cfg.Host + ":" + cfg.Port,
 		Handler:           http.NewCrossOriginProtection().Handler(r),
+		BaseContext:       func(net.Listener) context.Context { return shutdownSignal },
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-	shutdownSignal, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stopSignals()
-	defer browser.Close()
 
 	served := make(chan error, 1)
 	go func() { served <- server.ListenAndServe() }()
