@@ -1,5 +1,5 @@
 {{define "partials/admin_deemix_panel.html"}}
-<form hx-post="/admin/deemix/arl" hx-target="#settings-panel-admin-deemix" hx-swap="innerHTML">
+<form class="stack stack-sm" hx-post="/admin/deemix/arl" hx-target="#settings-panel-admin-deemix" hx-swap="innerHTML">
   <div class="stack">
     <div class="field">
       <label class="label" for="deemix-arl">Deezer ARL</label>
@@ -19,15 +19,19 @@
   </div>
 </form>
 
-{{$s := .Settings}}
-<form hx-post="/admin/deemix/settings" hx-target="#settings-panel-admin-deemix" hx-swap="innerHTML">
+<hr class="divider">
 
-  <div class="tabs" role="tablist" data-tabs>
-    <button type="button" class="tab is-active" role="tab" data-tab="deemix-general">General</button>
-    <button type="button" class="tab" role="tab" data-tab="deemix-naming">Naming &amp; Files</button>
-    <button type="button" class="tab" role="tab" data-tab="deemix-artwork">Artwork</button>
-    <button type="button" class="tab" role="tab" data-tab="deemix-tags">Tags</button>
-    <button type="button" class="tab" role="tab" data-tab="deemix-advanced">Advanced</button>
+{{$s := .Settings}}
+<form class="stack" hx-post="/admin/deemix/settings" hx-target="#settings-panel-admin-deemix" hx-swap="innerHTML">
+  <div class="stack stack-sm">
+    <h3>Download &amp; Tagging Settings</h3>
+    <div class="segmented" role="tablist" aria-label="Deemix settings sections" data-tabs>
+      <button type="button" class="segmented-item is-active" role="tab" aria-selected="true" tabindex="0" data-tab="deemix-general">General</button>
+      <button type="button" class="segmented-item" role="tab" aria-selected="false" tabindex="-1" data-tab="deemix-naming">Naming &amp; Files</button>
+      <button type="button" class="segmented-item" role="tab" aria-selected="false" tabindex="-1" data-tab="deemix-artwork">Artwork</button>
+      <button type="button" class="segmented-item" role="tab" aria-selected="false" tabindex="-1" data-tab="deemix-tags">Tags</button>
+      <button type="button" class="segmented-item" role="tab" aria-selected="false" tabindex="-1" data-tab="deemix-advanced">Advanced</button>
+    </div>
   </div>
 
   <div>
