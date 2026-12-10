@@ -70,7 +70,7 @@ func TestUIContract_TemplatesStaticChecks(t *testing.T) {
 	// Every lazy-loaded panel on Settings must include "revealed" in hx-trigger
 	// so both tab clicks and direct /settings#<hash> loads populate the panel.
 	settingsHTML := files["settings.html"]
-	lazyPanelRe := regexp.MustCompile(`hx-get="/(?:settings|admin)/[^"]+"[^>]*hx-trigger="([^"]+)"`)
+	lazyPanelRe := regexp.MustCompile(`hx-get="/(?:settings|admin|cross-import)/[^"]+"[^>]*hx-trigger="([^"]+)"`)
 	matches := lazyPanelRe.FindAllStringSubmatch(settingsHTML, -1)
 	if len(matches) < 10 {
 		t.Fatalf("expected >=10 lazy panels in settings.html, found %d", len(matches))
@@ -79,6 +79,43 @@ func TestUIContract_TemplatesStaticChecks(t *testing.T) {
 		if !strings.Contains(m[1], "revealed") {
 			t.Errorf("settings.html lazy panel has hx-trigger=%q without revealed", m[1])
 		}
+	}
+
+	// Accessibility & UX regression guards across all templates.
+	modalDivRe := regexp.MustCompile(`<div\b[^>]*class="[^"]*\bmodal\b[^"]*"[^>]*>`)
+	btnCloseRe := regexp.MustCompile(`<button\b[^>]*class="[^"]*\bbtn-close\b[^"]*"[^>]*>`)
+	bulkBarRe := regexp.MustCompile(`<div\b[^>]*data-bulk-bar[^>]*>`)
+	for path, content := range files {
+		for _, tag := range modalDivRe.FindAllString(content, -1) {
+			if strings.Contains(tag, "modal-overlay") || strings.Contains(tag, "modal-header") || strings.Contains(tag, "modal-footer") {
+				continue
+			}
+			if !strings.Contains(tag, `role="dialog"`) || !strings.Contains(tag, `aria-modal="true"`) {
+				t.Errorf("%s: modal %s missing role=\"dialog\" or aria-modal=\"true\"", path, tag)
+			}
+		}
+		for _, tag := range btnCloseRe.FindAllString(content, -1) {
+			if !strings.Contains(tag, `aria-label=`) {
+				t.Errorf("%s: .btn-close missing aria-label: %s", path, tag)
+			}
+		}
+		for _, tag := range bulkBarRe.FindAllString(content, -1) {
+			if !strings.Contains(tag, " hidden") {
+				t.Errorf("%s: [data-bulk-bar] must start hidden: %s", path, tag)
+			}
+		}
+	}
+
+	// Shell & bulk-form invariants.
+	layoutHTML := files["layout.html"]
+	if strings.Contains(layoutHTML, `querySelector('.tab.is-active')`) {
+		t.Errorf("layout.html must use [data-tab].is-active, not .tab.is-active (breaks .segmented-item tabs)")
+	}
+	if !strings.Contains(layoutHTML, `dialog[open]`) {
+		t.Errorf("layout.html modal keydown handler must bail out when dialog[open] is present")
+	}
+	if strings.Contains(files["home.html"], `action="/playlists/bulk-delete"`) {
+		t.Errorf("home.html bulk form must not hardcode action=/playlists/bulk-delete")
 	}
 }
 

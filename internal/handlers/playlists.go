@@ -401,6 +401,20 @@ func (q queryState) Without(keys ...string) string {
 	return "/?" + v.Encode()
 }
 
+// WithOnly sets key=val while dropping mutually exclusive filter keys.
+func (q queryState) WithOnly(key, val string, drop ...string) string {
+	v := maps.Clone(url.Values(q))
+	for _, k := range drop {
+		v.Del(k)
+	}
+	if val == "" {
+		v.Del(key)
+	} else {
+		v.Set(key, val)
+	}
+	return "/?" + v.Encode()
+}
+
 // SortHref is sortHref's old toggle-direction logic, now filter-preserving.
 func (q queryState) SortHref(key string) string {
 	dir := "asc"

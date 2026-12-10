@@ -7,7 +7,7 @@
      #modal-root. */}}
 {{define "partials/missing_match.html"}}
 <div class="modal-overlay">
-  <div class="modal modal-lg">
+  <div class="modal modal-lg" role="dialog" aria-modal="true">
     <div class="modal-header">
       <h2>Find a match for "{{.Title}}"</h2>
       <button type="button" class="btn-close" onclick="closeTopModal()" aria-label="Close"></button>

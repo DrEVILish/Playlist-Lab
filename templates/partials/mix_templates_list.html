@@ -8,8 +8,8 @@
   {{if not .Templates}}
   <div class="empty-state" role="status">
     <span class="empty-state-title">No saved mixes yet</span>
-    <span class="empty-state-hint">Create a custom mix and save it to get started</span>
-    <a href="/mixes" class="btn btn-primary btn-sm">Create Custom Mix</a>
+    <span class="empty-state-hint">Save your favorite mix settings to regenerate them with one click.</span>
+    <button type="button" class="btn btn-primary btn-sm" hx-get="/mix-templates/new" hx-target="#modal-root" hx-swap="innerHTML">New saved mix</button>
   </div>
   {{else}}
   <div class="grid" role="list">

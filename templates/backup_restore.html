@@ -28,7 +28,7 @@
       <input type="search" class="input" placeholder="Search playlists..." aria-label="Search playlists to backup"
              oninput="this.closest('form').querySelectorAll('.backup-item').forEach(el=>el.style.display=el.querySelector('[data-name]').textContent.toLowerCase().includes(this.value.toLowerCase())?'':'none')">
       <div class="cluster">
-        <button type="button" class="btn btn-secondary btn-sm" onclick="this.closest('form').querySelectorAll('input[type=checkbox]').forEach(c=>c.checked=true)">Select All</button>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="this.closest('form').querySelectorAll('.backup-item').forEach(el=>{if(el.style.display!=='none'){var c=el.querySelector('input[type=checkbox]');if(c)c.checked=true;}})">Select All</button>
         <button type="button" class="btn btn-secondary btn-sm" onclick="this.closest('form').querySelectorAll('input[type=checkbox]').forEach(c=>c.checked=false)">Select None</button>
       </div>
       <ul class="list scroll">

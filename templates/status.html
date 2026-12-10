@@ -3,7 +3,7 @@
   {{if not .InModal}}<h1>Status and reports</h1>{{end}}
 
   {{if not .HasPlexServer}}
-  <p class="empty-state">Link a <a href="/settings#servers">Plex server and music library</a> to see reports.</p>
+  <div class="empty-state"><span class="empty-state-title">No Plex server linked</span><span class="empty-state-text">Link a <a href="/settings#servers">Plex server and music library</a> to see reports.</span></div>
   {{else if .PlexError}}
   <div class="alert alert-danger">Could not reach your Plex server.</div>
   {{else}}

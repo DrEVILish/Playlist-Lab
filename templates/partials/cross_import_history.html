@@ -5,21 +5,21 @@
   <div class="empty-state-hint">Playlists you export to YouTube are listed here.</div>
 </div>
 {{else}}
-<div>
+<div class="list">
   {{range .Jobs}}
-  <div>
-    <div>
-      <div>
+  <div class="list-item row is-items-center is-justify-between is-wrap">
+    <div class="stack stack-sm">
+      <div class="list-item-title">
         {{.SourcePlaylistName}}{{if .TargetPlaylistName.Valid}} &rarr; {{.TargetPlaylistName.String}}{{end}}
       </div>
-      <div>
+      <div class="list-item-meta">
         {{.SourceService}} &rarr; {{.TargetService}} &middot; {{.Status}}
       </div>
     </div>
-    <div>
-      <span>{{.MatchedCount}} added</span>
-      {{if gt .UnmatchedCount 0}}<span>{{.UnmatchedCount}} unmatched</span>{{end}}
-      {{if gt .SkippedCount 0}}<span>{{.SkippedCount}} skipped</span>{{end}}
+    <div class="cluster cluster-sm">
+      <span class="badge badge-success">{{.MatchedCount}} added</span>
+      {{if gt .UnmatchedCount 0}}<span class="badge badge-warning">{{.UnmatchedCount}} unmatched</span>{{end}}
+      {{if gt .SkippedCount 0}}<span class="badge">{{.SkippedCount}} skipped</span>{{end}}
     </div>
   </div>
   {{end}}

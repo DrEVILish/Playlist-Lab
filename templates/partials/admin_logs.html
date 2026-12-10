@@ -73,7 +73,8 @@
       <input class="input input-sm is-auto" id="admin-logs-query" type="search" name="q" value="{{.Query}}"
         placeholder="component, user, message…"
         hx-get="/admin/logs" hx-target="#settings-panel-admin-logs" hx-swap="outerHTML"
-        hx-include="closest .admin-logs-toolbar" hx-trigger="input changed delay:300ms, search">
+        hx-include="closest .admin-logs-toolbar" hx-trigger="input changed delay:300ms, search"
+        oninput="window.__adminLogFocus={s:this.selectionStart,e:this.selectionEnd}">
     </label>
 
     <span class="row is-gap-2xs is-items-center" title="New entries stream in live as they're written"><span class="lamp is-active"></span>Live</span>
@@ -106,5 +107,12 @@
   </div>
 
   <p class="field-hint">Shows Playlist Lab's own log only.</p>
+  <script>
+    if (window.__adminLogFocus) {
+      var q = document.getElementById('admin-logs-query');
+      if (q) { q.focus(); try { q.setSelectionRange(window.__adminLogFocus.s, window.__adminLogFocus.e); } catch (_) {} }
+      window.__adminLogFocus = null;
+    }
+  </script>
 </div>
 {{end}}

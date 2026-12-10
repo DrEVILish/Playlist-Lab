@@ -7,51 +7,43 @@
     </div>
   </header>
 
-  <div class="stack">
-    <!-- Visible step indicator - this page has no separate
-         steps 3/4 markup of its own (matching happens in
-         partials/cross_import_progress.html, review in
-         partials/cross_import_review.html, both swapped into
-         #cross-import-progress below), so those two render their own copy
-         of this same indicator rather than sharing a Go template define
-         across the page/partial template sets, which are parsed separately
-         (see LoadTemplates in internal/handlers/templates.go). -->
+  <div class="stack" id="cross-import-step">
     <nav class="breadcrumbs" aria-label="Steps">
-      <span class="breadcrumb-item{{if not .TargetConnected}} is-current{{end}}">1. Connect</span>
-      <span class="breadcrumb-item{{if .TargetConnected}} is-current{{end}}">2. Choose playlist</span>
+      <span class="breadcrumb-item{{if not .TargetConnected}} is-current{{end}}"{{if not .TargetConnected}} aria-current="step"{{end}}>1. Connect</span>
+      <span class="breadcrumb-item{{if .TargetConnected}} is-current{{end}}"{{if .TargetConnected}} aria-current="step"{{end}}>2. Choose playlist</span>
       <span class="breadcrumb-item">3. Match</span>
       <span class="breadcrumb-item">4. Review and create</span>
     </nav>
-    <div class="stack" id="cross-import-step">
-      {{if not .HasServer}}
-      <div class="alert alert-warning">Pick a Plex server and music library first: <a href="/setup">set up your server</a>.</div>
-      {{else if not .TargetConnected}}
-      <div class="panel stack">
-        <div class="panel-header">Connect to YouTube</div>
-        <p class="text-muted">
-          Connect your YouTube account to export Plex playlists to YouTube.
-        </p>
-        <p class="text-muted">
-          Connecting creates a new YouTube playlist from your selected Plex playlist; matching happens
-          automatically and unmatched tracks are skipped. You'll be asked to grant permission to manage
-          your YouTube playlists.
-        </p>
-        <div><a class="btn btn-primary btn-sm" href="/cross-import/oauth/youtube">Connect YouTube</a></div>
-      </div>
-      {{else}}
-      <div id="oauth-services" hx-get="/cross-import/oauth/services" hx-trigger="load" hx-swap="innerHTML"></div>
-      <h2>Choose a playlist</h2>
-      <div id="cross-import-playlists" hx-get="/cross-import/playlists" hx-trigger="load" hx-swap="innerHTML">
-        <div class="row is-items-center"><span class="spinner"></span><span class="text-muted">Loading playlists…</span></div>
-      </div>
-      <div id="cross-import-progress"></div>
-      {{end}}
+    {{if not .HasServer}}
+    <div class="alert alert-warning">Pick a Plex server and music library first: <a href="/setup">set up your server</a>.</div>
+    {{else if not .TargetConnected}}
+    <div class="panel stack">
+      <div class="panel-header">Connect to YouTube</div>
+      <p class="text-muted">
+        Connect your YouTube account to export Plex playlists to YouTube.
+      </p>
+      <p class="text-muted">
+        Connecting creates a new YouTube playlist from your selected Plex playlist; matching happens
+        automatically and unmatched tracks are skipped. You'll be asked to grant permission to manage
+        your YouTube playlists.
+      </p>
+      <div><a class="btn btn-primary btn-sm" href="/cross-import/oauth/youtube">Connect YouTube</a></div>
     </div>
+    {{else}}
+    <div id="oauth-services" hx-get="/cross-import/oauth/services" hx-trigger="load" hx-swap="innerHTML"></div>
+    <h2>Choose a playlist</h2>
+    <div id="cross-import-playlists" hx-get="/cross-import/playlists" hx-trigger="load" hx-swap="innerHTML">
+      <div class="row is-items-center"><span class="spinner" aria-hidden="true"></span><span class="text-muted">Loading playlists…</span></div>
+    </div>
+    <div id="cross-import-progress"></div>
+    {{end}}
   </div>
 
   <section class="stack">
     <h2>Past exports</h2>
-    <div id="cross-import-history" hx-get="/cross-import/history" hx-trigger="load" hx-swap="innerHTML"></div>
+    <div id="cross-import-history" hx-get="/cross-import/history" hx-trigger="load" hx-swap="innerHTML">
+      <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading export history…</p>
+    </div>
   </section>
 </div>
 {{end}}

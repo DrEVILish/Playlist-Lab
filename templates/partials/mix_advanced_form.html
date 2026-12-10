@@ -8,7 +8,7 @@
      artist key), no JS autocomplete. */}}
 {{define "partials/mix_advanced_form.html"}}
 <div class="modal-overlay">
-  <div class="modal modal-lg">
+  <div class="modal modal-lg" role="dialog" aria-modal="true">
     <div class="modal-header">
       <h2>{{.Title}}</h2>
       <button type="button" class="btn-close" onclick="closeTopModal()" aria-label="Close"></button>
@@ -57,7 +57,7 @@
         </div>
         <div class="field">
           <label class="check">
-            <input type="checkbox" name="useSonicAnalysis" value="true">
+            <input class="checkbox" type="checkbox" name="useSonicAnalysis" value="true">
             <span>Use Sonic Analysis (more accurate mood matching)</span>
           </label>
         </div>
@@ -132,8 +132,8 @@
       </div>
 
       <div class="modal-footer">
-        <button type="submit" class="btn btn-primary btn-sm">Generate Mix</button>
         <button type="button" class="btn btn-secondary btn-sm" onclick="closeTopModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary btn-sm">Generate Mix</button>
       </div>
     </form>
   </div>

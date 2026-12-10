@@ -160,6 +160,9 @@
         </tr>
       </thead>
       <tbody>
+        {{if not .Tracks}}
+        <tr><td colspan="9"><div class="empty-state"><span class="empty-state-title">This playlist has no tracks yet.</span><span class="empty-state-text">Use the search box above to add tracks from your Plex library.</span></div></td></tr>
+        {{end}}
         {{range .Tracks}}
         {{if .PlaylistItemID}}
         <tr draggable="false" data-item-id="{{.PlaylistItemID}}" data-rating-key="{{.RatingKey}}">

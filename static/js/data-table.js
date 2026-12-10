@@ -54,10 +54,21 @@
     if (mainRow) mainRow.setAttribute("aria-expanded", opening);
     var content = document.getElementById("preview-row-" + key + "-content");
     if (opening && content && !content.dataset.loaded) {
-      content.dataset.loaded = "1";
+      content.dataset.loaded = "loading";
+      content.innerHTML = '<p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading\u2026</p>';
       htmx.ajax("GET", url, { target: content, swap: "innerHTML" });
     }
   };
+
+  function clearFailedPreview(e) {
+    var target = e.detail && e.detail.ctx && e.detail.ctx.target;
+    if (target && target.dataset && target.dataset.loaded === "loading") {
+      delete target.dataset.loaded;
+      target.innerHTML = '<p class="text-muted">Could not load preview.</p>';
+    }
+  }
+  document.addEventListener("htmx:response:error", clearFailedPreview);
+  document.addEventListener("htmx:error", clearFailedPreview);
 
   // Per-table "select all" checkbox (class="select-all-in-table") - used by
   // the Missing Tracks page, which (unlike the single-table Playlists page)
@@ -70,17 +81,7 @@
     });
   }
 
-  document.addEventListener("change", function (e) {
-    if (e.target.classList.contains("select-all-in-table")) {
-      var table = e.target.closest("table");
-      if (table) table.querySelectorAll("input.row-select").forEach(function (cb) {
-        if (cb.closest("table") === table) cb.checked = e.target.checked;
-      });
-    }
-    // A scope's bulk-action bar ([data-bulk-bar]) only shows while at
-    // least one of its rows is checked. Filter to elements whose closest
-    // .bulk-select-scope is this scope so nested sub-tables do not leak.
-    var scope = e.target.closest(".bulk-select-scope");
+  function syncBulkBar(scope) {
     if (!scope) return;
     var checkedCount = directScopeMatches(scope, "input.row-select:checked").length;
     var bar = directScopeMatches(scope, "[data-bulk-bar]")[0];
@@ -88,6 +89,33 @@
     // A .bulk-bar shows itself (CSS); the app writes its count.
     var count = directScopeMatches(scope, "[data-bulk-count]")[0];
     if (count) count.textContent = checkedCount + " selected";
+  }
+
+  document.addEventListener("change", function (e) {
+    if (e.target.classList.contains("select-all-in-table")) {
+      var table = e.target.closest("table");
+      if (table) table.querySelectorAll("input.row-select").forEach(function (cb) {
+        if (cb.closest("table") !== table) return;
+        var tr = cb.closest("tr");
+        if (tr && tr.style.display === "none") return;
+        cb.checked = e.target.checked;
+      });
+    }
+    // A scope's bulk-action bar ([data-bulk-bar]) only shows while at
+    // least one of its rows is checked. Filter to elements whose closest
+    // .bulk-select-scope is this scope so nested sub-tables do not leak.
+    syncBulkBar(e.target.closest(".bulk-select-scope"));
+  });
+
+  document.addEventListener("htmx:after:swap", function (e) {
+    var target = (e.detail && e.detail.ctx && e.detail.ctx.target) || e.target;
+    if (!target || !target.closest) return;
+    if (target.dataset && target.dataset.loaded === "loading") {
+      target.dataset.loaded = "1";
+    }
+    var scope = target.closest(".bulk-select-scope");
+    if (scope) syncBulkBar(scope);
+    target.querySelectorAll(".bulk-select-scope").forEach(syncBulkBar);
   });
 
   // Live-filters a column-header filter popover's own option buttons by

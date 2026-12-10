@@ -23,7 +23,7 @@
   <input type="search" id="missing-search" class="input" placeholder="Filter by track, artist or playlist" aria-label="Filter missing tracks" oninput="filterMissingTracks(this.value)">
 
   <div class="stack bulk-select-scope">
-    <div id="missing-list" class="stack stack-sm" hx-get="/missing/list" hx-trigger="load" hx-swap="innerHTML">
+    <div id="missing-list" class="stack stack-sm" hx-get="/missing/list" hx-trigger="load" hx-swap="innerHTML" hx-on::after:swap="var q=document.getElementById('missing-search'); if(q && q.value) filterMissingTracks(q.value)">
       <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading missing tracks&hellip;</p>
     </div>
     <p id="missing-filter-empty" class="text-muted" hidden>No missing tracks match your filter.</p>

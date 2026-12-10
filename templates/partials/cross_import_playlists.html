@@ -7,18 +7,18 @@
 {{else}}
 <div class="list">
   {{range $i, $p := .Playlists}}
-  <form class="list-item row is-items-center" hx-post="/cross-import/match" hx-target="#cross-import-progress" hx-swap="innerHTML">
+  <form class="list-item row is-items-center" hx-post="/cross-import/match" hx-target="#cross-import-step" hx-swap="innerHTML">
     <input type="hidden" name="playlistId" value="{{$p.ID}}">
     {{if $p.CoverURL}}
-    <img src="{{$p.CoverURL}}" alt="{{$p.Name}}">
+    <img src="{{$p.CoverURL}}" alt="" class="avatar avatar-sm" loading="lazy">
     {{else}}
-    <div class="mono">{{add $i 1}}</div>
+    <div class="mono text-muted">{{add $i 1}}</div>
     {{end}}
     <div class="stack stack-sm">
       <div class="list-item-title">{{$p.Name}}</div>
       <div class="list-item-meta">{{$p.TrackCount}} tracks</div>
     </div>
-    <button type="submit" class="btn btn-primary btn-sm">Import to YouTube</button>
+    <button type="submit" class="btn btn-primary btn-sm push">Export to YouTube</button>
   </form>
   {{end}}
 </div>

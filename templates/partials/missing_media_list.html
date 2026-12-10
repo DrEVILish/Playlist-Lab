@@ -51,8 +51,8 @@
   </tbody>
 </table>
 </div>
-<div class="toolbar">
-  <span>Selected</span>
+<div class="toolbar" role="toolbar" aria-label="Selected missing items" data-bulk-bar hidden>
+  <strong data-bulk-count aria-live="polite">Selected</strong>
   <button type="button" class="btn btn-secondary btn-sm" hx-post="/collections/missing/bulk-remove?collectionId={{$collectionID}}" hx-include="closest .bulk-select-scope" hx-target="#missing-row-{{$collectionID}}-content" hx-swap="innerHTML" hx-confirm="Dismiss the selected missing item(s)?">Dismiss Selected</button>
 </div>
 </div>

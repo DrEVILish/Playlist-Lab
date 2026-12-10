@@ -14,7 +14,7 @@
           {{range .Results}}
           <li>
             <label>
-              <input type="checkbox" name="trackId" value="{{.RatingKey}}">
+              <input class="checkbox" type="checkbox" name="trackId" value="{{.RatingKey}}">
               {{.Title}} &mdash; {{.Artist}}{{if .Album}} ({{.Album}}){{end}}
             </label>
           </li>

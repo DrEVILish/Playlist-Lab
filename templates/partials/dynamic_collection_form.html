@@ -10,7 +10,7 @@
      collection_form.html's builderType already documents). */}}
 {{define "partials/dynamic_collection_form.html"}}
 <div class="modal-overlay">
-  <div class="modal modal-lg">
+  <div class="modal modal-lg" role="dialog" aria-modal="true">
     <div class="modal-header">
       <h2>{{if .Set}}Edit Dynamic Collection Set{{else}}New Dynamic Collection Set{{end}}</h2>
       <button type="button" class="btn-close" onclick="closeTopModal()" aria-label="Close"></button>
@@ -117,10 +117,10 @@
         <div class="field-group">
           <h3 class="field-group-title">Danger Zone</h3>
           <label class="check">
-            <input type="checkbox" name="deleteInPlex" value="true">
+            <input class="checkbox" type="checkbox" name="deleteInPlex" value="true">
             Also delete every generated collection from Plex itself
           </label>
-          <button type="button" class="btn btn-secondary btn-sm status status-error"
+          <button type="button" class="btn btn-danger btn-sm"
             hx-delete="/dynamic-collections/{{.Set.ID}}" hx-include="closest .field-group"
             hx-target="#dynamic-collections-list" hx-swap="innerHTML"
             hx-confirm="Delete this set and every collection it generated?"

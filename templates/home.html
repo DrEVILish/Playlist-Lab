@@ -32,11 +32,11 @@
   <div class="toolbar is-plain">
     <nav class="segmented" aria-label="Quick filters">
       <a class="segmented-item{{if not (or .Filter.Attention .Filter.Schedule)}} is-active{{end}}" href="{{.Query.Without "fAttention" "fSchedule"}}">All</a>
-      <a class="segmented-item{{if .Filter.Attention}} is-active{{end}}" href="{{.Query.With "fAttention" "1"}}" title="Has missing tracks, or its last refresh failed">Needs attention{{with .TotalAttention}} <span class="badge badge-warning">{{.}}</span>{{end}}</a>
-      <a class="segmented-item{{if eq .Filter.Schedule "on"}} is-active{{end}}" href="{{.Query.With "fSchedule" "on"}}">Scheduled</a>
+      <a class="segmented-item{{if .Filter.Attention}} is-active{{end}}" href="{{.Query.WithOnly "fAttention" "1" "fSchedule"}}" title="Has missing tracks, or its last refresh failed">Needs attention{{with .TotalAttention}} <span class="badge badge-warning">{{.}}</span>{{end}}</a>
+      <a class="segmented-item{{if eq .Filter.Schedule "on"}} is-active{{end}}" href="{{.Query.WithOnly "fSchedule" "on" "fAttention"}}">Scheduled</a>
     </nav>
     <form method="get" action="/" role="search" class="cluster cluster-sm push">
-      {{range $k, $v := .Query}}{{if and (ne $k "q") (ne $k "sort") (ne $k "dir")}}<input type="hidden" name="{{$k}}" value="{{index $v 0}}">{{end}}{{end}}
+      {{range $k, $v := .Query}}{{if and (ne $k "q") (ne $k "sort")}}<input type="hidden" name="{{$k}}" value="{{index $v 0}}">{{end}}{{end}}
       <select name="sort" aria-label="Sort playlists by" class="select select-sm is-auto" onchange="this.form.submit()">
         <option value="name"{{if or (eq .Sort "") (eq .Sort "name")}} selected{{end}}>Sort: Name</option>
         <option value="tracks"{{if eq .Sort "tracks"}} selected{{end}}>Sort: Tracks</option>
@@ -83,14 +83,14 @@
   <!-- Row checkboxes, the bulk bar, and the table share one <form> so a
        native submit carries every checked "id" along. The column filter
        forms live outside it (below): a form can't nest in a form. -->
-  <form method="post" action="/playlists/bulk-delete" class="stack bulk-select-scope">
+  <form method="post" class="stack bulk-select-scope">
     <!-- .bulk-bar before the table shows itself while a row is checked. -->
     <div class="bulk-bar" role="toolbar" aria-label="Selected playlists">
       <span class="bulk-bar-count" data-bulk-count aria-live="polite">Selected</span>
       <button type="submit" formaction="/backup/export" formmethod="get" class="btn btn-secondary btn-sm">Save backup</button>
       <button type="submit" formaction="/playlists/export" formmethod="get" class="btn btn-secondary btn-sm">Save CSV</button>
       <span class="cluster cluster-sm">
-        <input type="text" name="targetName" class="input input-sm is-auto" placeholder="Name for merged playlist" aria-label="Name for the merged playlist">
+        <input type="text" name="targetName" class="input input-sm is-auto" placeholder="Name for merged playlist" aria-label="Name for the merged playlist" onkeydown="if(event.key==='Enter'){event.preventDefault();this.nextElementSibling.click();}">
         <button type="button" class="btn btn-secondary btn-sm" hx-post="/playlists/merge" hx-include="closest form" hx-swap="none" title="Combine the selected playlists' tracks into one new playlist">Merge</button>
       </span>
       <button type="button" class="btn btn-danger btn-sm" hx-post="/playlists/bulk-delete" hx-include="closest form" hx-swap="none" hx-confirm="Delete the selected playlists from Plex? This can't be undone.">Delete</button>
@@ -152,9 +152,9 @@
         <!-- Row click expands the inline read-only track preview below
              (isRowActionTarget, data-table.js, lets clicks on real controls
              pass through). Right-click opens the row's "⋯" menu. -->
-        <tr data-row-menu data-plex-id="{{.PlexID}}" tabindex="0"
-            hx-on:click="if(!isRowActionTarget(event)) toggleRowPreview(this.dataset.plexId, '/playlists/' + encodeURIComponent(this.dataset.plexId) + '/preview')"
-            hx-on:keydown="if(event.key==='Enter'&&!isRowActionTarget(event)) toggleRowPreview(this.dataset.plexId, '/playlists/' + encodeURIComponent(this.dataset.plexId) + '/preview')">
+        <tr data-row-menu data-plex-id="{{.PlexID}}" tabindex="0" aria-expanded="false"
+            hx-on:click="if(!isRowActionTarget(event)) toggleRowPreview(this.dataset.plexId, '/playlists/' + encodeURIComponent(this.dataset.plexId) + '/preview', this)"
+            hx-on:keydown="if((event.key==='Enter'||event.key===' ')&&!isRowActionTarget(event)){event.preventDefault(); toggleRowPreview(this.dataset.plexId, '/playlists/' + encodeURIComponent(this.dataset.plexId) + '/preview', this);}">
           <td><input type="checkbox" name="id" value="{{.PlexID}}" class="checkbox row-select" aria-label="Select {{.Name}}"></td>
           <td data-label="Playlist">
             <span class="row is-gap-s is-items-center">
@@ -172,7 +172,7 @@
           <td data-label="Missing">
             <!-- Expands an inline row (below) with just this playlist's missing
                  tracks (GET /missing/list?playlistId=). -->
-            {{if .MissingCount}}<button type="button" class="badge badge-button badge-warning mono" aria-expanded="false" aria-controls="missing-row-{{.DBID}}" title="Show the missing tracks" hx-get="/missing/list?playlistId={{.DBID}}" hx-target="#missing-row-{{.DBID}}-content" hx-swap="innerHTML" hx-on:click="var r=document.getElementById('missing-row-{{.DBID}}'); r.hidden=!r.hidden; this.setAttribute('aria-expanded', !r.hidden)">{{.MissingCount}} &#9662;</button>
+            {{if .MissingCount}}<button type="button" class="badge badge-button badge-warning mono" aria-expanded="false" aria-controls="missing-row-{{.DBID}}" title="Show the missing tracks" onclick="var r=document.getElementById('missing-row-{{.DBID}}'); var opening=r.hidden; r.hidden=!opening; this.setAttribute('aria-expanded', opening); var c=document.getElementById('missing-row-{{.DBID}}-content'); if(opening && c && !c.dataset.loaded){ c.dataset.loaded='1'; c.innerHTML='<p class=&quot;text-muted&quot;><span class=&quot;spinner&quot; aria-hidden=&quot;true&quot;></span> Loading\u2026</p>'; htmx.ajax('GET', '/missing/list?playlistId={{.DBID}}', {target:c, swap:'innerHTML'}); }">{{.MissingCount}} &#9662;</button>
             {{else if .DBID}}<span class="mono text-muted">0</span>{{else}}<span class="text-muted">&mdash;</span>{{end}}
           </td>
           <td data-label="Schedule">

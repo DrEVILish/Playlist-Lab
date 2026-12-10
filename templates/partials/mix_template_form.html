@@ -15,7 +15,7 @@
       hx-on::after:request="if(event.detail.ctx.response.status<400)closeTopModal()">
       <div class="modal-header">
         <h2>Edit Template: {{.Template.Name}}</h2>
-        <button type="button" class="btn-close" title="Close (Esc)"
+        <button type="button" class="btn-close" aria-label="Close" title="Close (Esc)"
           onclick="closeTopModal()"></button>
       </div>
 
@@ -34,7 +34,7 @@
           <h3>Mix Configuration</h3>
 
           <div class="field">
-            <label class="label" for="track-count">Number of Tracks: {{.Template.TrackCount}}</label>
+            <label class="label" for="track-count">Number of Tracks</label>
             <div class="row is-items-center">
               <input id="track-count" class="slider" type="range" name="trackCount" min="10" max="200" step="10" value="{{.Template.TrackCount}}">
               <output class="readout readout-sm" for="track-count">{{.Template.TrackCount}}</output>
@@ -118,8 +118,8 @@
       </div>
 
       <div class="modal-footer">
-        <button type="submit" class="btn btn-primary btn-sm">Save Changes</button>
         <button type="button" class="btn btn-secondary btn-sm" onclick="closeTopModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary btn-sm">Save Changes</button>
       </div>
     </form>
   </div>

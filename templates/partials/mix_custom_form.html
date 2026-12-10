@@ -13,7 +13,7 @@
      separate feature owned by another page - not wired into generation). */}}
 {{define "partials/mix_custom_form.html"}}
 <div class="modal-overlay">
-  <div class="modal modal-lg">
+  <div class="modal modal-lg" role="dialog" aria-modal="true">
     <div class="modal-header">
       <h2>Create Custom Mix</h2>
       <button type="button" class="btn-close" onclick="closeTopModal()" aria-label="Close"></button>
@@ -102,14 +102,14 @@
             </div>
             <div class="field">
               <label class="check">
-                <input type="checkbox" name="popularTracksOnly" value="true">
+                <input class="checkbox" type="checkbox" name="popularTracksOnly" value="true">
                 <span>Only include popular tracks</span>
               </label>
               <p class="field-hint">Uses external popularity data (Last.fm, MusicBrainz) to select only the most popular tracks from each artist.</p>
             </div>
             <div class="field">
               <label class="check">
-                <input type="checkbox" name="popularArtistsOnly" value="true">
+                <input class="checkbox" type="checkbox" name="popularArtistsOnly" value="true">
                 <span>Only include popular artists</span>
               </label>
               <p class="field-hint">Filters to only include tracks from well-known artists based on Last.fm popularity data.</p>
@@ -145,8 +145,8 @@
       </div>
 
       <div class="modal-footer">
-        <button type="submit" class="btn btn-primary btn-sm">Generate Mix</button>
         <button type="button" class="btn btn-secondary btn-sm" onclick="closeTopModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary btn-sm">Generate Mix</button>
       </div>
     </form>
   </div>
