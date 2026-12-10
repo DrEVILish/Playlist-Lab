@@ -293,12 +293,40 @@ func TestUIContract_NavBadgeAndNotificationsLayout(t *testing.T) {
 	}
 	layout := string(layoutBytes)
 
-	if strings.Contains(layout, `class="btn btn-ghost btn-icon btn-sm" id="notification-bell"`) {
-		t.Errorf("notification-bell must not use .btn-icon while holding a badge/spinner")
+	hasClass := func(tag, cls string) bool {
+		m := regexp.MustCompile(`class="([^"]*)"`).FindStringSubmatch(tag)
+		if len(m) < 2 {
+			return false
+		}
+		for _, tok := range strings.Fields(m[1]) {
+			if tok == cls {
+				return true
+			}
+		}
+		return false
 	}
-	if !strings.Contains(layout, `class="popover notifications" popover id="notification-panel"`) {
-		t.Errorf("notification-panel must include .notifications class for 24rem popover width")
+
+	bellTag := regexp.MustCompile(`<button\b[^>]*\bid="notification-bell"[^>]*>`).FindString(layout)
+	if bellTag == "" {
+		t.Fatalf("layout.html missing #notification-bell button")
 	}
+	if hasClass(bellTag, "btn-icon") {
+		t.Errorf("notification-bell must not use .btn-icon while holding a badge/spinner: %s", bellTag)
+	}
+
+	panelTag := regexp.MustCompile(`<div\b[^>]*\bid="notification-panel"[^>]*>`).FindString(layout)
+	if panelTag == "" {
+		t.Fatalf("layout.html missing #notification-panel")
+	}
+	if !hasClass(panelTag, "popover") || !hasClass(panelTag, "notifications") {
+		t.Errorf("notification-panel must include .popover and .notifications classes: %s", panelTag)
+	}
+
+	innerNotifTag := regexp.MustCompile(`<div\b[^>]*\bid="notifications"[^>]*>`).FindString(layout)
+	if innerNotifTag == "" || !hasClass(innerNotifTag, "notifications") {
+		t.Errorf("#notifications must carry .notifications so .notifications > .list matches: %s", innerNotifTag)
+	}
+
 	if !strings.Contains(layout, `nav-item is-gap-`) {
 		t.Errorf("nav-item with Missing badge must include an is-gap-* class so flex does not collapse the space")
 	}
