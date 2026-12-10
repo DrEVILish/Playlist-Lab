@@ -401,8 +401,8 @@
         if (tab.scrollIntoView && bar.getAttribute('aria-orientation') !== 'vertical') {
           tab.scrollIntoView({ inline: 'nearest', block: 'nearest' });
         }
-        // tabshown lets a panel's lazy content load on first show
-        // (hx-trigger="tabshown from:closest [data-tab-panel]").
+        // tabshown notifies any listener when a tab panel becomes visible.
+        // Lazy HTMX panels use hx-trigger="revealed once" instead.
         Array.prototype.forEach.call(panel.parentElement.children, function (p) {
           if (!p.hasAttribute('data-tab-panel')) return;
           var on = p === panel;
