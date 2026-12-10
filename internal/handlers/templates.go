@@ -181,6 +181,9 @@ var tmplFuncs = template.FuncMap{
 		seconds := ms / 1000
 		return fmt.Sprintf("%d:%02d", seconds/60, seconds%60)
 	},
+	"formatSeconds": func(sec int) string {
+		return fmt.Sprintf("%d:%02d", sec/60, sec%60)
+	},
 	// relativeUnix backs "Date Added"/"Last Run": a coarse
 	// relative string ("2 days ago"), with the exact timestamp left for the
 	// caller to put in a title="" tooltip via dateFromUnix. Day/month/year
@@ -321,6 +324,7 @@ func LoadTemplates(fsys fs.FS) (*Templates, error) {
 var pageTitles = map[string]string{
 	"backup_restore":      "Backup & Restore",
 	"cross_import":        "Export to YouTube",
+	"downloads":           "Downloads",
 	"dynamic_collections": "Dynamic Collections",
 	"home":                "Playlists",
 	"import":              "Import a Playlist",
@@ -519,6 +523,8 @@ func navSection(path string) string {
 		return "playlists"
 	case strings.HasPrefix(path, "/missing"):
 		return "missing"
+	case strings.HasPrefix(path, "/downloads"):
+		return "downloads"
 	case strings.HasPrefix(path, "/import"):
 		return "import"
 	case strings.HasPrefix(path, "/mix"):

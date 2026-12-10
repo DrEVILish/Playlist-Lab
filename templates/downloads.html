@@ -1,0 +1,61 @@
+{{define "content"}}
+<div class="stack">
+  <header class="page-heading">
+    <div class="page-heading-main">
+      <h1>Downloads</h1>
+      <p class="text-muted">Search Deezer or paste a Deezer track/album link to download directly into your library{{with .BitrateLabel}} <span class="badge">{{.}}</span>{{end}}.</p>
+    </div>
+    {{if .IsAdmin}}
+    <div class="page-heading-actions">
+      <a class="btn btn-secondary btn-sm" href="/settings#admin-deemix">Deemix settings</a>
+    </div>
+    {{end}}
+  </header>
+
+  {{if not .DeemixReady}}
+  <div class="alert alert-warning">
+    Deemix is not configured yet.{{if .IsAdmin}} Add a Deezer ARL token in <a href="/settings#admin-deemix">Settings &rarr; Deemix</a> to enable downloads.{{else}} Ask an admin to configure the Deezer ARL token in Settings.{{end}}
+  </div>
+  {{end}}
+
+  <form class="panel stack" hx-post="/downloads/queue" hx-target="#downloads-queue" hx-swap="innerHTML"
+    hx-on::after:request="if(event.detail.ctx && event.detail.ctx.response && event.detail.ctx.response.status < 400) this.reset()">
+    <div class="panel-header">Paste a Deezer link</div>
+    <div class="field">
+      <label class="label" for="download-url">Track or album URL</label>
+      <div class="input-group">
+        <input id="download-url" class="input" type="url" name="url" placeholder="https://www.deezer.com/track/… or https://www.deezer.com/album/…" required{{if not .DeemixReady}} disabled{{end}}>
+        <button type="submit" class="btn btn-primary btn-sm" hx-disabled-elt="this"{{if not .DeemixReady}} disabled{{end}}>Download</button>
+      </div>
+      <p class="field-hint">Downloads save to your configured Deemix folder and trigger a Plex library scan automatically.</p>
+    </div>
+  </form>
+
+  <section class="panel stack">
+    <div class="panel-header">Search Deezer</div>
+    <form class="stack stack-sm" hx-get="/downloads/search" hx-target="#downloads-results" hx-swap="innerHTML"
+      hx-trigger="submit, change from:#downloads-search-type, input changed delay:350ms from:#downloads-search-input, search from:#downloads-search-input">
+      <div class="row is-wrap is-items-center">
+        <div class="input-group" style="flex: 1 1 18rem">
+          <input id="downloads-search-input" class="input" type="search" name="q" placeholder="Search tracks, artists, or albums…" aria-label="Search Deezer">
+          <button type="submit" class="btn btn-secondary btn-sm">Search</button>
+        </div>
+        <select id="downloads-search-type" name="type" class="select is-auto" aria-label="Search type">
+          <option value="track" selected>Tracks</option>
+          <option value="album">Albums</option>
+        </select>
+      </div>
+    </form>
+    <div id="downloads-results">
+      <p class="text-muted">Type a song, artist, or album name above to search Deezer.</p>
+    </div>
+  </section>
+
+  <section class="panel stack">
+    <div class="panel-header">Download queue</div>
+    <div id="downloads-queue" class="stack stack-sm" hx-get="/downloads/queue" hx-trigger="load" hx-swap="innerHTML">
+      <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading queue&hellip;</p>
+    </div>
+  </section>
+</div>
+{{end}}

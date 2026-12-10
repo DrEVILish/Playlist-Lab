@@ -1,0 +1,31 @@
+{{define "partials/downloads_queue.html"}}
+{{if .HasActive}}<div hx-get="/downloads/queue" hx-trigger="every 2s" hx-target="#downloads-queue" hx-swap="innerHTML"></div>{{end}}
+{{if .Notice}}<div class="alert alert-success">{{.Notice}}</div>{{end}}
+{{if .Error}}<div class="alert alert-danger">{{.Error}}</div>{{end}}
+{{if not .Items}}
+<div class="empty-state">
+  <span class="empty-state-title">Queue is empty</span>
+  <span class="empty-state-text">Tracks and albums you download appear here with live progress.</span>
+</div>
+{{else}}
+<div class="list">
+  {{range .Items}}
+  <div class="list-item stack stack-sm">
+    <div class="row is-items-center is-justify-between is-wrap">
+      <div class="stack stack-sm">
+        <div class="list-item-title">{{if .Item.Artist}}{{.Item.Artist}} &mdash; {{end}}{{.Item.Title}}</div>
+        {{if .Error}}<div class="status status-error">{{.Error}}</div>{{end}}
+      </div>
+      <div class="cluster cluster-sm">
+        {{if gt .Item.Size 1}}<span class="mono text-muted">{{.Item.Downloaded}} / {{.Item.Size}}</span>{{end}}
+        <span class="badge{{if eq .Item.Status "completed"}} badge-success{{else if or (eq .Item.Status "failed") (eq .Item.Status "withErrors")}} badge-danger{{else}} badge-accent{{end}}">{{.Item.Status}}</span>
+      </div>
+    </div>
+    {{if .Active}}
+    <progress class="progress" max="100" value="{{.Item.Progress}}">{{.Item.Progress}}%</progress>
+    {{end}}
+  </div>
+  {{end}}
+</div>
+{{end}}
+{{end}}

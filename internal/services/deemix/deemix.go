@@ -38,16 +38,38 @@ type Config struct {
 }
 
 type SearchResult struct {
-	ID     int    `json:"id"`
-	Title  string `json:"title"`
-	Link   string `json:"link"`
-	Artist struct {
+	ID       int    `json:"id"`
+	Title    string `json:"title"`
+	Link     string `json:"link"`
+	Duration int    `json:"duration"`
+	Artist   struct {
 		Name string `json:"name"`
 	} `json:"artist"`
 	Album struct {
-		Title string `json:"title"`
-		ID    int    `json:"id"`
+		Title      string `json:"title"`
+		ID         int    `json:"id"`
+		CoverSmall string `json:"cover_small"`
 	} `json:"album"`
+}
+
+type AlbumSearchResult struct {
+	ID         int    `json:"id"`
+	Title      string `json:"title"`
+	Link       string `json:"link"`
+	CoverSmall string `json:"cover_small"`
+	NbTracks   int    `json:"nb_tracks"`
+	RecordType string `json:"record_type"`
+	Artist     struct {
+		Name string `json:"name"`
+	} `json:"artist"`
+}
+
+// QueueEntry is a snapshot of one item in the in-memory download queue.
+type QueueEntry struct {
+	UUID   string
+	Item   QueueItem
+	Active bool
+	Error  string
 }
 
 type queueError struct {
@@ -250,6 +272,46 @@ func (s *Service) SearchTrack(term string) ([]SearchResult, error) {
 		return nil, err
 	}
 	return data.Data, nil
+}
+
+// SearchAlbum searches Deezer's public album-search API for "term".
+func (s *Service) SearchAlbum(term string) ([]AlbumSearchResult, error) {
+	if s.Settings().LogSearched {
+		slog.Debug("[Deemix] searching albums", "component", "deemix", "term", term)
+	}
+	q := url.Values{}
+	q.Set("q", term)
+	q.Set("index", "0")
+	q.Set("limit", "12")
+
+	var data struct {
+		Data []AlbumSearchResult `json:"data"`
+	}
+	if err := publicAPIGet("https://api.deezer.com/search/album?"+q.Encode(), &data); err != nil {
+		return nil, err
+	}
+	return data.Data, nil
+}
+
+// ListQueue returns a snapshot of the in-memory download queue with active
+// downloads listed before completed/failed ones.
+func (s *Service) ListQueue() []QueueEntry {
+	s.queueMu.Lock()
+	defer s.queueMu.Unlock()
+	active := make([]QueueEntry, 0, len(s.queue))
+	finished := make([]QueueEntry, 0, len(s.queue))
+	for uuid, item := range s.queue {
+		entry := QueueEntry{UUID: uuid, Item: item, Active: item.active()}
+		if len(item.Errors) > 0 {
+			entry.Error = item.Errors[0].Message
+		}
+		if entry.Active {
+			active = append(active, entry)
+		} else {
+			finished = append(finished, entry)
+		}
+	}
+	return append(active, finished...)
 }
 
 // ScoredMatch is one FindBestMatches result: the raw hit plus the score it

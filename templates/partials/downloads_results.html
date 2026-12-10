@@ -1,0 +1,61 @@
+{{define "partials/downloads_results.html"}}
+{{if .Error}}
+<div class="alert alert-danger">{{.Error}}</div>
+{{else if not .Query}}
+<p class="text-muted">Type a song, artist, or album name above to search Deezer.</p>
+{{else if eq .Kind "album"}}
+  {{if not .Albums}}
+  <div class="empty-state"><span class="empty-state-title">No albums found</span><span class="empty-state-text">Try a different artist or album title.</span></div>
+  {{else}}
+  <div class="list">
+    {{range .Albums}}
+    <div class="list-item row is-items-center is-justify-between is-wrap">
+      <div class="row is-items-center is-gap-s">
+        {{if .CoverSmall}}<img src="{{.CoverSmall}}" alt="" class="avatar avatar-sm" loading="lazy">{{end}}
+        <div class="stack stack-sm">
+          <div class="list-item-title">{{.Title}}</div>
+          <div class="list-item-meta">{{.Artist.Name}} &middot; {{.NbTracks}} track{{if ne .NbTracks 1}}s{{end}}{{with .RecordType}} &middot; {{.}}{{end}}</div>
+        </div>
+      </div>
+      <div class="cluster cluster-sm">
+        <button type="button" class="btn btn-primary btn-sm"
+          hx-post="/downloads/queue"
+          hx-vals='{"url":"https://www.deezer.com/album/{{.ID}}"}'
+          hx-target="#downloads-queue" hx-swap="innerHTML" hx-disabled-elt="this"{{if not $.DeemixReady}} disabled{{end}}>Download album</button>
+      </div>
+    </div>
+    {{end}}
+  </div>
+  {{end}}
+{{else}}
+  {{if not .Tracks}}
+  <div class="empty-state"><span class="empty-state-title">No tracks found</span><span class="empty-state-text">Try a different track or artist name.</span></div>
+  {{else}}
+  <div class="list">
+    {{range .Tracks}}
+    <div class="list-item row is-items-center is-justify-between is-wrap">
+      <div class="row is-items-center is-gap-s">
+        {{if .Album.CoverSmall}}<img src="{{.Album.CoverSmall}}" alt="" class="avatar avatar-sm" loading="lazy">{{end}}
+        <div class="stack stack-sm">
+          <div class="list-item-title">{{.Title}}</div>
+          <div class="list-item-meta">{{.Artist.Name}}{{if .Album.Title}} &middot; {{.Album.Title}}{{end}}{{if gt .Duration 0}} &middot; {{formatSeconds .Duration}}{{end}}</div>
+        </div>
+      </div>
+      <div class="cluster cluster-sm">
+        <button type="button" class="btn btn-primary btn-sm"
+          hx-post="/downloads/queue"
+          hx-vals='{"url":"https://www.deezer.com/track/{{.ID}}"}'
+          hx-target="#downloads-queue" hx-swap="innerHTML" hx-disabled-elt="this"{{if not $.DeemixReady}} disabled{{end}}>Download track</button>
+        {{if gt .Album.ID 0}}
+        <button type="button" class="btn btn-secondary btn-sm"
+          hx-post="/downloads/queue"
+          hx-vals='{"url":"https://www.deezer.com/album/{{.Album.ID}}","fallbackUrl":"https://www.deezer.com/track/{{.ID}}"}'
+          hx-target="#downloads-queue" hx-swap="innerHTML" hx-disabled-elt="this"{{if not $.DeemixReady}} disabled{{end}}>Download album</button>
+        {{end}}
+      </div>
+    </div>
+    {{end}}
+  </div>
+  {{end}}
+{{end}}
+{{end}}

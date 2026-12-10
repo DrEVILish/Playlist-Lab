@@ -324,6 +324,9 @@ func main() {
 	handlers.RegisterDynamicCollections(r, mw, &handlers.DynamicCollectionsHandler{
 		DB: sqlDB, PlexAuth: plexClient, Tmpl: tmpl, Notifications: notificationStore, Queue: actionQueue,
 	})
+	handlers.RegisterDownloads(r, mw, &handlers.DownloadsHandler{
+		DB: sqlDB, PlexAuth: plexClient, Tmpl: tmpl, Notifications: notificationStore, Deemix: deemixService,
+	})
 
 	deemixService.ResumeDownloads()
 	if cfg.EnableDeemixArlCheck && (cfg.IsProduction() || cfg.EnableJobs) {

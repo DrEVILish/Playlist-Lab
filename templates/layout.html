@@ -142,6 +142,7 @@
       <nav class="nav" aria-label="Main">
         <a class="nav-item{{if eq .Section "playlists"}} is-active{{end}}" href="/"{{if eq .Path "/"}} aria-current="page"{{end}}>Playlists</a>
         <a class="nav-item{{if eq .Section "missing"}} is-active{{end}}" href="/missing"{{if eq .Path "/missing"}} aria-current="page"{{end}}>Missing{{with .NavMissingCount}} <span class="badge badge-warning">{{.}}</span>{{end}}</a>
+        <a class="nav-item{{if eq .Section "downloads"}} is-active{{end}}" href="/downloads"{{if eq .Path "/downloads"}} aria-current="page"{{end}}>Downloads</a>
         <a class="nav-item{{if eq .Section "import"}} is-active{{end}}" href="/import"{{if eq .Path "/import"}} aria-current="page"{{end}}>Import</a>
         <a class="nav-item{{if eq .Section "mixes"}} is-active{{end}}" href="/mixes"{{if eq .Path "/mixes"}} aria-current="page"{{end}}>Mixes</a>
         <!-- Collections is gated to the real Plex server owner

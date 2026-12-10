@@ -173,6 +173,7 @@ func TestUIContract_SettingsAndCorePagesLoad(t *testing.T) {
 	RegisterMixTemplates(r, mw, &MixTemplatesHandler{DB: sqlDB, PlexAuth: plexAuth, Tmpl: tmpl, Notifications: store, Queue: queue, Mixes: mixes.New()})
 	RegisterCollections(r, mw, &CollectionsHandler{DB: sqlDB, PlexAuth: plexAuth, Tmpl: tmpl, Notifications: store, Queue: queue})
 	RegisterDynamicCollections(r, mw, &DynamicCollectionsHandler{DB: sqlDB, PlexAuth: plexAuth, Tmpl: tmpl, Notifications: store, Queue: queue})
+	RegisterDownloads(r, mw, &DownloadsHandler{DB: sqlDB, PlexAuth: plexAuth, Tmpl: tmpl, Notifications: store, Deemix: deemixSvc})
 	RegisterCrossImport(r, mw, &CrossImportHandler{DB: sqlDB, Registry: reg, Tmpl: tmpl, Notifications: store, Queue: queue})
 	RegisterSettings(r, mw, &SettingsHandler{DB: sqlDB, PlexAuth: plexAuth, Tmpl: tmpl, Store: sessStore, Notifications: store})
 	RegisterServers(r, mw, &ServersHandler{DB: sqlDB, Plex: plexAuth, Tmpl: tmpl})
@@ -208,6 +209,9 @@ func TestUIContract_SettingsAndCorePagesLoad(t *testing.T) {
 		"/",
 		"/missing",
 		"/missing/list",
+		"/downloads",
+		"/downloads/queue",
+		"/downloads/search",
 		"/import",
 		"/mixes",
 		"/mix-templates",
