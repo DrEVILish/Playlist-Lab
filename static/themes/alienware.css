@@ -8,6 +8,12 @@
   box-sizing: border-box;
 }
 
+:root {
+  /* Allow smooth CSS transitions to/from intrinsic keywords like height: auto
+     (e.g. <details> accordions, spoilers, collapsible panels) with zero JS. */
+  interpolate-size: allow-keywords;
+}
+
 html, body {
   margin: 0;
   padding: 0;
@@ -15,6 +21,14 @@ html, body {
 
 h1, h2, h3, h4, h5, h6, p, figure, blockquote {
   margin: 0;
+}
+
+h1, h2, h3, h4 {
+  text-wrap: balance;
+}
+
+p, li, dd {
+  text-wrap: pretty;
 }
 
 img, svg, video {
@@ -749,7 +763,7 @@ button.switch:disabled { opacity: 0.5; cursor: var(--cursor-not-allowed, not-all
   text-transform: inherit;
   text-shadow: inherit;
 }
-.modal-footer { margin-block-start: 1.5rem; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem; }
+.modal-footer { margin-block-start: var(--modal-footer-margin, var(--surface-pad, var(--space-l))); display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem; }
 
 /* Native top-layer bridge: <dialog class="modal"> and
    <div class="modal" popover> get the same panel styling from the rule
@@ -1576,6 +1590,8 @@ html.is-dragging-value, html.is-dragging-value * { cursor: var(--cursor-resize-y
    every other stateful component here. */
 .segmented {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-inline-size: 100%;
   padding: var(--segmented-padding, 0.2rem);
   background: var(--segmented-bg, var(--surface-2));
   border: var(--segmented-border-width, 1px) solid var(--segmented-border, var(--border));
@@ -1590,6 +1606,7 @@ html.is-dragging-value, html.is-dragging-value * { cursor: var(--cursor-resize-y
   color: var(--segmented-item-fg, var(--muted));
   font: inherit;
   font-size: 0.85em;
+  white-space: nowrap;
   transition: background 0.15s ease, color 0.15s ease;
 }
 @media (hover: hover) {
@@ -1787,8 +1804,10 @@ html.is-dragging-value, html.is-dragging-value * { cursor: var(--cursor-resize-y
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem;
+  margin-block-end: var(--tabs-margin-end, var(--space-s));
   border-bottom: 1px solid var(--border);
 }
+.tabset > .tabs { margin-block-end: 0; }
 /* Touch tiers: tabs scroll sideways in one row instead of wrapping onto a
    second line (a wrapped tab row reads as two rows of tabs). Inside the
    scroller the focus ring is drawn inset so it isn't clipped. */
@@ -2300,6 +2319,7 @@ meter.meter:-moz-meter-sub-sub-optimum::-moz-meter-bar { background: var(--meter
   width: var(--drawer-width, min(24rem, 92vw));
   max-width: 100%;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   background: var(--drawer-bg, var(--surface));
   color: var(--on-surface);
   border-inline-start: var(--drawer-border-width, 1px) solid var(--drawer-border, var(--border));
@@ -2341,7 +2361,7 @@ html[dir="rtl"] .drawer.is-start { transform: translateX(105%); }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0.75em 0.25em;
+  padding: 0.75em 0.5em;
   color: var(--text);
   font-weight: 600;
   list-style: none;
@@ -2353,7 +2373,27 @@ html[dir="rtl"] .drawer.is-start { transform: translateX(105%); }
   transition: transform 0.15s ease;
 }
 .accordion-item[open] > .accordion-trigger::after { transform: rotate(45deg); }
-.accordion-panel { padding: 0 0.25em 1em; color: var(--accordion-panel-fg, var(--text)); }
+.accordion-panel { padding: 0.5em 0.5em 1em; color: var(--accordion-panel-fg, var(--text)); }
+@media (prefers-reduced-motion: no-preference) {
+  .accordion-item::details-content {
+    block-size: 0;
+    overflow: clip;
+    transition: block-size 0.2s ease, content-visibility 0.2s ease allow-discrete;
+  }
+  .accordion-item[open]::details-content {
+    block-size: auto;
+  }
+}
+
+  :root[data-motion="always"] .accordion-item::details-content {
+    block-size: 0;
+    overflow: clip;
+    transition: block-size 0.2s ease, content-visibility 0.2s ease allow-discrete;
+  }
+  :root[data-motion="always"] .accordion-item[open]::details-content {
+    block-size: auto;
+  }
+
 
 /* .list — a bordered stack of rows (queues, menus, activity): the
    thing between a table (columns) and a menu (overlay). Items can be
@@ -3004,19 +3044,20 @@ html[data-motion="reduced"] * {
   gap: var(--grid-gap, calc(1rem * var(--density)));
   align-items: start;
 }
-.stack-sm { --stack-gap: calc(0.5rem * var(--density)); }
-.stack-lg { --stack-gap: calc(2rem * var(--density)); }
-.cluster-sm { --cluster-gap: calc(0.3rem * var(--density)); }
-.cluster-lg { --cluster-gap: calc(1.2rem * var(--density)); }
+.stack-sm { gap: calc(0.5rem * var(--density)); }
+.stack-lg { gap: calc(2rem * var(--density)); }
+.cluster-sm { gap: calc(0.3rem * var(--density)); }
+.cluster-lg { gap: calc(1.2rem * var(--density)); }
 .grid-sm { --grid-min: 11rem; }
 .grid-lg { --grid-min: 22rem; }
 /* .is-fill keeps empty tracks, so a lone card stays one column wide (galleries);
    the default auto-fit stretches it (dashboards). Gap: .grid-gap-sm / -lg. */
 .grid.is-fill { --grid-repeat: auto-fill; }
-.grid-gap-sm { --grid-gap: calc(0.5rem * var(--density)); }
-.grid-gap-lg { --grid-gap: calc(2rem * var(--density)); }
-/* Children of a stack/cluster/grid own no margins of their own. */
-:is(.stack, .cluster, .grid) > * { margin-block: 0; }
+.grid-gap-sm { gap: calc(0.5rem * var(--density)); }
+.grid-gap-lg { gap: calc(2rem * var(--density)); }
+/* Children of a stack/cluster/grid own no margins of their own, except
+   structural headers/footers/dividers whose own margins must survive. */
+:where(.stack, .cluster, .grid) > :not(.panel-header, .modal-header, .modal-footer, .divider) { margin-block: 0; }
 /* Inline-sized components keep their own width in a stack instead of
    stretching across it. */
 .stack > :is(.segmented, .btn, .badge, .anchor, .readout,
@@ -3335,7 +3376,7 @@ pre code { padding: 0; background: none; border-radius: 0; }
    (sticky) or the viewport (fixed). Fixed bars cover content; pad the page
    by their height. */
 .sticky-top { position: sticky; inset-block-start: 0; z-index: var(--z-sticky); }
-.sticky-bottom { position: sticky; inset-block-end: 0; z-index: var(--z-sticky); }
+.sticky-bottom { position: sticky; inset-block-end: 0; z-index: var(--z-sticky); padding-block-end: env(safe-area-inset-bottom, 0px); }
 .fixed-top { position: fixed; inset: 0 0 auto; z-index: var(--z-sticky); }
 .fixed-bottom { position: fixed; inset: auto 0 0; z-index: var(--z-sticky); }
 
@@ -4057,8 +4098,15 @@ input[type="color"] { min-block-size: var(--tap-min); min-inline-size: var(--tap
 
 /* A scroll region with a height cap, as an inline API like --columns:
    <div class="scroll" style="--scroll-max: 12rem">. */
-.scroll { max-block-size: var(--scroll-max, none); }
+.scroll { max-block-size: var(--scroll-max, none); scrollbar-gutter: stable; }
 .scroll.is-viewport { --scroll-max: var(--scroll-viewport-max, 75vh); }
+
+/* CSS Subgrid opt-in: aligns card headers, bodies, and footers across a row. */
+.grid.is-subgrid > * {
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: span var(--subgrid-rows, 3);
+}
 /* Scroll-driven overflow shadows (progressive enhancement): fades in subtle
    top/bottom edge shadows only while content is scrolled past the edge. */
 @keyframes scroll-shadow-top { from { box-shadow: inset 0 0 0 transparent; } to { box-shadow: inset 0 10px 10px -10px rgb(0 0 0 / 0.35); } }
@@ -20003,7 +20051,8 @@ html[data-theme="alienware"] {
   --modal-radius: 8px 8px 0 0;
   --modal-shadow: inset 3px 0 var(--luna-frame), inset -3px 0 var(--luna-frame), inset 0 -3px var(--luna-frame), 2px 4px 14px rgba(0, 0, 0, 0.4);
   --luna-close: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='21' height='21'%3E%3Cdefs%3E%3ClinearGradient id='r' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23f0a080'/%3E%3Cstop offset='.45' stop-color='%23e0582c'/%3E%3Cstop offset='1' stop-color='%23c1370f'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='.5' y='.5' width='20' height='20' rx='3' fill='url(%23r)' stroke='%23fff'/%3E%3Cpath d='M5.5 5.5l10 10M15.5 5.5l-10 10' stroke='%23fff' stroke-width='2.2'/%3E%3C/svg%3E");}
-html[data-theme="alienware"] .modal { border: 0; padding: 0 1rem 1rem;}
+html[data-theme="alienware"] .modal { border: 0; --surface-pad: 1rem; padding: 1rem;}
+html[data-theme="alienware"] .modal:has(> .modal-header) { padding-block-start: 0;}
 html[data-theme="alienware"] .desktop-window {
   --_xp-frame: color-mix(in srgb, var(--luna-frame-inactive, var(--luna-frame)) calc(var(--_inactive, 0) * 100%), var(--luna-frame));
   --modal-shadow: inset 3px 0 var(--_xp-frame), inset -3px 0 var(--_xp-frame), inset 0 -3px var(--_xp-frame), 2px 4px 14px rgba(0, 0, 0, 0.4);}
