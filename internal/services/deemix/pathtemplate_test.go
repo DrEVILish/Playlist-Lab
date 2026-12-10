@@ -41,10 +41,31 @@ func TestTrackFilePathStaysInsideDownloadLocation(t *testing.T) {
 func TestSaveImageFileStaysInsideDir(t *testing.T) {
 	parent := t.TempDir()
 	destDir := filepath.Join(parent, "album")
-	if err := saveImageFile(destDir, "../../escape", []byte("fake-image"), "jpg"); err != nil {
+	if err := saveImageFile(destDir, "../../escape", []byte("fake-image"), "jpg", 0o755, 0o644); err != nil {
 		t.Fatalf("saveImageFile: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(parent, "escape.jpg")); err == nil {
 		t.Fatalf("saveImageFile wrote outside destDir")
+	}
+}
+
+func TestPermissionsAndMkdirAllWithMode(t *testing.T) {
+	if got := NormalizeOctalMode("775", "0755"); got != "0775" {
+		t.Fatalf("NormalizeOctalMode(775) = %q, want 0775", got)
+	}
+	if got := NormalizeOctalMode("invalid", "0644"); got != "0644" {
+		t.Fatalf("NormalizeOctalMode(invalid) = %q, want 0644", got)
+	}
+	root := t.TempDir()
+	nested := filepath.Join(root, "Artist", "Album")
+	if err := mkdirAllWithMode(root, nested, 0o775); err != nil {
+		t.Fatalf("mkdirAllWithMode: %v", err)
+	}
+	info, err := os.Stat(nested)
+	if err != nil {
+		t.Fatalf("stat nested: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0o775 {
+		t.Fatalf("nested perm = %04o, want 0775", got)
 	}
 }

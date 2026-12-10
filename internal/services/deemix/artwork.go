@@ -63,7 +63,7 @@ func localImageExt(format string) string {
 // converting to PNG first if the configured format calls for it. Failures
 // are logged by the caller, not returned as fatal - a missing artwork file
 // shouldn't fail the track/album download it's decorating.
-func saveImageFile(dir, name string, raw []byte, format string) error {
+func saveImageFile(dir, name string, raw []byte, format string, folderMode, fileMode os.FileMode) error {
 	if len(raw) == 0 {
 		return nil
 	}
@@ -83,7 +83,7 @@ func saveImageFile(dir, name string, raw []byte, format string) error {
 	if !withinDir(dir, dest) {
 		return fmt.Errorf("refusing to write artwork outside download directory: %s", dest)
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, folderMode); err != nil {
 		return err
 	}
 	// Write atomically via a temp file so concurrent album workers never tear
@@ -102,7 +102,7 @@ func saveImageFile(dir, name string, raw []byte, format string) error {
 		_ = os.Remove(tmpPath)
 		return err
 	}
-	if err := os.Chmod(tmpPath, 0o644); err != nil {
+	if err := os.Chmod(tmpPath, fileMode); err != nil {
 		_ = os.Remove(tmpPath)
 		return err
 	}

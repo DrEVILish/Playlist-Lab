@@ -346,7 +346,9 @@ func (s *Service) downloadOneTrackLocked(track gwTrack, bitrate string, settings
 	if !withinDir(settings.DownloadLocation, dest) {
 		return "", fmt.Errorf("refusing to write track outside download location: %s", dest)
 	}
-	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+	folderMode := settings.FolderMode()
+	fileMode := settings.FileMode()
+	if err := mkdirAllWithMode(settings.DownloadLocation, filepath.Dir(dest), folderMode); err != nil {
 		return "", fmt.Errorf("creating download directory: %w", err)
 	}
 	installed, err := installTrack(dest, settings.OverwriteFile, func(tmp *os.File) error {
@@ -358,6 +360,9 @@ func (s *Service) downloadOneTrackLocked(track gwTrack, bitrate string, settings
 		}
 		if err := tagFile(tmp.Name(), usedFormat, meta, settings.Tags); err != nil {
 			return fmt.Errorf("tagging track: %w", err)
+		}
+		if err := os.Chmod(tmp.Name(), fileMode); err != nil {
+			return fmt.Errorf("setting file permissions: %w", err)
 		}
 		return nil
 	})
@@ -371,7 +376,7 @@ func (s *Service) downloadOneTrackLocked(track gwTrack, bitrate string, settings
 		if name == "" {
 			name = "cover"
 		}
-		if err := saveImageFile(destDir, name, album.separateCover, settings.LocalArtworkFormat); err != nil {
+		if err := saveImageFile(destDir, name, album.separateCover, settings.LocalArtworkFormat, folderMode, fileMode); err != nil {
 			slog.Warn("[Deemix] failed to save separate cover image file", "error", err)
 		}
 	}
@@ -381,7 +386,7 @@ func (s *Service) downloadOneTrackLocked(track gwTrack, bitrate string, settings
 			if name == "" {
 				name = "folder"
 			}
-			if err := saveImageFile(destDir, name, artistImg, settings.LocalArtworkFormat); err != nil {
+			if err := saveImageFile(destDir, name, artistImg, settings.LocalArtworkFormat, folderMode, fileMode); err != nil {
 				slog.Warn("[Deemix] failed to save artist image file", "error", err)
 			}
 		}
@@ -435,6 +440,31 @@ func installTrack(dest, mode string, write func(*os.File) error) (bool, error) {
 
 func isFatalFSError(err error) bool {
 	return errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EROFS) || errors.Is(err, syscall.ENOSPC)
+}
+
+// mkdirAllWithMode creates target (and any missing parents) and explicitly
+// chmods newly created directories under root so the process umask does not
+// strip configured group/other write bits (e.g. 0775 / 0777).
+func mkdirAllWithMode(root, target string, mode os.FileMode) error {
+	cleanRoot := filepath.Clean(root)
+	cleanTarget := filepath.Clean(target)
+	var missing []string
+	for cur := cleanTarget; ; cur = filepath.Dir(cur) {
+		if _, err := os.Stat(cur); err == nil {
+			break
+		}
+		missing = append(missing, cur)
+		if cur == cleanRoot || cur == filepath.Dir(cur) {
+			break
+		}
+	}
+	if err := os.MkdirAll(cleanTarget, mode); err != nil {
+		return err
+	}
+	for i := len(missing) - 1; i >= 0; i-- {
+		_ = os.Chmod(missing[i], mode)
+	}
+	return nil
 }
 
 // runPostDownloadCommand runs Settings.ExecuteCommand (admin-only, same

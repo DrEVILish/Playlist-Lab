@@ -3,6 +3,10 @@ package deemix
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
 
 	"github.com/drevilish/playlist-lab/internal/db"
 )
@@ -78,6 +82,8 @@ type Settings struct {
 	TitleCasing              string      `json:"titleCasing"`
 	ArtistCasing             string      `json:"artistCasing"`
 	ExecuteCommand           string      `json:"executeCommand"`
+	FolderPermissions        string      `json:"folderPermissions"`
+	FilePermissions          string      `json:"filePermissions"`
 	Tags                     TagSettings `json:"tags"`
 }
 
@@ -143,6 +149,8 @@ func DefaultSettings() Settings {
 		TitleCasing:              "nothing",
 		ArtistCasing:             "nothing",
 		ExecuteCommand:           "",
+		FolderPermissions:        "0755",
+		FilePermissions:          "0644",
 		Tags: TagSettings{
 			Title: true, Artist: true, Artists: true, Album: true, Cover: true,
 			TrackNumber: true, TrackTotal: false, DiscNumber: true, DiscTotal: false,
@@ -157,6 +165,37 @@ func DefaultSettings() Settings {
 }
 
 const adminConfigKeySettings = "deemix_settings"
+
+// NormalizeOctalMode parses an octal permission string like "0775" or "775"
+// (bounded to 0000..0777) and returns a canonical 4-digit octal string, or
+// fallback if empty/invalid.
+func NormalizeOctalMode(raw, fallback string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return fallback
+	}
+	v, err := strconv.ParseUint(s, 8, 32)
+	if err != nil || v > 0o777 {
+		return fallback
+	}
+	return fmt.Sprintf("%04o", v)
+}
+
+func (s Settings) FolderMode() os.FileMode {
+	v, err := strconv.ParseUint(NormalizeOctalMode(s.FolderPermissions, "0755"), 8, 32)
+	if err != nil {
+		return 0o755
+	}
+	return os.FileMode(v)
+}
+
+func (s Settings) FileMode() os.FileMode {
+	v, err := strconv.ParseUint(NormalizeOctalMode(s.FilePermissions, "0644"), 8, 32)
+	if err != nil {
+		return 0o644
+	}
+	return os.FileMode(v)
+}
 
 // LoadSettings reads the admin-saved settings blob, falling back to
 // DefaultSettings on first run or a corrupt/missing row - mirroring

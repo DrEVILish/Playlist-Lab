@@ -797,6 +797,8 @@ func parseDeemixSettingsForm(r *http.Request) deemixsvc.Settings {
 		TitleCasing:              f("titleCasing"),
 		ArtistCasing:             f("artistCasing"),
 		ExecuteCommand:           f("executeCommand"),
+		FolderPermissions:        deemixsvc.NormalizeOctalMode(f("folderPermissions"), "0755"),
+		FilePermissions:          deemixsvc.NormalizeOctalMode(f("filePermissions"), "0644"),
 		Tags: deemixsvc.TagSettings{
 			Title:                formBool(r, "tags.title"),
 			Artist:               formBool(r, "tags.artist"),
