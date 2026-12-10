@@ -1,16 +1,11 @@
-// Playlist export, ported from routes/export.ts: write a playlist's tracks
-// out as a downloadable file in one of six formats.
+// Playlist export: write a playlist's tracks out as a downloadable file in
+// one of six formats.
 //
-// Not ported: the Node route's EXPORT_QUEUE_THRESHOLD (playlists over 2000
-// tracks built the file in the background via the action queue, then served
-// it from a separate GET .../download endpoint once ready). That threshold
-// existed to keep a large in-memory string build from blocking Node's
-// single-threaded event loop for every other request. Go handlers run one
-// per goroutine, so a slow export - the GetPlaylistTracks call to Plex, not
+// There is no background queue for large exports: Go handlers run one per
+// goroutine, so a slow export - the GetPlaylistTracks call to Plex, not
 // the string building itself, is the only part that takes real time -
-// blocks only its own request, not the server. The pendingExports map/TTL
-// and the extra route this bought in Node bought nothing here, so this
-// route always replies with the finished file directly, however large.
+// blocks only its own request, not the server. This route always replies
+// with the finished file directly, however large.
 package handlers
 
 import (
@@ -57,12 +52,11 @@ func (h *PlaylistsHandler) export(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "format must be one of: "+strings.Join(names, ", "), http.StatusBadRequest)
 		return
 	}
-	// "relative" only affects M3U/M3U8 (generateM3U's own `relative` flag in
-	// the original); every other format always wrote absolute paths, ported
-	// as-is below.
+	// "relative" only affects M3U/M3U8; every other format always writes
+	// absolute paths.
 	relative := r.FormValue("pathType") == "relative"
 
-	client, userServer, err := h.client(user)
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
 	if err != nil || userServer == nil {
 		http.Error(w, "no server selected", http.StatusBadRequest)
 		return
@@ -109,11 +103,10 @@ func buildExportContent(tracks []plex.Track, playlistName, format string, relati
 }
 
 // exportArtist prefers the track-level artist (OriginalTitle) over the
-// album/grandparent artist, ports export.ts's getTrackArtist - deliberately
-// its own function rather than reusing Track.DisplayArtist(), which also
-// treats an OriginalTitle equal to GrandparentTitle as "no better answer";
-// export.ts's getTrackArtist has no such equality check, so this matches it
-// exactly rather than introducing a behavior difference in exported files.
+// album/grandparent artist - deliberately its own function rather than
+// reusing Track.DisplayArtist(), which also treats an OriginalTitle equal
+// to GrandparentTitle as "no better answer"; exported files have no such
+// equality check, so their output stays unchanged.
 func exportArtist(t plex.Track) string {
 	if t.OriginalTitle != "" {
 		return t.OriginalTitle
@@ -131,13 +124,12 @@ func exportTitle(t plex.Track) string {
 	return "Unknown Track"
 }
 
-// exportPath is export.ts's getTrackPath: relative rewrites a leading "/"
+// exportPath returns a track's file path: relative rewrites a leading "/"
 // to "../" (the on-disk path as Plex sees it, relative to Plex's own
 // library root, going up one level to wherever the exported file is
 // expected to sit alongside a copy of that library layout) - a blunt
-// transform ported unchanged from the original rather than reworked, since
-// there's no way to know a given user's actual playback-device layout to
-// do better.
+// transform, since there's no way to know a given user's actual
+// playback-device layout to do better.
 func exportPath(t plex.Track, relative bool) string {
 	path := t.FilePath()
 	if path == "" {
@@ -168,10 +160,10 @@ func generatePLS(tracks []plex.Track, playlistName string) string {
 	fmt.Fprintf(&b, "NumberOfEntries=%d\n\n", len(tracks))
 	for i, t := range tracks {
 		num := i + 1
-		// export.ts's PLS title falls back to plain "Unknown" rather than
+		// PLS title falls back to plain "Unknown" rather than
 		// "Unknown Track" (every other format's fallback, via exportTitle) -
-		// kept as its own inline fallback to match that inconsistency
-		// exactly rather than silently "fixing" it into a different output.
+		// kept as its own inline fallback so existing PLS output doesn't
+		// change.
 		title := t.Title
 		if title == "" {
 			title = "Unknown"
@@ -222,11 +214,8 @@ func xspfEscape(s string) string {
 	return r.Replace(s)
 }
 
-// generateCSV uses encoding/csv rather than porting export.ts's hand-rolled
-// escapeCSV: the stdlib writer already handles quoting/escaping correctly
-// per RFC 4180, including the embedded-newline case escapeCSV's simple
-// "contains a comma, quote, or newline" check also caught, so there's no
-// reason to hand-write it again.
+// generateCSV uses encoding/csv: the stdlib writer handles quoting/escaping
+// correctly per RFC 4180, including embedded newlines.
 func generateCSV(tracks []plex.Track) string {
 	var buf bytes.Buffer
 	writer := csv.NewWriter(&buf)
@@ -267,8 +256,8 @@ var whitespaceRun = regexp.MustCompile(`\s+`)
 func sanitizeFilename(name string) string {
 	name = unsafeFilenameChars.ReplaceAllString(name, "_")
 	name = whitespaceRun.ReplaceAllString(name, "_")
-	if len(name) > 200 {
-		name = name[:200]
+	if runes := []rune(name); len(runes) > 200 {
+		name = string(runes[:200])
 	}
 	return name
 }

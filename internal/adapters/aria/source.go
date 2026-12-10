@@ -1,27 +1,18 @@
-// Package aria ports scrapeAriaChartWithBrowser (browser-scrapers.ts:853):
-// ARIA's chart pages have no public JSON API, so reading one needs a real
-// rendered DOM, same as internal/adapters/apple. Backs the "aria"
-// chart-URL import (import.ts's handleImport 'aria' case) - not the
-// country-chart browsing charts.ts handles for deezer/apple/spotify (ARIA
-// has none there; scrapers.AriaCharts is a deliberate no-op for that path).
-//
-// ponytail: the Node original also intercepts the page's own XHR/fetch
-// responses looking for chart JSON before falling back to DOM scraping -
-// chromedp's network-event API makes that meaningfully more code for a
-// scrape that already has a working DOM fallback, so only the DOM path is
-// ported here. If ARIA's DOM structure changes and JSON interception turns
-// out to be the more stable path, that's the upgrade.
+// Package aria reads ARIA chart pages (aria.com.au/charts/...) for the
+// "aria" chart-URL import. The chart is server-rendered HTML with one
+// c-chart-item__title / c-chart-item__artist pair per entry, so a plain
+// HTTP fetch reads it; no headless browser is needed.
 package aria
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"html"
+	"io"
+	"net/http"
 	"regexp"
 	"strings"
 	"time"
-
-	"github.com/chromedp/chromedp"
 
 	"github.com/drevilish/playlist-lab/internal/adapters"
 	"github.com/drevilish/playlist-lab/internal/services/browser"
@@ -29,117 +20,94 @@ import (
 
 const serviceName = "aria"
 
+var httpClient = &http.Client{
+	Timeout: 20 * time.Second,
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 || !browser.AllowedURL(req.URL.String(), allowedDomains) {
+			return fmt.Errorf("refusing redirect to %s", req.URL)
+		}
+		return nil
+	},
+}
+
 type Source struct{}
 
 func NewSource() *Source { return &Source{} }
 
 func (s *Source) Meta() adapters.ServiceMeta {
-	return adapters.ServiceMeta{ID: serviceName, Name: "ARIA Charts", Icon: "aria"}
+	return adapters.ServiceMeta{ID: serviceName, Name: "ARIA Charts"}
 }
 
-type scrapedResult struct {
-	Name   string `json:"name"`
-	Tracks []struct {
-		Title  string `json:"title"`
-		Artist string `json:"artist"`
-	} `json:"tracks"`
-}
-
-// scrapeJS is chromedp.Evaluate()'d against the rendered page - a direct
-// port of the DOM-scraping fallback branch of scrapeAriaChartWithBrowser
-// (browser-scrapers.ts:934-1035): find elements whose text is exactly a
-// chart position 1-100, walk up to the row containing "last week"/"peak"/
-// "weeks in" stats, then split the row's remaining text lines into
-// title/artist.
-const scrapeJS = `(() => {
-  const chartName = document.querySelector('h1')?.textContent?.trim() || 'ARIA Chart';
-  const allElements = Array.from(document.querySelectorAll('*'));
-  const chartRows = [];
-  for (const el of allElements) {
-    const text = el.textContent?.trim() || '';
-    if (/^\d+$/.test(text)) {
-      const num = parseInt(text, 10);
-      if (num >= 1 && num <= 100) {
-        const children = el.children;
-        if (children.length === 0 || (children.length === 1 && (children[0].textContent?.trim() || '') === text)) {
-          let row = el.parentElement;
-          for (let depth = 0; depth < 6 && row; depth++) {
-            const rowText = row.innerText || row.textContent || '';
-            if (/last week|peak|weeks? in/i.test(rowText)) {
-              const alreadyCaptured = chartRows.some(r => r.element === row || r.element.contains(row) || row.contains(r.element));
-              if (!alreadyCaptured) chartRows.push({ position: num, element: row });
-              break;
-            }
-            row = row.parentElement;
-          }
-        }
-      }
-    }
-  }
-  chartRows.sort((a, b) => a.position - b.position);
-  const seen = new Set();
-  const uniqueRows = chartRows.filter(r => {
-    if (seen.has(r.position)) return false;
-    seen.add(r.position);
-    return true;
-  });
-  const tracks = [];
-  for (const { element } of uniqueRows) {
-    const rowText = element.innerText || element.textContent || '';
-    const lines = rowText.split('\n').map(l => l.trim()).filter(l => l.length > 0);
-    const meaningful = lines.filter(l => {
-      if (/^\d+$/.test(l)) return false;
-      if (/^\d+\s*(last week|peak|weeks? in)/i.test(l)) return false;
-      if (/^(last week|peak|weeks? in|new)/i.test(l)) return false;
-      if (/^-$/i.test(l)) return false;
-      if (l.length < 2 || l.length > 150) return false;
-      return true;
-    });
-    if (meaningful.length >= 2) {
-      const title = meaningful[0];
-      let artist = meaningful[1].split(/\s*[,&]\s*/)[0].replace(/\s*feat\.?\s*.*/i, '').trim();
-      if (title && artist) tracks.push({ title, artist });
-    } else if (meaningful.length === 1) {
-      const parts = meaningful[0].split(/\s*[-–—]\s*/);
-      if (parts.length >= 2) tracks.push({ title: parts[0].trim(), artist: parts[1].trim() });
-    }
-  }
-  return JSON.stringify({ name: chartName, tracks });
-})()`
+var allowedDomains = []string{"aria.com.au", "ariacharts.com.au"}
 
 func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID int64) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
-	var raw string
-	err := browser.Scrape(ctx, "ARIA Browser", 30*time.Second,
-		chromedp.Navigate(playlistURLOrID),
-		chromedp.Sleep(5*time.Second),
-		chromedp.Evaluate(scrapeJS, &raw),
-	)
+	if !browser.AllowedURL(playlistURLOrID, allowedDomains) {
+		return adapters.PlaylistInfo{}, nil, fmt.Errorf("not an ARIA chart URL: %s", playlistURLOrID)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, playlistURLOrID, nil)
 	if err != nil {
-		return adapters.PlaylistInfo{}, nil, fmt.Errorf("failed to scrape ARIA chart: %w", err)
-	}
-
-	var result scrapedResult
-	if err := json.Unmarshal([]byte(raw), &result); err != nil {
-		return adapters.PlaylistInfo{}, nil, fmt.Errorf("failed to parse ARIA chart page: %w", err)
-	}
-	if err := browser.AssertTracksScraped(len(result.Tracks), "[ARIA Browser]"); err != nil {
 		return adapters.PlaylistInfo{}, nil, err
 	}
-
-	tracks := make([]adapters.TrackInfo, len(result.Tracks))
-	for i, t := range result.Tracks {
-		tracks[i] = adapters.TrackInfo{Title: t.Title, Artist: t.Artist}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return adapters.PlaylistInfo{}, nil, fmt.Errorf("failed to fetch ARIA chart: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return adapters.PlaylistInfo{}, nil, fmt.Errorf("unexpected status %d from ARIA", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return adapters.PlaylistInfo{}, nil, fmt.Errorf("failed to read ARIA chart: %w", err)
 	}
 
-	chartID := chartIDFromURL(playlistURLOrID)
-	playlist := adapters.PlaylistInfo{ID: "aria-" + chartID, Name: result.Name, TrackCount: len(tracks)}
+	name, tracks, err := parseChart(string(body))
+	if err != nil {
+		return adapters.PlaylistInfo{}, nil, err
+	}
+	playlist := adapters.PlaylistInfo{ID: "aria-" + chartIDFromURL(playlistURLOrID), Name: name, TrackCount: len(tracks)}
 	return playlist, tracks, nil
+}
+
+var (
+	titlePattern   = regexp.MustCompile(`(?s)class="c-chart-item__title"[^>]*>(.*?)</a>`)
+	artistPattern  = regexp.MustCompile(`(?s)class="c-chart-item__artist"[^>]*>(.*?)</a>`)
+	headingPattern = regexp.MustCompile(`(?s)<h1[^>]*>(.*?)</h1>`)
+	tagPattern     = regexp.MustCompile(`<[^>]*>`)
+)
+
+// text strips tags and entities and collapses whitespace.
+func text(fragment string) string {
+	return strings.Join(strings.Fields(html.UnescapeString(tagPattern.ReplaceAllString(fragment, " "))), " ")
+}
+
+// parseChart reads the chart name and its entries in rank order.
+func parseChart(page string) (string, []adapters.TrackInfo, error) {
+	titles := titlePattern.FindAllStringSubmatch(page, -1)
+	artists := artistPattern.FindAllStringSubmatch(page, -1)
+	if len(titles) != len(artists) {
+		return "", nil, fmt.Errorf("[ARIA] found %d titles but %d artists - the page structure may have changed", len(titles), len(artists))
+	}
+	var tracks []adapters.TrackInfo
+	for i := range titles {
+		if t, a := text(titles[i][1]), text(artists[i][1]); t != "" && a != "" {
+			tracks = append(tracks, adapters.TrackInfo{Title: t, Artist: a})
+		}
+	}
+	if err := browser.AssertTracksScraped(len(tracks), "[ARIA]"); err != nil {
+		return "", nil, err
+	}
+	name := "ARIA Chart"
+	if m := headingPattern.FindStringSubmatch(page); m != nil && text(m[1]) != "" {
+		name = text(m[1])
+	}
+	return name, tracks, nil
 }
 
 var pathTrimPattern = regexp.MustCompile(`^-+|-+$`)
 
-// chartIDFromURL ports the `new URL(url).pathname.replace(/\//g,'-')...`
-// one-liner in scrapeAriaChartWithBrowser.
+// chartIDFromURL turns a chart URL's path into an id ("/" -> "-").
 func chartIDFromURL(rawURL string) string {
 	path := rawURL
 	if idx := strings.Index(rawURL, "://"); idx >= 0 {

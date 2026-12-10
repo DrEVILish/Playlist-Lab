@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -18,7 +19,7 @@ import (
 )
 
 // clientIP strips the port off r.RemoteAddr for Settings > Sessions'
-// device list (DESIGN.md §11.4). Not proxy-header parsing of its own -
+// device list. Not proxy-header parsing of its own -
 // cmd/server/main.go already installs chi's middleware.RealIP ahead of
 // every handler when TrustProxy is set, which rewrites RemoteAddr itself,
 // so this only ever needs to trust what's already there.
@@ -33,7 +34,6 @@ func clientIP(r *http.Request) string {
 type AuthHandler struct {
 	DB     *sql.DB
 	Plex   *auth.PlexClient
-	Auth   *auth.Middleware
 	Store  *session.Store
 	Secure bool
 	Tmpl   *Templates
@@ -48,13 +48,13 @@ func RegisterAuth(r chi.Router, h *AuthHandler) {
 }
 
 // callback is where Plex redirects the popup/tab after the user approves
-// sign-in (the AuthURL forwardUrl built in start/poll below) - v2 served
-// this as a static apps/web/public/plex-callback.html; this route never
-// existed in the Go port, so it 404'd for every real login. The actual
+// sign-in (the AuthURL forwardUrl built in start/poll below); without this
+// route every real login 404'd. The actual
 // login completion happens via /auth/poll on the original tab, not here -
 // this page only has to tell the user that and get out of the way.
 func (h *AuthHandler) callback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
 	fmt.Fprint(w, `<!doctype html><html><head><meta charset="utf-8">
 <title>Signed in - Playlist Lab</title></head>
 <body style="font-family:system-ui,sans-serif;background:#0a1018;color:#e8ecf1;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0">
@@ -68,17 +68,30 @@ func (h *AuthHandler) callback(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AuthHandler) loginPage(w http.ResponseWriter, r *http.Request) {
+	expired := r.URL.Query().Get("expired") == "1"
 	if u := auth.CurrentUser(r); u != nil {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
+		if !expired {
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
+		// ?expired=1 (redirectToReauth) ends the session only when Plex
+		// really does reject this user's token, so a stray link can't log
+		// anyone out.
+		if _, err := h.Plex.GetUserInfo(u.PlexToken); !isPlexAuthError(err) {
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
+		if sid := auth.SessionID(r); sid != "" {
+			_ = h.Store.Destroy(sid)
+		}
+		session.ClearCookie(w, h.Secure)
 	}
-	h.Tmpl.RenderPage(w, r, "login", nil)
+	h.Tmpl.RenderPage(w, r, "login", map[string]any{"User": nil, "Expired": expired})
 }
 
 // start begins the Plex PIN flow and returns an HTMX fragment: a link to
 // open Plex sign-in in a new tab, plus a polling element that calls /poll
-// every 2s until authenticated (mirrors the SPA's setInterval poll loop in
-// LoginPage.tsx, but driven declaratively by hx-trigger).
+// every 2s until authenticated (driven declaratively by hx-trigger).
 func (h *AuthHandler) start(w http.ResponseWriter, r *http.Request) {
 	pin, err := h.Plex.StartAuth()
 	if err != nil {
@@ -163,7 +176,7 @@ func (h *AuthHandler) poll(w http.ResponseWriter, r *http.Request) {
 	session.SetCookie(w, sid, h.Secure)
 
 	// HTMX redirect: the client-side lib reads this response header and
-	// navigates the whole page, replacing the SPA's window.location.href.
+	// navigates the whole page.
 	w.Header().Set("HX-Redirect", "/")
 	w.WriteHeader(http.StatusOK)
 }
@@ -178,7 +191,7 @@ func (h *AuthHandler) logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-// handleLogin ports routes/auth.ts's handleUserLogin: create/update the
+// handleLogin completes a login: create/update the
 // user, auto-admin the first ever user, and re-verify Plex Home/friend
 // membership for every non-admin login.
 func (h *AuthHandler) handleLogin(userInfo *auth.PlexUser, token string) (*db.User, bool, error) {
@@ -188,7 +201,7 @@ func (h *AuthHandler) handleLogin(userInfo *auth.PlexUser, token string) (*db.Us
 	user, err := db.GetUserByPlexID(h.DB, plexUserID)
 	isNew := errors.Is(err, db.ErrUserNotFound)
 	if isNew {
-		user, err = db.CreateUser(h.DB, plexUserID, username, token, userInfo.Thumb)
+		user, err = db.CreateLoginUser(h.DB, plexUserID, username, token, userInfo.Thumb)
 		if err != nil {
 			return nil, false, err
 		}
@@ -202,15 +215,14 @@ func (h *AuthHandler) handleLogin(userInfo *auth.PlexUser, token string) (*db.Us
 		slog.Info("user logged in", "plexUserId", plexUserID, "username", username)
 	}
 
-	if count, _ := db.GetUserCount(h.DB); count == 1 {
-		_ = db.AddAdmin(h.DB, user.ID)
-		slog.Info("first user auto-promoted to admin", "userId", user.ID)
-	}
-
 	isAdmin, _ := db.IsAdmin(h.DB, user.ID)
-	if !isAdmin {
-		if admin, err := db.GetFirstUser(h.DB); err == nil {
-			h.reverifyMembership(admin, user, plexUserID, isNew)
+	if !isAdmin && !user.AccessManaged {
+		admin, err := db.GetFirstUser(h.DB)
+		if err != nil {
+			return nil, false, err
+		}
+		if err := h.reverifyMembership(admin, user, userInfo.ID); err != nil {
+			return nil, false, err
 		}
 	}
 
@@ -222,42 +234,40 @@ func (h *AuthHandler) handleLogin(userInfo *auth.PlexUser, token string) (*db.Us
 	return user, user.IsEnabled || isAdmin, nil
 }
 
-// reverifyMembership checks whether a non-admin user is still a member of
-// the admin's Plex Home or friends list, disabling/enabling access to
-// match. Errors are swallowed (matching the Node server): a failed lookup
-// shouldn't crash login, it should just leave existing access untouched
-// (except a brand-new account, which can't be verified yet and is left
-// disabled for the admin to approve).
-func (h *AuthHandler) reverifyMembership(admin, user *db.User, plexUserID string, isNew bool) {
-	homeUsers, err := h.Plex.GetHomeUsers(admin.PlexToken)
-	if err != nil {
-		slog.Error("failed to verify Plex Home membership", "error", err, "userId", user.ID)
-		if isNew {
-			_ = db.DisableUser(h.DB, user.ID)
+// Either Plex list can grant access. Both must succeed before revoking it.
+func (h *AuthHandler) reverifyMembership(admin, user *db.User, plexUserID int) error {
+	homeUsers, homeErr := h.Plex.GetHomeUsers(admin.PlexToken)
+	approved := slices.Contains(homeUsers, plexUserID)
+	if !approved {
+		friends, friendsErr := h.Plex.GetFriends(admin.PlexToken)
+		approved = slices.Contains(friends, plexUserID)
+		if !approved && (homeErr != nil || friendsErr != nil) {
+			slog.Warn("could not verify Plex membership", "homeError", homeErr, "friendsError", friendsErr, "userId", user.ID)
+			return nil
 		}
-		return
 	}
-	friends, err := h.Plex.GetFriends(admin.PlexToken)
-	if err != nil {
-		slog.Warn("failed to fetch Plex friends, falling back to Plex Home only", "error", err)
-		friends = nil
+	if err := db.SetUserMembershipAccess(h.DB, user.ID, approved); err != nil {
+		return err
 	}
-
-	approved := map[string]bool{}
-	for _, id := range homeUsers {
-		approved[strconv.Itoa(id)] = true
-	}
-	for _, id := range friends {
-		approved[strconv.Itoa(id)] = true
-	}
-
-	if approved[plexUserID] {
-		_ = db.EnableUser(h.DB, user.ID)
-		if servers, _ := db.GetUserServers(h.DB, user.ID); len(servers) == 0 {
-			_ = db.CopyServerConfig(h.DB, admin.ID, user.ID)
+	if approved {
+		if servers, err := db.GetUserServers(h.DB, user.ID); err == nil && len(servers) == 0 {
+			// Resolve the friend's own server access tokens from plex.tv before
+			// copying so Plex Media Server doesn't 401 on their account token.
+			// If we can't resolve them, skip copying and let /setup run.
+			if friendServers, serr := h.Plex.GetServers(user.PlexToken); serr == nil && len(friendServers) > 0 {
+				tokens := make(map[string]string, len(friendServers))
+				for _, fs := range friendServers {
+					if fs.ClientIdentifier != "" && fs.AccessToken != "" {
+						tokens[fs.ClientIdentifier] = fs.AccessToken
+					}
+				}
+				if len(tokens) > 0 {
+					if err := db.CopyServerConfigWithTokens(h.DB, admin.ID, user.ID, tokens); err != nil {
+						slog.Warn("could not copy Plex server configuration", "error", err, "userId", user.ID)
+					}
+				}
+			}
 		}
-	} else if user.IsEnabled {
-		_ = db.DisableUser(h.DB, user.ID)
-		slog.Info("user disabled: not in Plex Home and not a friend", "userId", user.ID, "isNewUser", isNew)
 	}
+	return nil
 }

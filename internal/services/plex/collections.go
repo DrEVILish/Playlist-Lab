@@ -1,6 +1,6 @@
-// collections.go adds real Plex Collection CRUD (DESIGN.md §11.11) - a
+// collections.go adds real Plex Collection CRUD - a
 // separate object from a playlist, and distinct from discovery.go's
-// GetLibraryCollections, which only reads collection *names* from the
+// GetLibraryFacet, which only reads collection *names* from the
 // library's tag directory and predates any create/update/delete support.
 //
 // The full lifecycle (create -> read items -> add -> remove -> delete) has
@@ -66,7 +66,7 @@ func (c *Client) GetCollections(libraryID string) ([]Collection, error) {
 }
 
 // GetCollectionItems returns a collection's current members. Reuses Track/
-// decodeTracks - the same ratingKey/title/genre/etc. shape covers movies
+// DecodeTracks - the same ratingKey/title/genre/etc. shape covers movies
 // and shows too, not just tracks.
 //
 // /library/metadata/{ratingKey}/children (the naming that would mirror a
@@ -74,11 +74,7 @@ func (c *Client) GetCollections(libraryID string) ([]Collection, error) {
 // object - /library/collections/{ratingKey}/items is the endpoint
 // confirmed against a live server to actually return its members.
 func (c *Client) GetCollectionItems(collectionRatingKey string) ([]Track, error) {
-	mc, err := c.get("/library/collections/" + url.PathEscape(collectionRatingKey) + "/items")
-	if err != nil {
-		return nil, err
-	}
-	return decodeTracks(mc.MediaContainer.Metadata)
+	return c.getTrackPages("/library/collections/" + url.PathEscape(collectionRatingKey) + "/items")
 }
 
 // CreateCollection creates a plain collection seeded with itemURIs (must be
@@ -116,7 +112,7 @@ func (c *Client) CreateCollection(libraryID string, itemType int, title string, 
 
 // SetCollectionSortTitle sets and locks a collection's Plex sort title -
 // Kometa's own convention for forcing collection display order (e.g. a
-// "+1_" numeric prefix, see DESIGN.md §11.11's Sort Title field). Uses
+// "+1_" numeric prefix). Uses
 // Plex's generic metadata-object field-edit convention (PUT
 // /library/metadata/{ratingKey}?titleSort.value=...&titleSort.locked=1),
 // the same one UploadPlaylistPoster already borrows for a different field -
@@ -132,8 +128,8 @@ func (c *Client) SetCollectionSortTitle(ratingKey, sortTitle string) error {
 // SetCollectionCustomOrder switches a collection's item display order from
 // Plex's default (release date) to "Custom", so it actually displays in
 // whatever order this app added its items - the point for an external-
-// list/chart collection whose source is itself a ranking (DESIGN.md
-// §11.11's "IMDb Top 250 is a best-to-worst order, not an arbitrary list"),
+// list/chart collection whose source is itself a ranking (e.g. IMDb Top
+// 250 is a best-to-worst order, not an arbitrary list),
 // where scheduler.go already preserves that source order end to end
 // (resolveExternalListTargets -> targetKeys -> CreateCollection/
 // AddToCollection all iterate in the source's own order, never a map).
@@ -179,9 +175,8 @@ func (c *Client) moveCollectionItem(collectionRatingKey, itemRatingKey, afterRat
 
 // ReorderCollection arranges a collection's items to exactly match
 // targetKeys' order end to end - one moveCollectionItem call per item,
-// chaining each one after the previous (DESIGN.md §11.11: "IMDb Top 250 is
-// a best-to-worst ranking, not an arbitrary list", and this generalizes to
-// any ranked external source, not just IMDb). Skipped entirely when the
+// chaining each one after the previous (for any ranked external source,
+// e.g. IMDb Top 250). Skipped entirely when the
 // collection's current order (restricted to just the items targetKeys
 // actually contains, so members reconcileCollectionMembership is about to
 // remove don't count against the comparison) already matches, so a refresh

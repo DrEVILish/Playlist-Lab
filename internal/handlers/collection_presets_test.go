@@ -76,8 +76,8 @@ func TestPresetYearsFormRenders(t *testing.T) {
 
 // TestNewCollectionForm_AppliesListPreset confirms a "list"-kind preset
 // (e.g. a Trakt award-by-year pick) reaches New Collection pre-filled with
-// the resolved name and list URL - the actual mechanism DESIGN.md's Browse
-// Presets flow depends on.
+// the resolved name and list URL - the actual mechanism the Browse Presets
+// flow depends on.
 func TestNewCollectionForm_AppliesListPreset(t *testing.T) {
 	sqlDB := newTestDB(t)
 	user := newTestUser(t, sqlDB)

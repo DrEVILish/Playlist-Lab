@@ -2,7 +2,7 @@ package matching
 
 import "strings"
 
-// romanizeKana ports matching.ts's romanizeKana(): wanakana only knows the
+// romanizeKana romanizes pure-kana text: toRomaji only knows the
 // phonetic reading of hiragana/katakana, passing kanji through untouched -
 // a kanji's reading depends on context and needs a dictionary/morphological
 // analyzer to resolve (see the kanjiToRomaji gap below). A leftover CJK
@@ -14,22 +14,20 @@ func romanizeKana(text string) (string, bool) {
 		return "", false
 	}
 	romanized := toRomaji(text)
-	if hanScriptPattern.MatchString(romanized) {
+	if hanScriptPattern.MatchString(romanized) || kanaScriptPattern.MatchString(romanized) {
 		return "", false
 	}
 	return romanized, true
 }
 
-// kanjiToRomaji is matching.ts's kuromoji-based dictionary reading for
-// whatever text still contains kanji after romanizeKana gives up on it.
+// kanjiToRomaji is the dictionary reading for whatever text still contains
+// kanji after romanizeKana gives up on it.
 //
-// ponytail: this is a deliberate gap, not an oversight. kuromoji's value is
-// its bundled IPADIC dictionary - a morphological analyzer that resolves a
-// kanji's reading from context - and there is no equivalent pure-Go
-// dictionary bundled into this port yet (github.com/ikawaha/kagome is the
-// closest like-for-like replacement, per the rewrite plan's R2, but adds a
-// real dictionary-data footprint this phase hasn't taken on). The Node
-// server's own comments already describe this reading as "a weaker,
+// ponytail: this is a deliberate gap, not an oversight. Reading kanji needs
+// a morphological analyzer with a bundled dictionary (e.g. IPADIC) that
+// resolves a kanji's reading from context, and none is bundled here
+// (github.com/ikawaha/kagome is the closest pure-Go option, but adds a real
+// dictionary-data footprint). Such a reading is only ever "a weaker,
 // sometimes-wrong signal" fed through the same score/gate as everything
 // else, never a "must be correct" shortcut - so returning nothing here
 // degrades match quality only for kanji-heavy titles the kana pass alone
@@ -188,7 +186,7 @@ func buildKanaDigraphs() map[string]string {
 	return out
 }
 
-// buildKanaVariants ports matching.ts's buildKanaVariants(): a single-
+// buildKanaVariants returns a single-
 // element slice (just track itself) for anything that isn't pure kana, or
 // up to four variants (original, romanized title, romanized artist, both)
 // for a track whose title and/or artist round-trip cleanly through kana
@@ -219,7 +217,7 @@ func buildKanaVariants(track Track) []Track {
 	return variants
 }
 
-// BuildAllVariants ports matching.ts's buildAllVariants(): every reading of
+// BuildAllVariants returns every reading of
 // track worth scoring a candidate against - the original, kana-romanized
 // readings, and (for whatever's left) kanji-derived readings. Unlike
 // FindBestMatch's own variant handling (which gates kanji variants behind
@@ -231,7 +229,7 @@ func BuildAllVariants(track Track) []Track {
 	return append(buildKanaVariants(track), buildKanjiVariants(track)...)
 }
 
-// buildKanjiVariants ports matching.ts's buildKanjiVariants() - currently a
+// buildKanjiVariants returns kanji-derived readings - currently a
 // no-op, see kanjiToRomaji's doc comment for why.
 func buildKanjiVariants(track Track) []Track {
 	kanjiTitle, titleOK := kanjiToRomaji(track.Title)

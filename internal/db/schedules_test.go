@@ -5,7 +5,7 @@ import "testing"
 func TestScheduleCRUD(t *testing.T) {
 	sqlDB := newTestDB(t)
 	u, _ := CreateUser(sqlDB, "plex1", "u1", "tok1", "")
-	pl, _ := CreatePlaylistRow(sqlDB, u.ID, "pl1", "Playlist 1", "spotify", "")
+	pl, _ := CreatePlaylistRowForServer(sqlDB, u.ID, "", "pl1", "Playlist 1", "spotify", "")
 
 	sched, err := CreateSchedule(sqlDB, u.ID, pl.ID, 0, "playlist_refresh", "daily", "2024-01-01", "")
 	if err != nil {
@@ -42,7 +42,7 @@ func TestGetUserSchedulesIsolation(t *testing.T) {
 	sqlDB := newTestDB(t)
 	u1, _ := CreateUser(sqlDB, "plex1", "u1", "tok1", "")
 	u2, _ := CreateUser(sqlDB, "plex2", "u2", "tok2", "")
-	pl1, _ := CreatePlaylistRow(sqlDB, u1.ID, "pl1", "P1", "spotify", "")
+	pl1, _ := CreatePlaylistRowForServer(sqlDB, u1.ID, "", "pl1", "P1", "spotify", "")
 
 	if _, err := CreateSchedule(sqlDB, u1.ID, pl1.ID, 0, "mix_generation", "weekly", "2024-01-01", ""); err != nil {
 		t.Fatalf("CreateSchedule: %v", err)
@@ -58,12 +58,12 @@ func TestGetUserSchedulesIsolation(t *testing.T) {
 	}
 }
 
-// TestGetDueSchedulesDisabledUser matches database.test.ts's
-// "getDueSchedules should not return schedules belonging to a disabled user".
+// TestGetDueSchedulesDisabledUser: getDueSchedules should not return
+// schedules belonging to a disabled user.
 func TestGetDueSchedulesDisabledUser(t *testing.T) {
 	sqlDB := newTestDB(t)
 	u, _ := CreateUser(sqlDB, "plex1", "u1", "tok1", "")
-	pl, _ := CreatePlaylistRow(sqlDB, u.ID, "pl1", "P1", "spotify", "")
+	pl, _ := CreatePlaylistRowForServer(sqlDB, u.ID, "", "pl1", "P1", "spotify", "")
 	sched, err := CreateSchedule(sqlDB, u.ID, pl.ID, 0, "mix_generation", "daily", "2024-01-01", "")
 	if err != nil {
 		t.Fatalf("CreateSchedule: %v", err)
@@ -117,7 +117,7 @@ func TestGetAllSchedules(t *testing.T) {
 	sqlDB := newTestDB(t)
 	u1, _ := CreateUser(sqlDB, "plex1", "alice", "tok1", "")
 	u2, _ := CreateUser(sqlDB, "plex2", "bob", "tok2", "")
-	pl, _ := CreatePlaylistRow(sqlDB, u1.ID, "pl1", "Alice's Playlist", "spotify", "")
+	pl, _ := CreatePlaylistRowForServer(sqlDB, u1.ID, "", "pl1", "Alice's Playlist", "spotify", "")
 
 	s1, err := CreateSchedule(sqlDB, u1.ID, pl.ID, 0, "playlist_refresh", "daily", "2024-01-01", "")
 	if err != nil {

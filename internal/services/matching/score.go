@@ -1,13 +1,39 @@
 package matching
 
 import (
+	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/drevilish/playlist-lab/internal/services/plex"
 )
 
+var (
+	liveCheckerMu sync.RWMutex
+	liveChecker   func(mbid string) bool
+)
+
+// SetLiveChecker registers an optional callback (typically backed by
+// MusicBrainz + SQLite cache) that checks whether a Plex track's MusicBrainz
+// Recording MBID is a live performance. Pass nil to disable.
+func SetLiveChecker(fn func(mbid string) bool) {
+	liveCheckerMu.Lock()
+	liveChecker = fn
+	liveCheckerMu.Unlock()
+}
+
+func isLiveByMBID(mbid string) bool {
+	liveCheckerMu.RLock()
+	fn := liveChecker
+	liveCheckerMu.RUnlock()
+	if fn == nil || mbid == "" {
+		return false
+	}
+	return fn(mbid)
+}
+
 // Track is the minimal source-track shape the matching engine scores
-// against a Plex result - mirrors ExternalTrack from scrapers.ts.
+// against a Plex result.
 type Track struct {
 	Title  string
 	Artist string
@@ -17,25 +43,96 @@ type Track struct {
 func titlesMatch(sourceTitle, plexTitle string, settings Settings) bool {
 	cleanSource := normalizeForComparison(cleanTrackTitle(sourceTitle, settings))
 	cleanPlex := normalizeForComparison(cleanTrackTitle(plexTitle, settings))
+	// Same guard as calculateMatchScore: two titles that both normalize
+	// away to nothing (pure punctuation/symbols) are not the same track,
+	// they're two things that can't be compared - without this,
+	// cleanSource == cleanPlex ("" == "") let any two such tracks pass this
+	// gate, the exact non-Latin-script false-positive class the scoring
+	// path already guards against.
+	if cleanSource == "" || cleanPlex == "" {
+		return false
+	}
 	if cleanSource == cleanPlex {
 		return true
 	}
 	if strings.ReplaceAll(cleanSource, " ", "") == strings.ReplaceAll(cleanPlex, " ", "") {
 		return true
 	}
-	return containsWholeWord(cleanSource, cleanPlex) || containsWholeWord(cleanPlex, cleanSource)
+	if titleContains(cleanSource, cleanPlex) || titleContains(cleanPlex, cleanSource) {
+		return true
+	}
+	// Brackets kept as plain words: "Relax, Take It Easy" vs "Relax (Take
+	// It Easy)", "Sexual Healing" vs "(Sexual) Healing".
+	if raw := normalizeForComparison(sourceTitle); raw != "" && raw == normalizeForComparison(plexTitle) {
+		return true
+	}
+	return dashSegmentMatches(sourceTitle, cleanPlex, settings) || dashSegmentMatches(plexTitle, cleanSource, settings)
+}
+
+// titleContains accepts a title found whole inside a longer one ("cooler
+// than me" in "cooler than me single mix") only when it has more than one
+// word. A single word inside a longer title is nearly always a different
+// song: whole-word containment had matched "Stayin' Alive" to "Alive",
+// "WITHOUT YOU" to "YOU" and "Water" to "Holy Water". Single-word titles
+// still match through equality and dashSegmentMatches.
+func titleContains(haystack, needle string) bool {
+	return strings.Contains(needle, " ") && containsWholeWord(haystack, needle)
+}
+
+var titleDashSeparator = regexp.MustCompile(`\s+[-\x{2013}\x{2014}]\s+`)
+
+// dashSegmentMatches reports whether one " - " part of title equals other:
+// "Radiohead - Creep", "Creep - Radio Edit" and "オトノケ - Otonoke" all
+// carry the real title as one part. A part that is only a version
+// qualifier ("Live", "Radio Edit") never counts as the title.
+func dashSegmentMatches(title, other string, settings Settings) bool {
+	parts := titleDashSeparator.Split(cleanTrackTitle(title, settings), -1)
+	if len(parts) < 2 {
+		return false
+	}
+	for _, part := range parts {
+		if remixKeywords.MatchString(part) {
+			continue
+		}
+		if p := normalizeForComparison(part); p != "" && p == other {
+			return true
+		}
+	}
+	return false
+}
+
+// kanaArtistMatches covers a Japanese artist Plex stores in kana, family
+// name first ("きただにひろし"), against the romaji given-name-first credit
+// Spotify/Apple use ("Hiroshi Kitadani").
+func kanaArtistMatches(a, b string) bool {
+	for _, pair := range [2][2]string{{a, b}, {b, a}} {
+		roman, ok := romanizeKana(pair[1])
+		if !ok {
+			continue
+		}
+		target := strings.ReplaceAll(normalizeForComparison(roman), " ", "")
+		words := strings.Fields(normalizeForComparison(pair[0]))
+		if len(words) == 2 && target != "" && (words[0]+words[1] == target || words[1]+words[0] == target) {
+			return true
+		}
+	}
+	return false
 }
 
 func artistsMatch(sourceArtist, plexArtist string, settings Settings) bool {
 	cleanSource := normalizeForComparison(cleanArtistName(sourceArtist, settings))
 	cleanPlex := normalizeForComparison(cleanArtistName(plexArtist, settings))
+	if cleanSource == "" || cleanPlex == "" {
+		return false
+	}
 	if cleanSource == cleanPlex {
 		return true
 	}
 	if strings.ReplaceAll(cleanSource, " ", "") == strings.ReplaceAll(cleanPlex, " ", "") {
 		return true
 	}
-	return containsWholeWord(cleanSource, cleanPlex) || containsWholeWord(cleanPlex, cleanSource)
+	return containsWholeWord(cleanSource, cleanPlex) || containsWholeWord(cleanPlex, cleanSource) ||
+		kanaArtistMatches(sourceArtist, plexArtist)
 }
 
 // anyArtistCreditMatches is the general N-vs-M multi-artist match: true if
@@ -68,22 +165,27 @@ func anyArtistCreditMatches(sourceArtist string, plexArtistFields ...string) boo
 	return false
 }
 
+// isVariousArtistsAlbum and isSoundtrackAlbum use containsWholeWord rather
+// than strings.Contains for their short default tokens: an unguarded
+// substring check made "Nirvana" match "VA" (contains "va") and "Broadcast"
+// or "Newcastle" match "cast", wrongly flagging ordinary single-artist
+// albums as compilations/soundtracks and tanking their match score.
 func isVariousArtistsAlbum(albumArtist string, settings Settings) bool {
 	lower := strings.ToLower(albumArtist)
 	for _, name := range settings.VariousArtistsNames {
 		nameLower := strings.ToLower(name)
-		if lower == nameLower || strings.Contains(lower, nameLower) {
+		if lower == nameLower || containsWholeWord(lower, nameLower) {
 			return true
 		}
 	}
 	normalized := normalizeForComparison(albumArtist)
-	return strings.Contains(normalized, "various") || strings.Contains(normalized, "compilation")
+	return containsWholeWord(normalized, "various") || containsWholeWord(normalized, "compilation")
 }
 
 func isSoundtrackAlbum(albumArtist, albumName string) bool {
 	a, n := strings.ToLower(albumArtist), strings.ToLower(albumName)
-	return strings.Contains(n, "soundtrack") || strings.Contains(n, "ost") ||
-		strings.Contains(a, "cast") || strings.Contains(a, "soundtrack")
+	return containsWholeWord(n, "soundtrack") || containsWholeWord(n, "ost") ||
+		containsWholeWord(a, "cast") || containsWholeWord(a, "soundtrack")
 }
 
 // MatchGateResult is the single title/artist gate a Plex search result must
@@ -100,7 +202,7 @@ type MatchGateResult struct {
 	AllowTitleOnlyMatch    bool
 }
 
-// EvaluateMatchGate ports matching.ts's evaluateMatchGate(): a high score
+// EvaluateMatchGate applies the artist/title gate: a high score
 // alone is not enough to accept a candidate, since a title match against a
 // completely wrong artist still scores well (artist scoring has a floor of
 // 70) - this is the artist/title gate every automatic match must clear
@@ -114,15 +216,21 @@ func EvaluateMatchGate(track Track, result plex.Track, settings Settings) MatchG
 	titleMatches := titlesMatch(track.Title, plexTitle, settings)
 	albumArtistMatches := albumArtist != "" && artistsMatch(track.Artist, albumArtist, settings)
 	trackArtistMatches := trackArtist != "" && artistsMatch(track.Artist, trackArtist, settings)
-	anyArtistMatches := anyArtistCreditMatches(track.Artist, albumArtist, trackArtist)
 
 	isCompilation := isVariousArtistsAlbum(albumArtist, settings) || isSoundtrackAlbum(albumArtist, albumName)
 	hasDistinctTrackArtist := trackArtist != "" && normalizeForComparison(trackArtist) != normalizeForComparison(albumArtist)
 	isCompilation = isCompilation || hasDistinctTrackArtist
 
+	var anyArtistMatches bool
+	if hasDistinctTrackArtist {
+		anyArtistMatches = anyArtistCreditMatches(track.Artist, trackArtist)
+	} else {
+		anyArtistMatches = anyArtistCreditMatches(track.Artist, albumArtist, trackArtist)
+	}
+
 	cleanSourceTitle := normalizeForComparison(cleanTrackTitle(track.Title, settings))
 	cleanPlexTitle := normalizeForComparison(cleanTrackTitle(plexTitle, settings))
-	exactTitleMatch := cleanSourceTitle == cleanPlexTitle
+	exactTitleMatch := cleanSourceTitle != "" && cleanSourceTitle == cleanPlexTitle
 	allowTitleOnlyMatch := isCompilation && exactTitleMatch
 
 	var artistGateMatches bool
@@ -168,7 +276,7 @@ type ScoredCandidate struct {
 	PlexBitrate int
 }
 
-// ScorePlexCandidate ports matching.ts's scorePlexCandidate().
+// ScorePlexCandidate scores one Plex search result against a source track.
 func ScorePlexCandidate(sourceTitle, sourceArtist string, result plex.Track, settings Settings) ScoredCandidate {
 	plexTitle := result.Title
 	albumArtist := result.GrandparentTitle
@@ -177,15 +285,21 @@ func ScorePlexCandidate(sourceTitle, sourceArtist string, result plex.Track, set
 
 	albumArtistMatches := albumArtist != "" && artistsMatch(sourceArtist, albumArtist, settings)
 	trackArtistMatches := trackArtist != "" && artistsMatch(sourceArtist, trackArtist, settings)
-	anyArtistMatches := anyArtistCreditMatches(sourceArtist, albumArtist, trackArtist)
 
 	isCompilation := isVariousArtistsAlbum(albumArtist, settings) || isSoundtrackAlbum(albumArtist, albumName)
 	hasDistinctTrackArtist := trackArtist != "" && normalizeForComparison(trackArtist) != normalizeForComparison(albumArtist)
 	isCompilation = isCompilation || hasDistinctTrackArtist
 
+	var anyArtistMatches bool
+	if hasDistinctTrackArtist {
+		anyArtistMatches = anyArtistCreditMatches(sourceArtist, trackArtist)
+	} else {
+		anyArtistMatches = anyArtistCreditMatches(sourceArtist, albumArtist, trackArtist)
+	}
+
 	cleanSourceTitle := normalizeForComparison(cleanTrackTitle(sourceTitle, settings))
 	cleanPlexTitle := normalizeForComparison(cleanTrackTitle(plexTitle, settings))
-	exactTitleMatch := cleanSourceTitle == cleanPlexTitle
+	exactTitleMatch := cleanSourceTitle != "" && cleanSourceTitle == cleanPlexTitle
 	allowTitleOnlyMatch := isCompilation && exactTitleMatch
 
 	var plexArtist string
@@ -223,16 +337,18 @@ func ScorePlexCandidate(sourceTitle, sourceArtist string, result plex.Track, set
 	}
 
 	// A live/session album's individual track titles are usually just the
-	// plain song name - the qualifier is tagged on the ALBUM title instead,
-	// so checking plexTitle alone misses live-album tracks tagged this way.
-	plexIsAlternateVersion := hasAlternateVersionIndicator(plexTitle) || hasAlternateVersionIndicator(albumName)
-	plexIsRemix := hasRemixIndicator(plexTitle) || hasRemixIndicator(albumName)
+	// plain song name - check albumName with explicit album qualifiers so
+	// studio albums like "Live Through This" are not penalized. MusicBrainz
+	// MBID live checks run in FindBestMatch on gate-passing candidates only,
+	// keeping ScorePlexCandidate pure and fast.
+	plexIsAlternateVersion := HasAlternateVersionIndicator(plexTitle) || hasAlternateAlbumIndicator(albumName)
+	plexIsRemix := hasRemixIndicator(plexTitle) || hasRemixAlbumIndicator(albumName)
 	remixPenalty := 0.0
 	if !hasRemixIndicator(sourceTitle) && plexIsRemix {
 		remixPenalty = 30
 	}
 	alternateVersionPenalty := 0.0
-	if !hasAlternateVersionIndicator(sourceTitle) && plexIsAlternateVersion {
+	if !HasAlternateVersionIndicator(sourceTitle) && plexIsAlternateVersion {
 		alternateVersionPenalty = 35
 	}
 	score -= max(remixPenalty, alternateVersionPenalty)
@@ -250,22 +366,32 @@ func ScorePlexCandidate(sourceTitle, sourceArtist string, result plex.Track, set
 		score += 10
 	}
 
+	// Keep the +50 non-compilation preference and low-rating tie penalty on
+	// rankScore only: studio albums and higher-rated/unrated copies win when
+	// multiple candidates exist, without masking version penalties or marking
+	// a user's only owned copy of a 1-2 star track as missing.
+	rankScore := score
+	if result.UserRating > 0 && result.UserRating <= 4.0 {
+		rankScore -= 25
+	}
 	if settings.PreferNonCompilation {
 		switch {
 		case hasDistinctTrackArtist:
 			if !trackArtistMatches && !anyArtistMatches && !allowTitleOnlyMatch {
 				score -= 30
+				rankScore -= 30
 			}
 		case albumArtistMatches:
-			score += 50
+			rankScore += 50
 		case isCompilation:
 			score -= 30
+			rankScore -= 30
 		}
 	}
 
 	clamped := min(100, max(0, score))
 	return ScoredCandidate{
-		Score: clamped, RankScore: score, PlexTitle: plexTitle, PlexArtist: plexArtist, PlexAlbum: albumName,
+		Score: clamped, RankScore: rankScore, PlexTitle: plexTitle, PlexArtist: plexArtist, PlexAlbum: albumName,
 		PlexCodec: result.Codec(), PlexBitrate: firstBitrate(result),
 	}
 }
@@ -295,10 +421,12 @@ func calculateMatchScore(sourceTitle, sourceArtist, plexTitle, plexArtist string
 	default:
 		sourceWords := strings.Fields(cleanSourceTitle)
 		plexWords := strings.Fields(cleanPlexTitle)
+		used := make([]bool, len(plexWords))
 		matches := 0
 		for _, w := range sourceWords {
-			for _, pw := range plexWords {
-				if pw == w {
+			for i, pw := range plexWords {
+				if !used[i] && pw == w {
+					used[i] = true
 					matches++
 					break
 				}
@@ -328,7 +456,7 @@ func bestArtistScore(sourceArtist, plexArtist string, settings Settings) float64
 	sourceNames := normalizeList(splitArtists(sourceArtist), settings)
 	plexNames := normalizeList(splitArtists(plexArtist), settings)
 	if len(sourceNames) == 0 || len(plexNames) == 0 {
-		return artistPairScore("", "")
+		return 0
 	}
 
 	best := 0.0
@@ -352,6 +480,9 @@ func normalizeList(names []string, settings Settings) []string {
 }
 
 func artistPairScore(cleanSource, cleanPlex string) float64 {
+	if cleanSource == "" || cleanPlex == "" {
+		return 0
+	}
 	if cleanSource == cleanPlex {
 		return 100
 	}
@@ -363,8 +494,9 @@ func artistPairScore(cleanSource, cleanPlex string) float64 {
 
 // IsPreferredCandidate breaks a tie between two gate-passing candidates
 // that scored identically (e.g. the same song on both a "Greatest Hits"
-// reissue and the original album): prefer a Remastered edition, then
-// whichever release is older. Never overrides a genuine score difference.
+// reissue and the original album): prefer a Remastered edition, then lossless
+// over lossy, higher bitrate, higher Plex rating, and finally older release
+// year. Never overrides a genuine score difference.
 func IsPreferredCandidate(candidateResult plex.Track, candidate ScoredCandidate, currentResult plex.Track, current ScoredCandidate) bool {
 	if candidate.RankScore != current.RankScore {
 		return candidate.RankScore > current.RankScore
@@ -374,6 +506,20 @@ func IsPreferredCandidate(candidateResult plex.Track, candidate ScoredCandidate,
 	currentRemastered := hasRemasterIndicator(currentResult.Title) || hasRemasterIndicator(currentResult.ParentTitle)
 	if candidateRemastered != currentRemastered {
 		return candidateRemastered
+	}
+
+	candidateLossless := candidateResult.IsLossless()
+	currentLossless := currentResult.IsLossless()
+	if candidateLossless != currentLossless {
+		return candidateLossless
+	}
+
+	if candidate.PlexBitrate != current.PlexBitrate {
+		return candidate.PlexBitrate > current.PlexBitrate
+	}
+
+	if candidateResult.UserRating != currentResult.UserRating {
+		return candidateResult.UserRating > currentResult.UserRating
 	}
 
 	candidateYear := yearOrInfinity(candidateResult)

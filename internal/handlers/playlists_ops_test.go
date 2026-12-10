@@ -201,7 +201,7 @@ func TestRename_UpdatesPlexAndTrackedRow(t *testing.T) {
 	})
 	seedUserServer(t, sqlDB, user.ID, srv.URL)
 
-	tracked, err := db.CreatePlaylistRow(sqlDB, user.ID, "rk-1", "Old Name", "spotify", "")
+	tracked, err := db.CreatePlaylistRowForServer(sqlDB, user.ID, "", "rk-1", "Old Name", "spotify", "")
 	if err != nil {
 		t.Fatalf("CreatePlaylistRow: %v", err)
 	}

@@ -1,8 +1,8 @@
-// This file ports plex.ts's discovery/mix-seeding queries (roughly lines
-// 1428-2128): recently-played and stale-played track lookups, artist
+// This file holds the discovery/mix-seeding queries: recently-played and
+// stale-played track lookups, artist
 // search/details/albums/popular-tracks, sonic and metadata-based similarity,
 // related hubs, recently-added albums, and the advanced multi-field track
-// filter. internal/services/mixes (not yet ported) is the consumer - these
+// filter. internal/services/mixes is the consumer - these
 // are all read-only GET queries against a user's own Plex server.
 package plex
 
@@ -17,7 +17,7 @@ import (
 
 // GetRecentTracks returns tracks played within the last `days` days, most
 // recently played first. Plex's own sort only orders server-side; the
-// day-cutoff filter happens client-side same as plex.ts's getRecentTracks.
+// day-cutoff filter happens client-side.
 func (c *Client) GetRecentTracks(libraryID string, days, limit int) ([]Track, error) {
 	if days <= 0 {
 		days = 7
@@ -30,7 +30,7 @@ func (c *Client) GetRecentTracks(libraryID string, days, limit int) ([]Track, er
 	if err != nil {
 		return nil, err
 	}
-	tracks, err := decodeTracks(mc.MediaContainer.Metadata)
+	tracks, err := DecodeTracks(mc.MediaContainer.Metadata)
 	if err != nil {
 		return nil, err
 	}
@@ -52,7 +52,7 @@ func (c *Client) SearchArtist(libraryID, name string) (*Track, error) {
 	if err != nil {
 		return nil, err
 	}
-	artists, err := decodeTracks(mc.MediaContainer.Metadata)
+	artists, err := DecodeTracks(mc.MediaContainer.Metadata)
 	if err != nil || len(artists) == 0 {
 		return nil, err
 	}
@@ -71,7 +71,7 @@ func (c *Client) GetArtistPopularTracks(libraryID, artistKey string, limit int) 
 		for _, h := range mc.MediaContainer.Hub {
 			title := strings.ToLower(h.Title)
 			if title == "popular" || title == "top tracks" {
-				tracks, err := decodeTracks(h.Metadata)
+				tracks, err := DecodeTracks(h.Metadata)
 				if err != nil {
 					return nil, err
 				}
@@ -92,7 +92,7 @@ func (c *Client) GetArtistPopularTracks(libraryID, artistKey string, limit int) 
 	if err != nil {
 		return nil, err
 	}
-	tracks, err := decodeTracks(mc.MediaContainer.Metadata)
+	tracks, err := DecodeTracks(mc.MediaContainer.Metadata)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +113,7 @@ func (c *Client) GetArtistDetails(artistKey string) (*Track, error) {
 	if len(mc.MediaContainer.Metadata) == 0 {
 		return nil, nil
 	}
-	tracks, err := decodeTracks(mc.MediaContainer.Metadata[:1])
+	tracks, err := DecodeTracks(mc.MediaContainer.Metadata[:1])
 	if err != nil || len(tracks) == 0 {
 		return nil, err
 	}
@@ -126,7 +126,7 @@ func (c *Client) GetArtistAlbums(artistKey string) ([]Track, error) {
 	if err != nil {
 		return nil, err
 	}
-	return decodeTracks(mc.MediaContainer.Metadata)
+	return DecodeTracks(mc.MediaContainer.Metadata)
 }
 
 // GetAlbumTracks returns every track on an album.
@@ -135,12 +135,12 @@ func (c *Client) GetAlbumTracks(albumRatingKey string) ([]Track, error) {
 	if err != nil {
 		return nil, err
 	}
-	return decodeTracks(mc.MediaContainer.Metadata)
+	return DecodeTracks(mc.MediaContainer.Metadata)
 }
 
 // GetSimilarTracks tries Plex's sonic-analysis "nearest" endpoint first,
 // falling back to metadata-based "similar" if sonic analysis isn't
-// available for this track. Matches plex.ts: both tiers failing yields an
+// available for this track. Both tiers failing yields an
 // empty slice, not an error - similarity is a nice-to-have for mix seeding,
 // never worth aborting a whole mix generation over.
 func (c *Client) GetSimilarTracks(trackKey string, limit int) ([]Track, error) {
@@ -149,18 +149,18 @@ func (c *Client) GetSimilarTracks(trackKey string, limit int) ([]Track, error) {
 	}
 	path := "/library/metadata/" + url.PathEscape(trackKey) + "/nearest"
 	if mc, err := c.getWithHeaders(path, map[string]string{"X-Plex-Container-Size": strconv.Itoa(limit)}); err == nil {
-		return decodeTracks(mc.MediaContainer.Metadata)
+		return DecodeTracks(mc.MediaContainer.Metadata)
 	}
 	mc, err := c.get("/library/metadata/" + url.PathEscape(trackKey) + "/similar?count=" + strconv.Itoa(limit))
 	if err != nil {
 		return nil, nil
 	}
-	return decodeTracks(mc.MediaContainer.Metadata)
+	return DecodeTracks(mc.MediaContainer.Metadata)
 }
 
 // GetRelatedHubs returns an artist's or track's "Related" content hubs
 // (e.g. "Fans Also Like", "Similar Artists"). A failure here is swallowed
-// (returns an empty slice) same as plex.ts, except for an already-known
+// (returns an empty slice), except for an already-known
 // unreachable server, which propagates so callers can distinguish "no
 // related content" from "server down".
 func (c *Client) GetRelatedHubs(ratingKey string) ([]Hub, error) {
@@ -177,15 +177,18 @@ func (c *Client) GetRelatedHubs(ratingKey string) ([]Hub, error) {
 // GetStalePlayedTracks returns tracks not played in daysAgo days (oldest
 // play first), optionally interleaved with never-played tracks so they
 // aren't crowded out by a stale-play pool that's already bigger than limit
-// on its own - see plex.ts's comment on why Time Capsule wants
-// includeNeverPlayed=true while Daily Mix rediscoveries want it false.
+// on its own. Time Capsule wants includeNeverPlayed=true while Daily Mix
+// rediscoveries want it false.
 func (c *Client) GetStalePlayedTracks(libraryID string, daysAgo, limit int, includeNeverPlayed bool) ([]Track, error) {
+	if limit <= 0 {
+		limit = 50
+	}
 	path := "/library/sections/" + url.PathEscape(libraryID) + "/all?type=10&sort=lastViewedAt:asc&lastViewedAt>>=0"
 	mc, err := c.getWithHeaders(path, map[string]string{"X-Plex-Container-Size": strconv.Itoa(limit * 2)})
 	if err != nil {
 		return nil, err
 	}
-	tracks, err := decodeTracks(mc.MediaContainer.Metadata)
+	tracks, err := DecodeTracks(mc.MediaContainer.Metadata)
 	if err != nil {
 		return nil, err
 	}
@@ -210,7 +213,7 @@ func (c *Client) GetStalePlayedTracks(libraryID string, daysAgo, limit int, incl
 	if err != nil {
 		return nil, err
 	}
-	neverPlayed, err := decodeTracks(neverMC.MediaContainer.Metadata)
+	neverPlayed, err := DecodeTracks(neverMC.MediaContainer.Metadata)
 	if err != nil {
 		return nil, err
 	}
@@ -247,13 +250,12 @@ func (c *Client) GetRecentlyAddedAlbums(libraryID string, limit int) ([]Track, e
 	if err != nil {
 		return nil, err
 	}
-	return decodeTracks(mc.MediaContainer.Metadata)
+	return DecodeTracks(mc.MediaContainer.Metadata)
 }
 
-// AdvancedFilterOptions mirrors plex.ts's getTracksWithAdvancedFilters
-// options object 1:1 - see that function's comments for what each field
-// means. Fields left at their zero value are simply omitted from the
-// query/client-side filtering, same as `undefined` in the TS version.
+// AdvancedFilterOptions are the filters for GetTracksWithAdvancedFilters.
+// Fields left at their zero value are simply omitted from the
+// query/client-side filtering.
 type AdvancedFilterOptions struct {
 	PlayedInLastDays    int
 	NotPlayedInLastDays int
@@ -313,8 +315,7 @@ var advancedFilterSortFields = map[string]string{
 // plus complex boolean logic (push/or/pop for "any of several codecs") via
 // raw query-string filters, then applies client-side filtering for the
 // fields Plex can't query server-side (genre/mood/style/collection/label
-// tag lists, artist/album substring match) - a direct port of plex.ts's
-// same two-stage approach.
+// tag lists, artist/album substring match).
 func (c *Client) GetTracksWithAdvancedFilters(libraryID string, opts AdvancedFilterOptions) ([]Track, error) {
 	now := time.Now().Unix()
 	var filters []string
@@ -394,7 +395,9 @@ func (c *Client) GetTracksWithAdvancedFilters(libraryID string, opts AdvancedFil
 	if len(filters) > 0 {
 		path += "&" + strings.Join(filters, "&")
 	}
-	if opts.SortBy != "" && opts.SortBy != "random" {
+	if opts.SortBy == "random" {
+		path += "&sort=random"
+	} else if opts.SortBy != "" {
 		sortField := opts.SortBy
 		if mapped, ok := advancedFilterSortFields[opts.SortBy]; ok {
 			sortField = mapped
@@ -409,17 +412,52 @@ func (c *Client) GetTracksWithAdvancedFilters(libraryID string, opts AdvancedFil
 	if limit <= 0 {
 		limit = 1000
 	}
-	path += "&X-Plex-Container-Size=" + strconv.Itoa(limit)
 
-	mc, err := c.get(path)
-	if err != nil {
-		return nil, err
-	}
-	tracks, err := decodeTracks(mc.MediaContainer.Metadata)
-	if err != nil {
-		return nil, err
+	var tracks []Track
+	if hasClientAdvancedFilters(opts) {
+		seen := make(map[string]bool)
+		if err := c.forEachTrackPage(path, func(page []Track) (bool, error) {
+			for _, t := range filterAdvancedTracks(page, opts) {
+				if seen[t.RatingKey] {
+					continue
+				}
+				seen[t.RatingKey] = true
+				tracks = append(tracks, t)
+				if len(tracks) >= limit {
+					return false, nil
+				}
+			}
+			return true, nil
+		}); err != nil {
+			return nil, err
+		}
+	} else {
+		mc, err := c.getWithHeaders(path, map[string]string{"X-Plex-Container-Size": strconv.Itoa(limit)})
+		if err != nil {
+			return nil, err
+		}
+		tracks, err = DecodeTracks(mc.MediaContainer.Metadata)
+		if err != nil {
+			return nil, err
+		}
 	}
 
+	if opts.SortBy == "random" {
+		rand.Shuffle(len(tracks), func(i, j int) { tracks[i], tracks[j] = tracks[j], tracks[i] })
+	}
+
+	return tracks, nil
+}
+
+func hasClientAdvancedFilters(opts AdvancedFilterOptions) bool {
+	return len(opts.Genres) > 0 || len(opts.ExcludeGenres) > 0 ||
+		len(opts.Moods) > 0 || len(opts.ExcludeMoods) > 0 ||
+		len(opts.Styles) > 0 || len(opts.ExcludeStyles) > 0 ||
+		len(opts.Collections) > 0 || len(opts.Labels) > 0 ||
+		len(opts.ArtistNames) > 0 || len(opts.AlbumTitles) > 0
+}
+
+func filterAdvancedTracks(tracks []Track, opts AdvancedFilterOptions) []Track {
 	tracks = filterByTags(tracks, opts.Genres, opts.ExcludeGenres, func(t Track) []Tag { return t.Genre })
 	tracks = filterByTags(tracks, opts.Moods, opts.ExcludeMoods, func(t Track) []Tag { return t.Mood })
 	tracks = filterByTags(tracks, opts.Styles, opts.ExcludeStyles, func(t Track) []Tag { return t.Style })
@@ -428,8 +466,7 @@ func (c *Client) GetTracksWithAdvancedFilters(libraryID string, opts AdvancedFil
 	if len(opts.Labels) > 0 {
 		labels := lowerAll(opts.Labels)
 		tracks = filterSlice(tracks, func(t Track) bool {
-			label := strings.ToLower(t.ParentStudio)
-			return containsAnySubstring(labels, label)
+			return containsAnySubstring(labels, strings.ToLower(t.ParentStudio))
 		})
 	}
 	if len(opts.ArtistNames) > 0 {
@@ -444,12 +481,7 @@ func (c *Client) GetTracksWithAdvancedFilters(libraryID string, opts AdvancedFil
 			return containsAnySubstring(titles, strings.ToLower(t.ParentTitle))
 		})
 	}
-
-	if opts.SortBy == "random" {
-		rand.Shuffle(len(tracks), func(i, j int) { tracks[i], tracks[j] = tracks[j], tracks[i] })
-	}
-
-	return tracks, nil
+	return tracks
 }
 
 func lowerAll(s []string) []string {
@@ -461,9 +493,7 @@ func lowerAll(s []string) []string {
 }
 
 // containsAnySubstring reports whether needle is a substring of haystack
-// for any needle in needles - matches plex.ts's `artistLower.some(artist =>
-// artistName.includes(artist))` pattern used for label/artist/album
-// filters.
+// for any needle in needles - used for label/artist/album filters.
 func containsAnySubstring(needles []string, haystack string) bool {
 	for _, n := range needles {
 		if strings.Contains(haystack, n) {
@@ -483,7 +513,7 @@ func filterSlice(tracks []Track, keep func(Track) bool) []Track {
 	return out
 }
 
-// filterByTags applies plex.ts's include/exclude genre-style tag filtering:
+// filterByTags applies include/exclude genre-style tag filtering:
 // keep a track if it has any of the included tags (skipped when includes is
 // empty), then drop it if it has any of the excluded tags.
 func filterByTags(tracks []Track, includes, excludes []string, tagsOf func(Track) []Tag) []Track {
@@ -522,11 +552,11 @@ type SonicRange struct {
 	Min, Max float64
 }
 
-// SonicSimilarOptions mirrors plex.ts's getSonicallySimilarTracks options.
+// SonicSimilarOptions are the options for GetSonicallySimilarTracks.
 type SonicSimilarOptions struct {
-	// MaxDistance is accepted for API-shape parity with plex.ts but unused
-	// there too (Plex's /nearest endpoint doesn't take a distance param) -
-	// kept as a documented no-op rather than silently dropped.
+	// MaxDistance is accepted but unused (Plex's /nearest endpoint doesn't
+	// take a distance param) - kept as a documented no-op rather than
+	// silently dropped.
 	MaxDistance float64
 	Limit       int
 
@@ -553,11 +583,14 @@ func (c *Client) GetSonicallySimilarTracks(seedTrackKey, _libraryID string, opts
 		limit = 50
 	}
 
-	mc, err := c.get("/library/metadata/" + url.PathEscape(seedTrackKey) + "/nearest?limit=" + strconv.Itoa(limit))
+	mc, err := c.getWithHeaders(
+		"/library/metadata/"+url.PathEscape(seedTrackKey)+"/nearest?limit="+strconv.Itoa(limit),
+		map[string]string{"X-Plex-Container-Size": strconv.Itoa(limit)},
+	)
 	if err != nil {
 		return c.GetSimilarTracks(seedTrackKey, limit)
 	}
-	tracks, err := decodeTracks(mc.MediaContainer.Metadata)
+	tracks, err := DecodeTracks(mc.MediaContainer.Metadata)
 	if err != nil {
 		return nil, err
 	}
@@ -568,7 +601,7 @@ func (c *Client) GetSonicallySimilarTracks(seedTrackKey, _libraryID string, opts
 	return filterSlice(tracks, func(t Track) bool {
 		a := t.MusicAnalysis
 		if a == nil {
-			return true // include if no analysis data, matching plex.ts
+			return true // include if no analysis data
 		}
 		if r := opts.TempoRange; r != nil && (a.Tempo < r.Min || a.Tempo > r.Max) {
 			return false
@@ -587,80 +620,16 @@ type notFoundError struct{ Message string }
 
 func (e *notFoundError) Error() string { return e.Message }
 
-// libraryDirectoryTitles fetches a library's genre/mood/style/collection
-// "Directory" list (Plex's per-library metadata browse endpoints) and
-// returns their titles sorted alphabetically. Matches plex.ts's four
-// getLibrary*() methods: any request failure yields an empty slice rather
-// than an error, since these feed optional filter dropdowns.
-func (c *Client) libraryDirectoryTitles(libraryID, kind string) []string {
-	mc, err := c.get("/library/sections/" + url.PathEscape(libraryID) + "/" + kind)
+// GetLibraryFacet fetches the distinct values of a Plex library facet.
+func (c *Client) GetLibraryFacet(libraryID, kind string) ([]string, error) {
+	mc, err := c.get("/library/sections/" + url.PathEscape(libraryID) + "/" + url.PathEscape(kind))
 	if err != nil {
-		return []string{}
+		return nil, err
 	}
 	out := make([]string, 0, len(mc.MediaContainer.Directory))
 	for _, d := range mc.MediaContainer.Directory {
 		out = append(out, d.Title)
 	}
 	sort.Strings(out)
-	return out
-}
-
-// GetLibraryGenres ports plex.ts's getLibraryGenres.
-func (c *Client) GetLibraryGenres(libraryID string) []string {
-	return c.libraryDirectoryTitles(libraryID, "genre")
-}
-
-// GetLibraryMoods ports plex.ts's getLibraryMoods.
-func (c *Client) GetLibraryMoods(libraryID string) []string {
-	return c.libraryDirectoryTitles(libraryID, "mood")
-}
-
-// GetLibraryStyles ports plex.ts's getLibraryStyles.
-func (c *Client) GetLibraryStyles(libraryID string) []string {
-	return c.libraryDirectoryTitles(libraryID, "style")
-}
-
-// GetLibraryCollections ports plex.ts's getLibraryCollections.
-func (c *Client) GetLibraryCollections(libraryID string) []string {
-	return c.libraryDirectoryTitles(libraryID, "collection")
-}
-
-// GetLibraryStudios, GetLibraryContentRatings, GetLibraryYears, and
-// GetLibraryActors round out libraryDirectoryTitles' facet coverage for
-// Dynamic Collections (DESIGN.md §11.11's dynamic-collection-set builder,
-// scheduler.GenerateDynamicCollections) - same Plex "Directory" browse
-// endpoint as genre/mood/style/collection above, just a different facet
-// kind. "decade" has no such endpoint on its own; callers derive it from
-// GetLibraryYears instead.
-func (c *Client) GetLibraryStudios(libraryID string) []string {
-	return c.libraryDirectoryTitles(libraryID, "studio")
-}
-
-func (c *Client) GetLibraryContentRatings(libraryID string) []string {
-	return c.libraryDirectoryTitles(libraryID, "contentRating")
-}
-
-func (c *Client) GetLibraryYears(libraryID string) []string {
-	return c.libraryDirectoryTitles(libraryID, "year")
-}
-
-func (c *Client) GetLibraryActors(libraryID string) []string {
-	return c.libraryDirectoryTitles(libraryID, "actor")
-}
-
-// GetLibraryDirectors and GetLibraryWriters round out the facet set with
-// the two credit types Kometa's own community configs lean on most for
-// person-based collections (fscorrupt/directors.yml's Director/Writer
-// templates) - not independently live-verified against a real Plex server
-// the way genre/actor/studio were (same caveat as GetLibraryContentRatings/
-// GetLibraryYears): Plex's per-library "Directory" browse endpoint is
-// confirmed to exist for genre/mood/style/collection/actor, and director/
-// writer are documented as the same kind of facet, but a field-name
-// mismatch here is the first place to look if either comes back empty.
-func (c *Client) GetLibraryDirectors(libraryID string) []string {
-	return c.libraryDirectoryTitles(libraryID, "director")
-}
-
-func (c *Client) GetLibraryWriters(libraryID string) []string {
-	return c.libraryDirectoryTitles(libraryID, "writer")
+	return out, nil
 }

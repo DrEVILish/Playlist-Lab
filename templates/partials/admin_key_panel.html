@@ -1,0 +1,16 @@
+{{define "partials/admin_key_panel.html"}}{{$p := .Panel}}
+<form hx-post="/admin/{{$p.Slug}}/config" hx-target="#settings-panel-admin-{{$p.Slug}}" hx-swap="innerHTML">
+  <div class="stack">
+    <div class="field">
+      <label class="label" for="{{$p.Slug}}-api-key">{{$p.Label}}</label>
+      <input id="{{$p.Slug}}-api-key" type="password" name="apiKey" class="input" placeholder="{{if .APIKey}}Saved. Paste a new {{$p.Term}} to replace it{{else}}{{$p.Hint}}{{end}}" autocomplete="off">
+    </div>
+  </div>
+  {{if .Notice}}<div class="alert alert-success">{{.Notice}}</div>{{end}}
+  {{if .Error}}<div class="alert alert-danger">{{.Error}}</div>{{end}}
+  <div class="cluster">
+    <button type="submit" class="btn btn-primary btn-sm">Save {{$p.Name}} Config</button>
+    {{if .APIKey}}<button type="button" class="btn btn-tertiary btn-sm" hx-post="/admin/{{$p.Slug}}/config" hx-vals='{"clear":"1"}' hx-target="#settings-panel-admin-{{$p.Slug}}" hx-swap="innerHTML" hx-confirm="Remove the saved {{$p.Term}}?">Remove {{$p.Term}}</button>{{end}}
+  </div>
+</form>
+{{end}}

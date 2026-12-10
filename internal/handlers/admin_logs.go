@@ -1,8 +1,7 @@
-// Admin Logs tab, ported from routes/admin.ts's /logs, /log-level and
-// DELETE /logs. Until now this panel rendered a "not yet ported" note.
+// Admin Logs tab: list, log level, clear, live tail and CSV export.
 //
-// The reading strategy is the Node route's, for the reason its own comment
-// gives: scan newest line first and stop once enough matches are found,
+// The reading strategy: scan newest line first and stop once enough matches
+// are found,
 // rather than parsing all ~20,000 lines of every 5MB file to return a couple
 // of hundred of them. The level filter has to be applied during the scan
 // rather than to a fixed tail afterwards - errors are sparse, so the last N
@@ -62,12 +61,9 @@ func RegisterAdminLogs(r chi.Router, mw *auth.Middleware, h *AdminLogsHandler) {
 }
 
 // logAttr is one slog key-value pair beyond the three every entry always
-// has (time/level/msg), shown in the entry's expandable detail. Previously
-// only a "service" field was pulled out by name, but nothing in this
-// codebase ever logs a "service" attr - it was dead weight ported from the
-// Node app's winston setup, and every entry's disclosure triangle expanded
-// to reveal nothing. Capturing whatever attrs a call actually logged
-// (error, path, userId, ...) makes that triangle mean something.
+// has (time/level/msg), shown in the entry's expandable detail. Whatever
+// attrs a call actually logged (error, path, userId, ...) are captured, so
+// the disclosure triangle always has something to show.
 type logAttr struct {
 	Key   string
 	Value string
@@ -87,8 +83,8 @@ type logEntry struct {
 }
 
 // severity orders the levels so a configured floor can be applied to
-// already-written history. Mirrors isAtLeastAsSevere() in the Node route:
-// without it, setting the server to error-only still showed info entries
+// already-written history: without it, setting the server to error-only still
+// showed info entries
 // here, because combined.log keeps whatever was written before the change.
 var severity = map[string]int{"debug": 0, "info": 1, "warn": 2, "error": 3}
 
@@ -113,10 +109,11 @@ func combinedLogPaths(dir string) []string {
 }
 
 // readEntries returns up to limit entries at or above both the configured
-// floor and any explicit level filter, newest first, plus whether it stopped
-// early (so the UI can say the view is truncated).
-func readEntries(dir, levelFilter string, limit int) ([]logEntry, bool) {
+// floor and any explicit level/query filter, newest first, plus whether it
+// stopped early (so the UI can say the view is truncated).
+func readEntries(dir, levelFilter, queryFilter string, limit int) ([]logEntry, bool) {
 	floor := severity[logging.CurrentLevel()]
+	q := strings.ToLower(strings.TrimSpace(queryFilter))
 	var entries []logEntry
 	scannedAll := true
 
@@ -127,7 +124,7 @@ func readEntries(dir, levelFilter string, limit int) ([]logEntry, bool) {
 		}
 		lines, err := readLines(path)
 		if err != nil {
-			slog.Warn("admin log viewer: unreadable log file", "error", err, "path", path)
+			slog.Warn("admin log viewer: unreadable log file", "component", "admin", "error", err, "path", path)
 			continue
 		}
 		for i := len(lines) - 1; i >= 0; i-- {
@@ -146,6 +143,9 @@ func readEntries(dir, levelFilter string, limit int) ([]logEntry, bool) {
 			if severity[e.Level] < floor {
 				continue
 			}
+			if q != "" && !matchesLogQuery(e, q) {
+				continue
+			}
 			entries = append(entries, e)
 		}
 	}
@@ -155,6 +155,18 @@ func readEntries(dir, levelFilter string, limit int) ([]logEntry, bool) {
 		entries = entries[:limit]
 	}
 	return entries, !scannedAll
+}
+
+func matchesLogQuery(e logEntry, lowerQuery string) bool {
+	if strings.Contains(strings.ToLower(e.Message), lowerQuery) || strings.Contains(strings.ToLower(e.Level), lowerQuery) {
+		return true
+	}
+	for _, a := range e.Attrs {
+		if strings.Contains(strings.ToLower(a.Key), lowerQuery) || strings.Contains(strings.ToLower(a.Value), lowerQuery) {
+			return true
+		}
+	}
+	return false
 }
 
 func readLines(path string) ([]string, error) {
@@ -177,8 +189,7 @@ func readLines(path string) ([]string, error) {
 }
 
 // parseEntry reads one slog JSON line. A line still being written when the
-// file was read won't parse; it is surfaced as-is rather than dropped,
-// matching the Node route's handling of partial winston lines.
+// file was read won't parse; it is surfaced as-is rather than dropped.
 //
 // Unmarshals into a generic map rather than a fixed struct so that whatever
 // extra key-value attrs a particular slog call logged (error, path,
@@ -229,14 +240,15 @@ func parseEntry(line string) logEntry {
 	}
 }
 
-func (h *AdminLogsHandler) render(w http.ResponseWriter, levelFilter string, limit int, notice string) {
-	entries, truncated := readEntries(h.LogDir, levelFilter, limit)
+func (h *AdminLogsHandler) render(w http.ResponseWriter, levelFilter, queryFilter string, limit int, notice string) {
+	entries, truncated := readEntries(h.LogDir, levelFilter, queryFilter, limit)
 	h.Tmpl.RenderPartial(w, "partials/admin_logs.html", map[string]any{
 		"Entries":      entries,
 		"Truncated":    truncated,
 		"Level":        logging.CurrentLevel(),
 		"Levels":       logging.Levels,
 		"Filter":       levelFilter,
+		"Query":        queryFilter,
 		"Limit":        limit,
 		"Notice":       notice,
 		"LimitOptions": []int{50, 200, 500, 1000},
@@ -244,10 +256,10 @@ func (h *AdminLogsHandler) render(w http.ResponseWriter, levelFilter string, lim
 }
 
 func (h *AdminLogsHandler) list(w http.ResponseWriter, r *http.Request) {
-	h.render(w, r.URL.Query().Get("filter"), logLimit(r.URL.Query().Get("limit")), "")
+	h.render(w, r.URL.Query().Get("filter"), r.URL.Query().Get("q"), logLimit(r.URL.Query().Get("limit")), "")
 }
 
-// stream is GET /admin/logs/stream - an SSE endpoint (DESIGN.md §11.5/§17)
+// stream is GET /admin/logs/stream - an SSE endpoint
 // pushing one rendered "adminLogEntry" fragment per new line the
 // internal/logging broadcaster publishes, filtered by the same severity
 // floor and optional ?filter= level readEntries/list already apply, so a
@@ -260,6 +272,7 @@ func (h *AdminLogsHandler) stream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	levelFilter := r.URL.Query().Get("filter")
+	queryFilter := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -293,6 +306,9 @@ func (h *AdminLogsHandler) stream(w http.ResponseWriter, r *http.Request) {
 			if severity[e.Level] < severity[logging.CurrentLevel()] {
 				continue
 			}
+			if queryFilter != "" && !matchesLogQuery(e, queryFilter) {
+				continue
+			}
 			var buf strings.Builder
 			if err := h.Tmpl.partials.ExecuteTemplate(&buf, "adminLogEntry", e); err != nil {
 				continue
@@ -309,11 +325,11 @@ func (h *AdminLogsHandler) stream(w http.ResponseWriter, r *http.Request) {
 }
 
 // exportCSV is GET /admin/logs/export - same stdlib encoding/csv approach as
-// PlaylistsHandler.exportCSV/MissingHandler.exportCSV (DESIGN.md §8.6),
+// PlaylistsHandler.exportCSV/MissingHandler.exportCSV,
 // reusing readEntries with the same ?filter=/?limit= the log viewer itself
 // is currently showing, so the download matches what's on screen.
 func (h *AdminLogsHandler) exportCSV(w http.ResponseWriter, r *http.Request) {
-	entries, _ := readEntries(h.LogDir, r.URL.Query().Get("filter"), logLimit(r.URL.Query().Get("limit")))
+	entries, _ := readEntries(h.LogDir, r.URL.Query().Get("filter"), r.URL.Query().Get("q"), logLimit(r.URL.Query().Get("limit")))
 
 	w.Header().Set("Content-Type", "text/csv")
 	w.Header().Set("Content-Disposition", `attachment; filename="admin-logs.csv"`)
@@ -346,15 +362,15 @@ func (h *AdminLogsHandler) setLevel(w http.ResponseWriter, r *http.Request) {
 	requested := r.FormValue("level")
 	if err := logging.SetLevel(requested); err != nil {
 		h.Notifications.Add(user.ID, notifications.TypeAction, "Set log level", err.Error(), notifications.StatusError, nil)
-		h.render(w, r.FormValue("filter"), logLimit(r.FormValue("limit")), err.Error())
+		h.render(w, r.FormValue("filter"), r.FormValue("q"), logLimit(r.FormValue("limit")), err.Error())
 		return
 	}
 	if err := db.SetAdminConfig(h.DB, adminLogConfigKey, requested); err != nil {
-		slog.Error("failed to persist log level", "error", err)
+		slog.Error("failed to persist log level", "component", "admin", "error", err)
 	}
-	slog.Info("Log level changed by admin", "adminId", user.ID, "level", requested)
+	slog.Info("Log level changed by admin", "component", "admin", "adminId", user.ID, "level", requested)
 	h.Notifications.Add(user.ID, notifications.TypeAction, "Set log level", requested, notifications.StatusSuccess, nil)
-	h.render(w, r.FormValue("filter"), logLimit(r.FormValue("limit")), "Log level set to "+requested+".")
+	h.render(w, r.FormValue("filter"), r.FormValue("q"), logLimit(r.FormValue("limit")), "Log level set to "+requested+".")
 }
 
 // clear truncates the log files in place rather than deleting them: the
@@ -364,25 +380,29 @@ func (h *AdminLogsHandler) clear(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	_ = r.ParseForm()
 	failed := 0
-	for _, path := range combinedLogPaths(h.LogDir) {
-		if path == filepath.Join(h.LogDir, "combined.log") {
-			if err := os.Truncate(path, 0); err != nil {
-				slog.Error("failed to clear log file", "error", err, "path", path)
+	for _, base := range []string{"combined", "error"} {
+		livePath := filepath.Join(h.LogDir, base+".log")
+		matches, _ := filepath.Glob(filepath.Join(h.LogDir, base+"*.log"))
+		for _, path := range matches {
+			if path == livePath {
+				if err := os.Truncate(path, 0); err != nil {
+					slog.Error("failed to clear log file", "component", "admin", "error", err, "path", path)
+					failed++
+				}
+				continue
+			}
+			// Rotations are not held open, so they can just go.
+			if err := os.Remove(path); err != nil {
+				slog.Error("failed to remove rotated log file", "component", "admin", "error", err, "path", path)
 				failed++
 			}
-			continue
-		}
-		// Rotations are not held open, so they can just go.
-		if err := os.Remove(path); err != nil {
-			slog.Error("failed to remove rotated log file", "error", err, "path", path)
-			failed++
 		}
 	}
-	slog.Info("Logs cleared by admin", "adminId", user.ID)
+	slog.Info("Logs cleared by admin", "component", "admin", "adminId", user.ID)
 	if failed > 0 {
 		h.Notifications.Add(user.ID, notifications.TypeAction, "Clear logs", fmt.Sprintf("%d file(s) failed to clear - see server logs", failed), notifications.StatusError, nil)
 	} else {
 		h.Notifications.Add(user.ID, notifications.TypeAction, "Clear logs", "Logs cleared", notifications.StatusSuccess, nil)
 	}
-	h.render(w, r.FormValue("filter"), logLimit(r.FormValue("limit")), "Logs cleared.")
+	h.render(w, r.FormValue("filter"), r.FormValue("q"), logLimit(r.FormValue("limit")), "Logs cleared.")
 }

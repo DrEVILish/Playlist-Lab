@@ -30,13 +30,12 @@ func (f *fakeOAuthTarget) Meta() adapters.ServiceMeta {
 func (f *fakeOAuthTarget) SearchCatalog(ctx context.Context, query string, userID int64, allowLive, allowStatic bool) ([]adapters.MatchResult, error) {
 	return nil, nil
 }
-func (f *fakeOAuthTarget) MatchTracks(ctx context.Context, tracks []adapters.TrackInfo, cfg adapters.TargetConfig, userID int64, progress func(current, total int), isCancelled func() bool) ([]adapters.MatchResult, error) {
+func (f *fakeOAuthTarget) MatchTracks(ctx context.Context, tracks []adapters.TrackInfo, userID int64, progress func(current, total int), isCancelled func() bool) ([]adapters.MatchResult, error) {
 	return nil, nil
 }
-func (f *fakeOAuthTarget) CreatePlaylist(ctx context.Context, name string, matches []adapters.MatchResult, cfg adapters.TargetConfig, userID int64) (string, string, int, error) {
+func (f *fakeOAuthTarget) CreatePlaylist(ctx context.Context, name string, matches []adapters.MatchResult, userID int64) (string, string, int, error) {
 	return "", "", 0, nil
 }
-func (f *fakeOAuthTarget) IsConfigured() bool { return true }
 func (f *fakeOAuthTarget) GetOAuthURL(ctx context.Context, userID int64, redirectURI string) (string, error) {
 	// Deliberately embeds a predictable, attacker-guessable state (the
 	// userID) - exactly the real spotify/youtube adapters' behavior this

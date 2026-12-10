@@ -1,6 +1,6 @@
 // librarysearch.go generalizes discovery.go's GetTracksWithAdvancedFilters
 // (music-only) to movie/show libraries too, for Collections' "smart"
-// rule-based builder (DESIGN.md §11.11). GetTracksWithAdvancedFilters
+// rule-based builder. GetTracksWithAdvancedFilters
 // itself is untouched - this is a deliberately smaller, curated-field
 // sibling, not a replacement: no general boolean-expression DSL, just a
 // flat list of fields AND-combined together, matching what's realistically
@@ -28,7 +28,6 @@ type LibraryFilterOptions struct {
 	Unwatched      bool
 	Moods          []string // music only
 	Styles         []string // music only
-	Limit          int
 }
 
 // SearchLibraryItems is GetTracksWithAdvancedFilters generalized across
@@ -37,21 +36,16 @@ type LibraryFilterOptions struct {
 // model rather than album/artist level.
 func (c *Client) SearchLibraryItems(libraryID string, itemType int, opts LibraryFilterOptions) ([]Track, error) {
 	var filters []string
+	yearField := "year"
+	if itemType == 10 {
+		yearField = "parentYear"
+	}
 
 	if opts.YearFrom > 0 {
-		// Single >=/<= (not doubled >>=/<<=, unlike discovery.go's
-		// parentYear filters used to before this same fix) - confirmed live
-		// against a real movie library: the doubled form silently returns
-		// zero results when left unescaped (Go's URL handling mangles raw
-		// '>>'/'<<' in a path) and gives different, smaller result counts
-		// even when percent-escaped, while the single form both matches
-		// this file's own addedAt/lastViewedAt/userRating filters below and
-		// is confirmed correct against real data (year>=X&year<=X yields
-		// the same results as an exact year= match).
-		filters = append(filters, "year>="+strconv.Itoa(opts.YearFrom))
+		filters = append(filters, yearField+">="+strconv.Itoa(opts.YearFrom))
 	}
 	if opts.YearTo > 0 {
-		filters = append(filters, "year<="+strconv.Itoa(opts.YearTo))
+		filters = append(filters, yearField+"<="+strconv.Itoa(opts.YearTo))
 	}
 	if opts.Unwatched {
 		// viewCount=0 is the same never-played filter already proven out by
@@ -73,21 +67,18 @@ func (c *Client) SearchLibraryItems(libraryID string, itemType int, opts Library
 	if len(filters) > 0 {
 		path += "&" + strings.Join(filters, "&")
 	}
-	limit := opts.Limit
-	if limit <= 0 {
-		limit = 1000
-	}
-	path += "&X-Plex-Container-Size=" + strconv.Itoa(limit)
 
-	mc, err := c.get(path)
-	if err != nil {
+	var items []Track
+	if err := c.forEachTrackPage(path, func(page []Track) (bool, error) {
+		items = append(items, filterLibraryPage(page, opts)...)
+		return true, nil
+	}); err != nil {
 		return nil, err
 	}
-	items, err := decodeTracks(mc.MediaContainer.Metadata)
-	if err != nil {
-		return nil, err
-	}
+	return items, nil
+}
 
+func filterLibraryPage(items []Track, opts LibraryFilterOptions) []Track {
 	items = filterByTags(items, opts.Genres, nil, func(t Track) []Tag { return t.Genre })
 	items = filterByTags(items, opts.Moods, nil, func(t Track) []Tag { return t.Mood })
 	items = filterByTags(items, opts.Styles, nil, func(t Track) []Tag { return t.Style })
@@ -101,14 +92,13 @@ func (c *Client) SearchLibraryItems(libraryID string, itemType int, opts Library
 			return containsAnySubstring(studios, strings.ToLower(t.Studio))
 		})
 	}
-
-	return items, nil
+	return items
 }
 
 // GetLibraryItemsWithGuids fetches an entire library section's items with
 // their external agent GUIDs included (includeGuids=1 - Plex omits the Guid
 // array by default, confirmed live). Used by Collections' external-list
-// builder (DESIGN.md §11.11) to build a guid -> ratingKey lookup for
+// builder to build a guid -> ratingKey lookup for
 // matching a TMDb/IMDb/TVDb list/chart's entries against what's actually in
 // the library. Pages through the whole section (X-Plex-Container-Start/
 // -Size) rather than one fixed-size request - a library past the old
@@ -126,7 +116,7 @@ func (c *Client) GetLibraryItemsWithGuids(libraryID string, itemType int) ([]Tra
 		if err != nil {
 			return nil, err
 		}
-		items, err := decodeTracks(mc.MediaContainer.Metadata)
+		items, err := DecodeTracks(mc.MediaContainer.Metadata)
 		if err != nil {
 			return nil, err
 		}
@@ -142,8 +132,7 @@ func (c *Client) GetLibraryItemsWithGuids(libraryID string, itemType int) ([]Tra
 var hubTypeForItemType = map[int]string{1: "movie", 2: "show", 10: "track"}
 
 // SearchLibraryItemsByQuery does a free-text title search scoped to one
-// library section, for the Collections manual-item picker (DESIGN.md
-// §11.11). Uses /hubs/search (confirmed against a live server to support
+// library section, for the Collections manual-item picker. Uses /hubs/search (confirmed against a live server to support
 // sectionId scoping) rather than a title= library filter, since that filter
 // needs a type-specific field prefix - track.title= works for tracks
 // (search.go's searchByTitleOnly), but a bare title= silently matches
@@ -161,7 +150,7 @@ func (c *Client) SearchLibraryItemsByQuery(libraryID string, itemType int, query
 	for i := range mc.MediaContainer.Hub {
 		h := &mc.MediaContainer.Hub[i]
 		if h.Type == wantType {
-			return decodeTracks(h.Metadata)
+			return DecodeTracks(h.Metadata)
 		}
 	}
 	return nil, nil

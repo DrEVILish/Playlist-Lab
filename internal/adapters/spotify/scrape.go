@@ -3,68 +3,137 @@ package spotify
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
 	"time"
-
-	"github.com/chromedp/chromedp"
 
 	"github.com/drevilish/playlist-lab/internal/adapters"
 	"github.com/drevilish/playlist-lab/internal/services/browser"
 )
 
-// fetchTracksByScraping ports fetchTracksViaScraping (spotify-source.ts):
-// the fallback FetchTracks below falls to when neither the user's own
-// OAuth token nor an app Client Credentials token can read a playlist -
-// which used to be a rare case (a private-ish playlist) but, since
-// Spotify's Nov 2024 API changes 403 client-credentials tokens on most
-// playlist reads for apps not in Extended Quota Mode, is now the common
-// case for importing someone else's public playlist by URL. Dropping this
-// fallback when the Go rewrite ported only the API happy path is why
-// Spotify import regressed from "just works" in the Node version to
-// erroring on almost every real playlist.
-//
-// Spotify's web player virtual-scrolls its track list (only ~20-30 rows
-// ever exist in the DOM at once), so a single chromedp.Evaluate can't see
-// the whole playlist. v2 scrolled until 8 consecutive scrolls found
-// nothing new; that early-exit needs to inspect each step's result before
-// deciding on the next, but every browser.Scrape call opens a fresh tab
-// (fine for every other adapter's single-shot scrape, not for a
-// stateful multi-step one), so the running Map it collected into would
-// be lost between calls. A fixed 40 scroll+collect passes in one
-// browser.Scrape call keeps everything in the same tab at the cost of a
-// few wasted iterations on a short playlist - simpler than threading a
-// stop condition through chromedp's action list, and 40*600ms is well
-// inside the 90s scrape timeout either way.
+var (
+	embedBaseURL     = "https://open.spotify.com/embed/playlist/"
+	scrapeHTTPClient = &http.Client{Timeout: 20 * time.Second}
+	nextDataPattern  = regexp.MustCompile(`(?s)<script[^>]*\bid=["']__NEXT_DATA__["'][^>]*>(.*?)</script>`)
+)
+
+// fetchTracksByScraping reads Spotify's public /embed/playlist/ SSR JSON first
+// (fast, no browser, returns up to 100 tracks over plain HTTPS; connect Spotify
+// OAuth for full >100-track API pagination), falling back to the headless
+// browser only when embed fails or returns 0 tracks.
 func fetchTracksByScraping(ctx context.Context, playlistID string) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
-	name := oembedTitle(playlistID)
-
-	actions := []chromedp.Action{
-		chromedp.Navigate("https://open.spotify.com/playlist/" + playlistID),
-		chromedp.WaitVisible(`a[href*="/track/"]`, chromedp.ByQuery),
-		chromedp.Sleep(2 * time.Second),
-		chromedp.Evaluate(`window.__plTracks = new Map()`, nil),
-	}
-	// Scroll to the bottom repeatedly first to trigger lazy loading, then
-	// back to the top, matching v2's two-phase approach.
-	for i := 0; i < 10; i++ {
-		actions = append(actions,
-			chromedp.Evaluate(`window.scrollTo(0, document.body.scrollHeight)`, nil),
-			chromedp.Sleep(1*time.Second))
-	}
-	actions = append(actions,
-		chromedp.Evaluate(`window.scrollTo(0, 0)`, nil),
-		chromedp.Sleep(1*time.Second))
-	for i := 0; i < 40; i++ {
-		actions = append(actions,
-			chromedp.Evaluate(collectTracksJS, nil),
-			chromedp.Evaluate(`window.scrollBy(0, 600)`, nil),
-			chromedp.Sleep(600*time.Millisecond))
+	if embedInfo, embedTracks, embedErr := fetchTracksFromEmbed(ctx, playlistID); embedErr == nil && len(embedTracks) > 0 {
+		return embedInfo, embedTracks, nil
 	}
 
+	return scrapeWithBrowser(ctx, playlistID)
+}
+
+func fetchTracksFromEmbed(ctx context.Context, playlistID string) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, embedBaseURL+url.PathEscape(playlistID), nil)
+	if err != nil {
+		return adapters.PlaylistInfo{}, nil, err
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+	resp, err := scrapeHTTPClient.Do(req)
+	if err != nil {
+		return adapters.PlaylistInfo{}, nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return adapters.PlaylistInfo{}, nil, fmt.Errorf("spotify embed status %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return adapters.PlaylistInfo{}, nil, err
+	}
+	return parseSpotifyEmbedHTML(string(body), playlistID)
+}
+
+func parseSpotifyEmbedHTML(html, playlistID string) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
+	m := nextDataPattern.FindStringSubmatch(html)
+	if len(m) < 2 {
+		return adapters.PlaylistInfo{}, nil, fmt.Errorf("spotify embed missing __NEXT_DATA__")
+	}
+	var payload struct {
+		Props struct {
+			PageProps struct {
+				State struct {
+					Data struct {
+						Entity struct {
+							Name     string `json:"name"`
+							CoverArt struct {
+								Sources []struct {
+									URL string `json:"url"`
+								} `json:"sources"`
+							} `json:"coverArt"`
+							TrackList []struct {
+								Title    string `json:"title"`
+								Subtitle string `json:"subtitle"`
+							} `json:"trackList"`
+						} `json:"entity"`
+					} `json:"data"`
+				} `json:"state"`
+			} `json:"pageProps"`
+		} `json:"props"`
+	}
+	if err := json.Unmarshal([]byte(m[1]), &payload); err != nil {
+		return adapters.PlaylistInfo{}, nil, fmt.Errorf("decoding spotify embed json: %w", err)
+	}
+	ent := payload.Props.PageProps.State.Data.Entity
+	tracks := make([]adapters.TrackInfo, 0, len(ent.TrackList))
+	for _, t := range ent.TrackList {
+		title := strings.TrimSpace(strings.ReplaceAll(t.Title, "\u00a0", " "))
+		artist := strings.TrimSpace(strings.ReplaceAll(t.Subtitle, "\u00a0", " "))
+		if title != "" && artist != "" {
+			tracks = append(tracks, adapters.TrackInfo{Title: title, Artist: artist})
+		}
+	}
+	if len(tracks) == 0 {
+		return adapters.PlaylistInfo{}, nil, fmt.Errorf("spotify embed returned 0 tracks")
+	}
+	name := strings.TrimSpace(ent.Name)
+	if name == "" {
+		name = "Spotify Playlist"
+	}
+	cover := ""
+	for _, src := range ent.CoverArt.Sources {
+		if src.URL != "" {
+			cover = src.URL
+			break
+		}
+	}
+	return adapters.PlaylistInfo{
+		ID:         "spotify-" + playlistID,
+		Name:       name,
+		TrackCount: len(tracks),
+		CoverURL:   cover,
+	}, tracks, nil
+}
+
+// scrapeWithBrowser walks Spotify's virtualized list in one tab.
+func scrapeWithBrowser(ctx context.Context, playlistID string) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
+	pageURL := "https://open.spotify.com/playlist/" + url.PathEscape(playlistID)
 	var raw string
-	actions = append(actions, chromedp.Evaluate(`JSON.stringify(Array.from(window.__plTracks.values()))`, &raw))
-
-	if err := browser.Scrape(ctx, "Spotify Browser", 3*time.Minute, actions...); err != nil {
+	err := browser.Scrape(ctx, "Spotify Browser", 3*time.Minute, pageURL, []string{"spotify.com", "scdn.co", "spotifycdn.com"},
+		func(ctx context.Context, p *browser.Page) error {
+			if err := p.WaitSelector(ctx, `a[href*="/track/"]`, 25*time.Second); err != nil {
+				return err
+			}
+			if err := p.Eval(ctx, `window.__plTracks = new Map()`, nil); err != nil {
+				return err
+			}
+			if err := collectPlaylist(ctx, p); err != nil {
+				return err
+			}
+			return p.Eval(ctx, `JSON.stringify(Array.from(window.__plTracks.values()))`, &raw)
+		},
+	)
+	if err != nil {
 		return adapters.PlaylistInfo{}, nil, err
 	}
 
@@ -76,34 +145,73 @@ func fetchTracksByScraping(ctx context.Context, playlistID string) (adapters.Pla
 		return adapters.PlaylistInfo{}, nil, err
 	}
 
-	return adapters.PlaylistInfo{ID: "spotify-" + playlistID, Name: name, TrackCount: len(tracks)}, tracks, nil
+	return adapters.PlaylistInfo{ID: "spotify-" + playlistID, Name: oembedTitle(ctx, pageURL), TrackCount: len(tracks)}, tracks, nil
 }
 
-// collectTracksJS merges newly-visible rows into window.__plTracks (set up
-// before scrolling starts). Ported from fetchTracksViaScraping's per-scroll
-// extraction callback.
+func collectPlaylist(ctx context.Context, p *browser.Page) error {
+	type scrollState struct {
+		Count     int
+		AtEnd     bool
+		ScrollTop int
+	}
+	var prev scrollState
+	stable := 0
+	const maxIterations = 250
+	for i := 0; i < maxIterations && stable < 4; i++ {
+		var current scrollState
+		if err := p.Eval(ctx, collectTracksJS, &current); err != nil {
+			return err
+		}
+		if (current.AtEnd && current.Count == prev.Count) || (i > 0 && current.Count == prev.Count && current.ScrollTop == prev.ScrollTop) {
+			stable++
+		} else {
+			stable = 0
+		}
+		prev = current
+		if err := p.Sleep(ctx, 250*time.Millisecond); err != nil {
+			return fmt.Errorf("Spotify playlist did not finish loading: %w", err)
+		}
+	}
+	return nil
+}
+
 const collectTracksJS = `(() => {
   document.querySelectorAll('a[href*="/track/"]').forEach(link => {
     const href = link.getAttribute('href') || '';
     const m = href.match(/\/track\/([A-Za-z0-9]+)/);
     if (!m) return;
-    const id = m[1];
-    if (window.__plTracks.has(id)) return;
     const row = link.closest('[data-testid="tracklist-row"]') || link.closest('[role="row"]') || link.parentElement;
     if (!row) return;
+    const id = row.getAttribute('aria-rowindex') || m[1];
+    if (window.__plTracks.has(id)) return;
     const title = (link.textContent || '').trim();
     const artist = Array.from(row.querySelectorAll('a[href*="/artist/"]'))
       .map(a => (a.textContent || '').trim()).filter(Boolean).join(', ');
     if (title && artist) window.__plTracks.set(id, { title, artist, album: '' });
   });
+  const track = document.querySelector('a[href*="/track/"]');
+  let scroller = track?.closest('[data-overlayscrollbars-viewport]') || track?.parentElement;
+  while (scroller && (scroller.scrollHeight <= scroller.clientHeight || !/auto|scroll/.test(getComputedStyle(scroller).overflowY))) {
+    scroller = scroller.parentElement;
+  }
+  scroller ||= document.scrollingElement;
+  const atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
+  if (!atEnd) scroller.scrollBy(0, Math.max(100, Math.floor(scroller.clientHeight * .75)));
+  return {Count: window.__plTracks.size, AtEnd: atEnd, ScrollTop: Math.round(scroller.scrollTop)};
 })()`
 
 // oembedTitle gets the playlist's display name from Spotify's public,
 // unauthenticated oEmbed endpoint - no token needed, so it's tried even
 // when every actual API credential path has failed. Falls back to a
 // generic name rather than failing the whole import over a missing title.
-func oembedTitle(playlistID string) string {
-	resp, err := http.Get("https://open.spotify.com/oembed?url=https://open.spotify.com/playlist/" + playlistID)
+func oembedTitle(ctx context.Context, pageURL string) string {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://open.spotify.com/oembed?url="+url.QueryEscape(pageURL), nil)
+	if err != nil {
+		return "Spotify Playlist"
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return "Spotify Playlist"
 	}
@@ -114,7 +222,7 @@ func oembedTitle(playlistID string) string {
 	var data struct {
 		Title string `json:"title"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil || data.Title == "" {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&data); err != nil || data.Title == "" {
 		return "Spotify Playlist"
 	}
 	return data.Title

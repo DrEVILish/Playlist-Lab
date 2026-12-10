@@ -6,7 +6,7 @@ import (
 )
 
 // broadcaster fans out each formatted log line to every subscribed admin
-// Logs viewer (DESIGN.md §11.5/§17: live-tail instead of polling). It's an
+// Logs viewer (live-tail instead of polling). It's an
 // io.Writer so it can sit alongside the stdout/combined.log/error.log
 // handlers in Setup's multiHandler - slog.NewJSONHandler already does all
 // the formatting work; this just captures a copy of each line instead of
@@ -24,17 +24,21 @@ func newBroadcaster() *broadcaster {
 // slow/absent subscriber - a stuck admin Logs tab must not be able to stall
 // or fail the application's actual logging.
 func (b *broadcaster) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	if len(b.subs) == 0 {
+		b.mu.Unlock()
+		return len(p), nil
+	}
 	line := strings.TrimRight(string(p), "\n")
 	if line != "" {
-		b.mu.Lock()
 		for ch := range b.subs {
 			select {
 			case ch <- line:
 			default: // subscriber's buffer is full - drop rather than block logging
 			}
 		}
-		b.mu.Unlock()
 	}
+	b.mu.Unlock()
 	return len(p), nil
 }
 

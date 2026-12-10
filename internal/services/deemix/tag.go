@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/bogem/id3v2/v2"
 	"github.com/go-flac/flacpicture/v2"
@@ -22,25 +23,26 @@ import (
 // the tagger doesn't care whether its caller got this from a track or an
 // album track-list entry.
 type trackMeta struct {
-	Title       string
-	Artists     []string // Artists[0] is the main/credited artist
-	Album       string
-	AlbumArtist string
-	TrackNumber int
-	TrackTotal  int
-	DiscNumber  int
-	DiscTotal   int
-	Year        string
-	Date        string // full YYYY-MM-DD release date, for Settings.DateFormat
-	Genre       string
-	ISRC        string
-	Barcode     string
-	Label       string
-	Copyright   string
-	BPM         int
-	ReplayGain  string // e.g. "-12.4 dB"
-	Rating      byte   // 0-255, POPM/rating scale
-	Composer    string
+	Title         string
+	Artists       []string // Artists[0] is the main/credited artist
+	Album         string
+	AlbumArtist   string
+	TrackNumber   int
+	TrackTotal    int
+	DiscNumber    int
+	DiscTotal     int
+	Year          string
+	Date          string // ISO release date for MP3 date fields
+	FormattedDate string // configured date format for the FLAC tag
+	Genre         string
+	ISRC          string
+	Barcode       string
+	Label         string
+	Copyright     string
+	BPM           int
+	ReplayGain    string // e.g. "-12.4 dB"
+	Rating        byte   // 0-255, POPM/rating scale
+	Composer      string
 	// InvolvedPeople is role -> names, for the IPLS/TIPL frame - only the
 	// roles tagger.js itself recognizes (author, engineer, mixer, producer,
 	// writer, musicpublisher).
@@ -51,7 +53,6 @@ type trackMeta struct {
 	SourceID       string
 	Cover          []byte // already-downloaded, already-format-converted embedded cover art, or nil
 	CoverMIME      string // "image/jpeg" or "image/png" - matches Cover's actual encoding, see artwork.go's processCoverImage
-	ArtistCover    []byte // already-downloaded artist image (JPEG), or nil - file-saving only, never embedded
 }
 
 // coverMIME defaults to JPEG when unset (callers that never went through
@@ -121,20 +122,27 @@ func tagFile(path, format string, meta trackMeta, tags TagSettings) error {
 	return tagMP3File(path, meta, tags)
 }
 
-// ipls builds a raw ID3v2.3 IPLS ("Involved people list") frame body:
-// an encoding byte followed by null-terminated [role, name] pairs. The
-// id3v2 library has no typed frame for this (only common ones), so it's
-// written as an UnknownFrame - the one place this package hand-encodes an
-// ID3 frame instead of using the library's API.
+// encodeUTF16LEBOM encodes a string as UTF-16LE with BOM followed by a 2-byte NUL.
+func encodeUTF16LEBOM(s string) []byte {
+	units := utf16.Encode([]rune(s))
+	out := make([]byte, 0, 2+len(units)*2+2)
+	out = append(out, 0xFF, 0xFE)
+	for _, u := range units {
+		out = append(out, byte(u), byte(u>>8))
+	}
+	out = append(out, 0x00, 0x00)
+	return out
+}
+
+// ipls builds a raw ID3v2.3 IPLS ("Involved people list") frame body using
+// UTF-16 (0x01) + BOM per string so non-ASCII collaborator names aren't lossy.
 func ipls(people map[string][]string) []byte {
 	var b []byte
-	b = append(b, 0x00) // ISO-8859-1
+	b = append(b, 0x01) // UTF-16 with BOM
 	for _, role := range []string{"author", "engineer", "mixer", "producer", "writer", "musicpublisher"} {
 		for _, name := range people[role] {
-			b = append(b, latin1Bytes(role)...)
-			b = append(b, 0x00)
-			b = append(b, latin1Bytes(name)...)
-			b = append(b, 0x00)
+			b = append(b, encodeUTF16LEBOM(role)...)
+			b = append(b, encodeUTF16LEBOM(name)...)
 		}
 	}
 	return b
@@ -147,7 +155,7 @@ func tagMP3File(path string, meta trackMeta, tags TagSettings) error {
 	}
 	defer tag.Close()
 	tag.SetVersion(3)
-	tag.SetDefaultEncoding(id3v2.EncodingUTF8)
+	tag.SetDefaultEncoding(id3v2.EncodingUTF16)
 
 	if tags.Title {
 		tag.SetTitle(meta.Title)
@@ -157,7 +165,7 @@ func tagMP3File(path string, meta trackMeta, tags TagSettings) error {
 		if tags.Artists {
 			for _, a := range meta.Artists {
 				tag.AddUserDefinedTextFrame(id3v2.UserDefinedTextFrame{
-					Encoding: id3v2.EncodingUTF8, Description: "ARTISTS", Value: a,
+					Encoding: id3v2.EncodingUTF16, Description: "ARTISTS", Value: a,
 				})
 			}
 		}
@@ -166,21 +174,21 @@ func tagMP3File(path string, meta trackMeta, tags TagSettings) error {
 		tag.SetAlbum(meta.Album)
 	}
 	if tags.AlbumArtist && meta.AlbumArtist != "" {
-		tag.AddTextFrame(tag.CommonID("Band/Orchestra/Accompaniment"), id3v2.EncodingUTF8, meta.AlbumArtist)
+		tag.AddTextFrame(tag.CommonID("Band/Orchestra/Accompaniment"), id3v2.EncodingUTF16, meta.AlbumArtist)
 	}
 	if tags.TrackNumber && meta.TrackNumber > 0 {
 		v := strconv.Itoa(meta.TrackNumber)
 		if tags.TrackTotal && meta.TrackTotal > 0 {
 			v += "/" + strconv.Itoa(meta.TrackTotal)
 		}
-		tag.AddTextFrame(tag.CommonID("Track number/Position in set"), id3v2.EncodingUTF8, v)
+		tag.AddTextFrame(tag.CommonID("Track number/Position in set"), id3v2.EncodingUTF16, v)
 	}
 	if tags.DiscNumber && meta.DiscNumber > 0 {
 		v := strconv.Itoa(meta.DiscNumber)
 		if tags.DiscTotal && meta.DiscTotal > 0 {
 			v += "/" + strconv.Itoa(meta.DiscTotal)
 		}
-		tag.AddTextFrame(tag.CommonID("Part of a set"), id3v2.EncodingUTF8, v)
+		tag.AddTextFrame(tag.CommonID("Part of a set"), id3v2.EncodingUTF16, v)
 	}
 	if tags.Genre && meta.Genre != "" {
 		tag.SetGenre(meta.Genre)
@@ -190,32 +198,32 @@ func tagMP3File(path string, meta trackMeta, tags TagSettings) error {
 	}
 	if tags.Date && meta.Date != "" {
 		if d := ddmmDate(meta.Date); d != "" {
-			tag.AddTextFrame(tag.CommonID("Date"), id3v2.EncodingUTF8, d)
+			tag.AddTextFrame(tag.CommonID("Date"), id3v2.EncodingUTF16, d)
 		}
 	}
 	if tags.ISRC && meta.ISRC != "" {
-		tag.AddTextFrame(tag.CommonID("ISRC"), id3v2.EncodingUTF8, meta.ISRC)
+		tag.AddTextFrame(tag.CommonID("ISRC"), id3v2.EncodingUTF16, meta.ISRC)
 	}
 	if tags.Barcode && meta.Barcode != "" {
-		tag.AddUserDefinedTextFrame(id3v2.UserDefinedTextFrame{Encoding: id3v2.EncodingUTF8, Description: "BARCODE", Value: meta.Barcode})
+		tag.AddUserDefinedTextFrame(id3v2.UserDefinedTextFrame{Encoding: id3v2.EncodingUTF16, Description: "BARCODE", Value: meta.Barcode})
 	}
 	if tags.Label && meta.Label != "" {
-		tag.AddTextFrame(tag.CommonID("Publisher"), id3v2.EncodingUTF8, meta.Label)
+		tag.AddTextFrame(tag.CommonID("Publisher"), id3v2.EncodingUTF16, meta.Label)
 	}
 	if tags.Length && meta.DurationSec > 0 {
-		tag.AddTextFrame(tag.CommonID("Length"), id3v2.EncodingUTF8, strconv.Itoa(meta.DurationSec*1000))
+		tag.AddTextFrame(tag.CommonID("Length"), id3v2.EncodingUTF16, strconv.Itoa(meta.DurationSec*1000))
 	}
 	if tags.BPM && meta.BPM > 0 {
-		tag.AddTextFrame(tag.CommonID("BPM"), id3v2.EncodingUTF8, strconv.Itoa(meta.BPM))
+		tag.AddTextFrame(tag.CommonID("BPM"), id3v2.EncodingUTF16, strconv.Itoa(meta.BPM))
 	}
 	if tags.ReplayGain && meta.ReplayGain != "" {
-		tag.AddUserDefinedTextFrame(id3v2.UserDefinedTextFrame{Encoding: id3v2.EncodingUTF8, Description: "REPLAYGAIN_TRACK_GAIN", Value: meta.ReplayGain})
+		tag.AddUserDefinedTextFrame(id3v2.UserDefinedTextFrame{Encoding: id3v2.EncodingUTF16, Description: "REPLAYGAIN_TRACK_GAIN", Value: meta.ReplayGain})
 	}
 	if tags.Copyright && meta.Copyright != "" {
-		tag.AddTextFrame(tag.CommonID("Copyright message"), id3v2.EncodingUTF8, meta.Copyright)
+		tag.AddTextFrame(tag.CommonID("Copyright message"), id3v2.EncodingUTF16, meta.Copyright)
 	}
 	if tags.Composer && meta.Composer != "" {
-		tag.AddTextFrame(tag.CommonID("Composer"), id3v2.EncodingUTF8, meta.Composer)
+		tag.AddTextFrame(tag.CommonID("Composer"), id3v2.EncodingUTF16, meta.Composer)
 	}
 	if tags.InvolvedPeople && len(meta.InvolvedPeople) > 0 {
 		if body := ipls(meta.InvolvedPeople); len(body) > 1 {
@@ -227,7 +235,7 @@ func tagMP3File(path string, meta trackMeta, tags TagSettings) error {
 	}
 	if tags.Lyrics && meta.Lyrics != "" {
 		tag.AddUnsynchronisedLyricsFrame(id3v2.UnsynchronisedLyricsFrame{
-			Encoding: id3v2.EncodingUTF8, Language: "XXX", ContentDescriptor: "", Lyrics: meta.Lyrics,
+			Encoding: id3v2.EncodingUTF16, Language: "XXX", ContentDescriptor: "", Lyrics: meta.Lyrics,
 		})
 	}
 	if tags.Explicit {
@@ -235,14 +243,14 @@ func tagMP3File(path string, meta trackMeta, tags TagSettings) error {
 		if meta.Explicit {
 			v = "1"
 		}
-		tag.AddUserDefinedTextFrame(id3v2.UserDefinedTextFrame{Encoding: id3v2.EncodingUTF8, Description: "ITUNESADVISORY", Value: v})
+		tag.AddUserDefinedTextFrame(id3v2.UserDefinedTextFrame{Encoding: id3v2.EncodingUTF16, Description: "ITUNESADVISORY", Value: v})
 	}
 	if tags.Source {
-		tag.AddUserDefinedTextFrame(id3v2.UserDefinedTextFrame{Encoding: id3v2.EncodingUTF8, Description: "SOURCE", Value: "Deezer"})
-		tag.AddUserDefinedTextFrame(id3v2.UserDefinedTextFrame{Encoding: id3v2.EncodingUTF8, Description: "SOURCEID", Value: meta.SourceID})
+		tag.AddUserDefinedTextFrame(id3v2.UserDefinedTextFrame{Encoding: id3v2.EncodingUTF16, Description: "SOURCE", Value: "Deezer"})
+		tag.AddUserDefinedTextFrame(id3v2.UserDefinedTextFrame{Encoding: id3v2.EncodingUTF16, Description: "SOURCEID", Value: meta.SourceID})
 	}
 	if tags.Cover && len(meta.Cover) > 0 {
-		coverEncoding := id3v2.EncodingUTF8
+		coverEncoding := id3v2.EncodingUTF16
 		if !tags.CoverDescriptionUTF8 {
 			coverEncoding = id3v2.EncodingISO
 		}
@@ -264,6 +272,16 @@ func tagMP3File(path string, meta trackMeta, tags TagSettings) error {
 // year only - genre is always written as 0xFF/"unknown" rather than
 // reimplementing ID3v1's fixed 191-entry genre table for a legacy format
 // modern players fall back to only when no ID3v2 tag is present at all).
+// latin1Bytes encodes s one byte per character, as ID3v1's fixed Latin-1
+// fields expect (not UTF-8).
+func latin1Bytes(s string) []byte {
+	out := make([]byte, 0, len(s))
+	for _, r := range s {
+		out = append(out, byte(r))
+	}
+	return out
+}
+
 func appendID3v1(path string, meta trackMeta, tags TagSettings) error {
 	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
@@ -299,6 +317,12 @@ func tagFLACFile(path string, meta trackMeta, tags TagSettings) error {
 	if err != nil {
 		return fmt.Errorf("opening %s for tagging: %w", path, err)
 	}
+	closed := false
+	defer func() {
+		if !closed {
+			_ = f.Close()
+		}
+	}()
 
 	comments := flacvorbis.New()
 	add := func(key, val string) {
@@ -348,7 +372,7 @@ func tagFLACFile(path string, meta trackMeta, tags TagSettings) error {
 	// not suggested as a standard tag - being YEAR already contained in
 	// DATE will only use DATE instead").
 	if tags.Date && meta.Date != "" {
-		add("DATE", formatDate(meta.Date, "Y-M-D"))
+		add("DATE", meta.FormattedDate)
 	} else if tags.Year {
 		add("DATE", meta.Year)
 	}
@@ -427,5 +451,19 @@ func tagFLACFile(path string, meta trackMeta, tags TagSettings) error {
 		}
 	}
 
-	return f.Save(path)
+	tmpPath := path + ".tagtmp"
+	if err := f.Save(tmpPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	closed = true
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
 }

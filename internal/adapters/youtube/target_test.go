@@ -4,25 +4,16 @@ import (
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/drevilish/playlist-lab/internal/adapters"
 	"github.com/drevilish/playlist-lab/internal/crypto"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/db/dbtest"
 )
 
 const testSecret = "test-secret"
-
-func newTestDB(t *testing.T) *sql.DB {
-	t.Helper()
-	sqlDB, err := db.Open(filepath.Join(t.TempDir(), "test.db"))
-	if err != nil {
-		t.Fatalf("db.Open: %v", err)
-	}
-	t.Cleanup(func() { sqlDB.Close() })
-	return sqlDB
-}
 
 func newTestUser(t *testing.T, sqlDB *sql.DB) int64 {
 	t.Helper()
@@ -45,8 +36,7 @@ func TestCleanTrackTitle(t *testing.T) {
 		"Bohemian Rhapsody (Remastered 2011)": "Bohemian Rhapsody",
 		"Hotel California Remastered":         "Hotel California",
 		"Stairway   to   Heaven":              "Stairway to Heaven",
-		// The regex is \bremastered?\b (faithfully ported from the TS
-		// source), which only matches "remaster" when followed by an "e" -
+		// The regex is \bremastered?\b, which only matches "remaster" when followed by an "e" -
 		// i.e. "remastered"/"remastere", not the bare 8-letter "remaster".
 		"Song Remastered": "Song",
 	}
@@ -101,12 +91,11 @@ func TestApplyBoostsAndPenalties_ClampsToRange(t *testing.T) {
 	}
 }
 
-// GetValidAccessToken mirrors youtube-oauth.ts's getValidAccessToken(): reuse
-// a token that isn't within 5 minutes of expiring, refresh one that is, and
-// delete the connection entirely (forcing reconnect) if the refresh call
-// itself fails.
+// GetValidAccessToken reuses a token that isn't within 5 minutes of
+// expiring, refreshes one that is, and deletes the connection entirely
+// (forcing reconnect) if the refresh call itself fails.
 func TestGetValidAccessToken_ValidTokenIsReusedWithoutRefresh(t *testing.T) {
-	sqlDB := newTestDB(t)
+	sqlDB := dbtest.New(t)
 	userID := newTestUser(t, sqlDB)
 
 	encAccess, _ := crypto.Encrypt("valid-access-token", testSecret)
@@ -127,7 +116,7 @@ func TestGetValidAccessToken_ValidTokenIsReusedWithoutRefresh(t *testing.T) {
 }
 
 func TestGetValidAccessToken_ExpiringSoonTriggersRefresh(t *testing.T) {
-	sqlDB := newTestDB(t)
+	sqlDB := dbtest.New(t)
 	userID := newTestUser(t, sqlDB)
 
 	encAccess, _ := crypto.Encrypt("old-access-token", testSecret)
@@ -160,8 +149,8 @@ func TestGetValidAccessToken_ExpiringSoonTriggersRefresh(t *testing.T) {
 	}
 }
 
-func TestGetValidAccessToken_RefreshFailureDeletesConnection(t *testing.T) {
-	sqlDB := newTestDB(t)
+func TestGetValidAccessToken_RevokedGrantDeletesConnection(t *testing.T) {
+	sqlDB := dbtest.New(t)
 	userID := newTestUser(t, sqlDB)
 
 	encAccess, _ := crypto.Encrypt("old-access-token", testSecret)
@@ -173,7 +162,7 @@ func TestGetValidAccessToken_RefreshFailureDeletesConnection(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
-		w.Write([]byte(`{"error_description":"invalid_grant"}`))
+		w.Write([]byte(`{"error":"invalid_grant","error_description":"invalid_grant"}`))
 	}))
 	defer srv.Close()
 	origTokenURL := tokenURL
@@ -196,7 +185,7 @@ func TestGetValidAccessToken_RefreshFailureDeletesConnection(t *testing.T) {
 }
 
 func TestGetValidAccessToken_NoConnectionReturnsNotConnectedError(t *testing.T) {
-	sqlDB := newTestDB(t)
+	sqlDB := dbtest.New(t)
 	userID := newTestUser(t, sqlDB)
 
 	oauth := OAuthConfig{ClientID: "id", ClientSecret: "secret"}
@@ -212,7 +201,7 @@ func TestGetValidAccessToken_NoRefreshTokenReturnsStaleAccessTokenAsIs(t *testin
 	// access token rather than erroring - matching GetValidAccessToken's
 	// current behavior exactly (there is no refresh_token to attempt a
 	// refresh with).
-	sqlDB := newTestDB(t)
+	sqlDB := dbtest.New(t)
 	userID := newTestUser(t, sqlDB)
 
 	encAccess, _ := crypto.Encrypt("stale-access-token", testSecret)
@@ -229,4 +218,127 @@ func TestGetValidAccessToken_NoRefreshTokenReturnsStaleAccessTokenAsIs(t *testin
 	if token != "stale-access-token" {
 		t.Fatalf("got %q", token)
 	}
+}
+
+func TestGetValidAccessToken_UpstreamFailureKeepsConnection(t *testing.T) {
+	sqlDB := dbtest.New(t)
+	userID := newTestUser(t, sqlDB)
+	access, _ := crypto.Encrypt("old-access-token", testSecret)
+	refresh, _ := crypto.Encrypt("refresh-token", testSecret)
+	expiry := time.Now().Add(-time.Minute)
+	if err := db.SaveOAuthConnection(sqlDB, userID, ServiceName, access, refresh, &expiry); err != nil {
+		t.Fatal(err)
+	}
+	withTokenServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	_, err := GetValidAccessToken(sqlDB, testSecret, OAuthConfig{ClientID: "id", ClientSecret: "secret"}, userID)
+	if err == nil {
+		t.Fatal("expected a temporary provider error")
+	}
+	if conn, err := db.GetOAuthConnection(sqlDB, userID, ServiceName); err != nil || conn == nil {
+		t.Fatalf("connection lost during temporary provider outage: %v", err)
+	}
+}
+
+type ytRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f ytRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestMatchTracks_PropagatesAuthErrors(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			sqlDB := dbtest.New(t)
+			userID := newTestUser(t, sqlDB)
+			access, _ := crypto.Encrypt("valid-tok", testSecret)
+			expiry := time.Now().Add(time.Hour)
+			if err := db.SaveOAuthConnection(sqlDB, userID, ServiceName, access, "", &expiry); err != nil {
+				t.Fatal(err)
+			}
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(status)
+			}))
+			defer srv.Close()
+
+			target := NewTarget(sqlDB, testSecret, "id", "secret", "http://localhost/cb")
+			target.httpClient = srv.Client()
+			origTransport := srv.Client().Transport
+			target.httpClient = &http.Client{Transport: ytRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				copied := req.Clone(req.Context())
+				copied.URL.Scheme = "http"
+				copied.URL.Host = srv.Listener.Addr().String()
+				if origTransport != nil {
+					return origTransport.RoundTrip(copied)
+				}
+				return http.DefaultTransport.RoundTrip(copied)
+			})}
+			_, err := target.MatchTracks(t.Context(), []adapters.TrackInfo{{Title: "Song", Artist: "Artist"}}, userID, nil, nil)
+			if err == nil {
+				t.Fatalf("expected error on HTTP %d", status)
+			}
+		})
+	}
+}
+
+func TestHasValidConnection_ChecksDecryptionAndExpiry(t *testing.T) {
+	t.Run("undecryptable token returns false", func(t *testing.T) {
+		sqlDB := dbtest.New(t)
+		userID := newTestUser(t, sqlDB)
+		expiry := time.Now().Add(time.Hour)
+		if err := db.SaveOAuthConnection(sqlDB, userID, ServiceName, "not-valid-ciphertext", "", &expiry); err != nil {
+			t.Fatal(err)
+		}
+		target := NewTarget(sqlDB, testSecret, "id", "secret", "")
+		ok, err := target.HasValidConnection(t.Context(), userID)
+		if err != nil || ok {
+			t.Fatalf("HasValidConnection = (%v, %v), want (false, nil)", ok, err)
+		}
+	})
+
+	t.Run("expired without refresh token returns false", func(t *testing.T) {
+		sqlDB := dbtest.New(t)
+		userID := newTestUser(t, sqlDB)
+		access, _ := crypto.Encrypt("tok", testSecret)
+		expiry := time.Now().Add(-time.Hour)
+		if err := db.SaveOAuthConnection(sqlDB, userID, ServiceName, access, "", &expiry); err != nil {
+			t.Fatal(err)
+		}
+		target := NewTarget(sqlDB, testSecret, "id", "secret", "")
+		ok, err := target.HasValidConnection(t.Context(), userID)
+		if err != nil || ok {
+			t.Fatalf("HasValidConnection = (%v, %v), want (false, nil)", ok, err)
+		}
+	})
+
+	t.Run("expired with valid refresh token returns true", func(t *testing.T) {
+		sqlDB := dbtest.New(t)
+		userID := newTestUser(t, sqlDB)
+		access, _ := crypto.Encrypt("tok", testSecret)
+		refresh, _ := crypto.Encrypt("ref", testSecret)
+		expiry := time.Now().Add(-time.Hour)
+		if err := db.SaveOAuthConnection(sqlDB, userID, ServiceName, access, refresh, &expiry); err != nil {
+			t.Fatal(err)
+		}
+		target := NewTarget(sqlDB, testSecret, "id", "secret", "")
+		ok, err := target.HasValidConnection(t.Context(), userID)
+		if err != nil || !ok {
+			t.Fatalf("HasValidConnection = (%v, %v), want (true, nil)", ok, err)
+		}
+	})
+
+	t.Run("valid unexpired token returns true", func(t *testing.T) {
+		sqlDB := dbtest.New(t)
+		userID := newTestUser(t, sqlDB)
+		access, _ := crypto.Encrypt("tok", testSecret)
+		expiry := time.Now().Add(time.Hour)
+		if err := db.SaveOAuthConnection(sqlDB, userID, ServiceName, access, "", &expiry); err != nil {
+			t.Fatal(err)
+		}
+		target := NewTarget(sqlDB, testSecret, "id", "secret", "")
+		ok, err := target.HasValidConnection(t.Context(), userID)
+		if err != nil || !ok {
+			t.Fatalf("HasValidConnection = (%v, %v), want (true, nil)", ok, err)
+		}
+	})
 }

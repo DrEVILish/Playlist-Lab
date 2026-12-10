@@ -15,18 +15,13 @@ CREATE TABLE IF NOT EXISTS users (
   created_at INTEGER NOT NULL,
   last_login INTEGER NOT NULL,
   is_enabled INTEGER DEFAULT 1,  -- Whether user is allowed to access the app
-  gemini_api_key TEXT,
-  grok_api_key TEXT,
-  ai_provider TEXT DEFAULT 'gemini',
+  access_managed INTEGER NOT NULL DEFAULT 0,  -- Admin set the account's access explicitly
   spotify_access_token TEXT,
   spotify_refresh_token TEXT,
   spotify_token_expires_at INTEGER,
   spotify_client_id TEXT,
   spotify_client_secret TEXT
 );
-
--- Index for fast user lookup by Plex ID
-CREATE INDEX IF NOT EXISTS idx_users_plex_user_id ON users(plex_user_id);
 
 -- User servers table
 -- Stores each user's Plex server configurations
@@ -68,6 +63,9 @@ CREATE TABLE IF NOT EXISTS user_settings (
   ai_provider TEXT DEFAULT 'gemini',  -- 'gemini' or 'grok'
   text_scale TEXT DEFAULT 'medium',   -- Settings > Appearance (DESIGN.md §14): 'small'/'medium'/'large'
   editor_columns TEXT,                -- JSON: Editor page column show/hide + order (DESIGN.md §11.2)
+  theme TEXT,                         -- Settings > Appearance: an ftl-themes slug (static/themes/themes.json), '' for the app's default theme
+  theme_variant TEXT,                 -- the theme's palette variant id (data-variant), '' for its base palette
+  theme_tints TEXT,                   -- JSON {slug: "#rrggbb"}: a user tint colour per theme that declares one
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
@@ -77,6 +75,7 @@ CREATE TABLE IF NOT EXISTS playlists (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL,
   plex_playlist_id TEXT NOT NULL,
+  server_client_id TEXT,
   name TEXT NOT NULL,
   source TEXT NOT NULL,  -- 'spotify', 'deezer', 'apple', 'tidal', etc.
   source_url TEXT,
@@ -183,6 +182,7 @@ CREATE TABLE IF NOT EXISTS schedules (
   frequency TEXT NOT NULL,      -- 'daily', 'weekly', 'fortnightly', 'monthly'
   start_date TEXT NOT NULL,
   last_run INTEGER,
+  last_attempt INTEGER,
   config TEXT,  -- JSON: additional configuration (mix types, etc.)
   created_at INTEGER,
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
@@ -213,9 +213,6 @@ CREATE TABLE IF NOT EXISTS missing_tracks (
   FOREIGN KEY (playlist_id) REFERENCES playlists(id) ON DELETE CASCADE
 );
 
--- Index for fast missing tracks lookup by user
-CREATE INDEX IF NOT EXISTS idx_missing_tracks_user_id ON missing_tracks(user_id);
-
 -- Index for fast missing tracks lookup by playlist
 CREATE INDEX IF NOT EXISTS idx_missing_tracks_playlist_id ON missing_tracks(playlist_id);
 
@@ -235,9 +232,6 @@ CREATE TABLE IF NOT EXISTS cached_playlists (
   scraped_at INTEGER NOT NULL,
   UNIQUE(source, source_id)
 );
-
--- Index for fast cache lookup by source and ID
-CREATE INDEX IF NOT EXISTS idx_cached_playlists_source_id ON cached_playlists(source, source_id);
 
 -- Index for finding stale cache entries
 CREATE INDEX IF NOT EXISTS idx_cached_playlists_scraped_at ON cached_playlists(scraped_at);
@@ -300,7 +294,6 @@ CREATE TABLE IF NOT EXISTS manual_matches (
 );
 
 CREATE INDEX IF NOT EXISTS idx_manual_matches_user_id ON manual_matches(user_id);
-CREATE INDEX IF NOT EXISTS idx_manual_matches_lookup ON manual_matches(user_id, title, artist);
 
 -- Cross-import jobs table
 -- Stores completed and in-progress cross-playlist import operations
@@ -342,8 +335,6 @@ CREATE TABLE IF NOT EXISTS oauth_connections (
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
-CREATE INDEX IF NOT EXISTS idx_oauth_connections_user_service ON oauth_connections(user_id, service);
-
 -- Mix templates table
 -- Stores saved mix configurations for quick regeneration
 CREATE TABLE IF NOT EXISTS mix_templates (
@@ -361,7 +352,6 @@ CREATE TABLE IF NOT EXISTS mix_templates (
 );
 
 CREATE INDEX IF NOT EXISTS idx_mix_templates_user_id ON mix_templates(user_id);
-CREATE INDEX IF NOT EXISTS idx_mix_templates_mix_type ON mix_templates(mix_type);
 -- Composite index for sorting by last_used_at and updated_at (performance optimization)
 CREATE INDEX IF NOT EXISTS idx_mix_templates_user_usage ON mix_templates(user_id, last_used_at DESC, updated_at DESC);
 
@@ -383,7 +373,6 @@ CREATE TABLE IF NOT EXISTS schedule_executions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_schedule_executions_schedule_id ON schedule_executions(schedule_id);
-CREATE INDEX IF NOT EXISTS idx_schedule_executions_user_id ON schedule_executions(user_id);
 CREATE INDEX IF NOT EXISTS idx_schedule_executions_started_at ON schedule_executions(started_at DESC);
 
 -- Saved Spotify users table
@@ -399,31 +388,6 @@ CREATE TABLE IF NOT EXISTS saved_spotify_users (
 );
 
 CREATE INDEX IF NOT EXISTS idx_saved_spotify_users_user_id ON saved_spotify_users(user_id);
-
--- Import queue table
--- Stores import jobs that are queued or in progress
-CREATE TABLE IF NOT EXISTS import_queue (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  session_id TEXT UNIQUE NOT NULL,
-  user_id INTEGER NOT NULL,
-  source TEXT NOT NULL,
-  url TEXT NOT NULL,
-  playlist_name TEXT,
-  status TEXT NOT NULL DEFAULT 'queued',  -- 'queued', 'processing', 'completed', 'failed', 'cancelled'
-  progress INTEGER DEFAULT 0,
-  total INTEGER DEFAULT 0,
-  error_message TEXT,
-  result TEXT,  -- JSON: import result data
-  created_at INTEGER NOT NULL,
-  started_at INTEGER,
-  completed_at INTEGER,
-  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-);
-
-CREATE INDEX IF NOT EXISTS idx_import_queue_user_id ON import_queue(user_id);
-CREATE INDEX IF NOT EXISTS idx_import_queue_status ON import_queue(status);
-CREATE INDEX IF NOT EXISTS idx_import_queue_session_id ON import_queue(session_id);
-
 
 -- Deemix downloads table
 -- One row per download queued with deemix-server, kept only while it is in
@@ -457,3 +421,17 @@ CREATE TABLE IF NOT EXISTS admin_config (
   key TEXT PRIMARY KEY,
   value TEXT
 );
+
+-- MusicBrainz recording/ISRC classification cache (live-version detection).
+CREATE TABLE IF NOT EXISTS musicbrainz_cache (
+  lookup_key TEXT PRIMARY KEY,
+  is_live INTEGER NOT NULL DEFAULT 0,
+  found INTEGER NOT NULL DEFAULT 0,
+  checked_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_musicbrainz_cache_checked_at ON musicbrainz_cache(checked_at);
+CREATE INDEX IF NOT EXISTS idx_collections_server_id ON collections(server_id);
+CREATE INDEX IF NOT EXISTS idx_schedules_playlist_id ON schedules(playlist_id);
+CREATE INDEX IF NOT EXISTS idx_schedule_executions_user_started ON schedule_executions(user_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_deemix_downloads_created_at ON deemix_downloads(created_at);

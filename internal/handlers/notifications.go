@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"bufio"
 	"bytes"
 	"fmt"
 	"net/http"
@@ -15,8 +14,7 @@ import (
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
 )
 
-// sortedNotifications orders a user's feed to match
-// NotificationCenter.tsx's display order: active jobs pinned above
+// sortedNotifications orders a user's feed for display: active jobs pinned above
 // finished ones, most-recently-updated first within each group.
 func sortedNotifications(list []notifications.Notification) []notifications.Notification {
 	sort.SliceStable(list, func(i, j int) bool {
@@ -30,11 +28,10 @@ func sortedNotifications(list []notifications.Notification) []notifications.Noti
 	return list
 }
 
-// NotificationsHandler ports routes/notifications.ts to HTMX: instead of
+// NotificationsHandler serves the notification feed: instead of
 // streaming JSON for client-side JS to render, the SSE endpoint pushes a
 // pre-rendered HTML fragment (an "HTML over SSE" pattern) that
-// htmx-ext-sse swaps directly into the bell dropdown - see the rewrite
-// plan's HTMX/SSE section for the rationale.
+// htmx-ext-sse swaps directly into the bell dropdown.
 type NotificationsHandler struct {
 	Store *notifications.Store
 	Tmpl  *Templates
@@ -55,8 +52,18 @@ func (h *NotificationsHandler) render(w http.ResponseWriter, userID int64) {
 
 // notificationsViewData bundles the sorted list with the two derived flags
 // notifications.html needs for its "Clear complete"/"Clear all" buttons
-// (NotificationCenter.tsx: shown only when there's something they'd
-// actually affect), which html/template can't compute mid-range itself.
+// (shown only when there's something they'd actually affect), which html/template can't compute mid-range itself.
+// renderNotifications renders partials/notifications.html with the full
+// view-model map (Count/HasSuccess/HasInProgress/HasNonInProgress) and the
+// given HTTP status code.
+func renderNotifications(w http.ResponseWriter, tmpl *Templates, store *notifications.Store, userID int64, status int) {
+	var list []notifications.Notification
+	if store != nil {
+		list = store.List(userID)
+	}
+	tmpl.RenderPartialStatus(w, status, "partials/notifications.html", notificationsViewData(list))
+}
+
 func notificationsViewData(list []notifications.Notification) map[string]any {
 	hasSuccess, hasNonInProgress, hasInProgress := false, false, false
 	for _, n := range list {
@@ -92,8 +99,7 @@ func (h *NotificationsHandler) clear(w http.ResponseWriter, r *http.Request) {
 
 // stream is a Server-Sent Events endpoint: one event named "notification"
 // per change to this user's feed, each carrying the whole re-rendered list
-// (matching the Node route's "send the whole feed, not a diff" design -
-// the payload is small and this avoids ever needing to reconcile partial
+// (the whole feed, not a diff - the payload is small and this avoids ever needing to reconcile partial
 // updates client-side).
 func (h *NotificationsHandler) stream(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
@@ -109,26 +115,33 @@ func (h *NotificationsHandler) stream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 
-	send := func() {
-		writeSSEEvent(w, h.renderFragment(user.ID))
-		flusher.Flush()
-	}
-	send()
-
-	changes, unsubscribe := h.Store.Subscribe()
+	changes, unsubscribe := h.Store.SubscribeUser(user.ID)
 	defer unsubscribe()
+
+	send := func() bool {
+		if err := writeSSEEvent(w, h.renderFragment(user.ID)); err != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+	if !send() {
+		return
+	}
 
 	keepAlive := time.NewTicker(25 * time.Second)
 	defer keepAlive.Stop()
 
 	for {
 		select {
-		case changedUserID := <-changes:
-			if changedUserID == user.ID {
-				send()
+		case <-changes:
+			if !send() {
+				return
 			}
 		case <-keepAlive.C:
-			fmt.Fprint(w, ": keep-alive\n\n")
+			if _, err := fmt.Fprint(w, ": keep-alive\n\n"); err != nil {
+				return
+			}
 			flusher.Flush()
 		case <-r.Context().Done():
 			return
@@ -156,10 +169,12 @@ func (h *NotificationsHandler) renderFragment(userID int64) string {
 // switching to unnamed is the direct replacement - see the htmx-sse
 // extension's own console.warn for "sse-swap is removed in htmx 4" for the
 // upstream migration guidance this follows.
-func writeSSEEvent(w http.ResponseWriter, data string) {
-	scanner := bufio.NewScanner(strings.NewReader(data))
-	for scanner.Scan() {
-		fmt.Fprintf(w, "data: %s\n", scanner.Text())
+func writeSSEEvent(w http.ResponseWriter, data string) error {
+	for _, line := range strings.Split(strings.TrimSuffix(data, "\n"), "\n") {
+		if _, err := fmt.Fprintf(w, "data: %s\n", strings.TrimSuffix(line, "\r")); err != nil {
+			return err
+		}
 	}
-	fmt.Fprint(w, "\n")
+	_, err := fmt.Fprint(w, "\n")
+	return err
 }

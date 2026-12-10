@@ -1,11 +1,11 @@
-// Package handlers: backup.go ports BackupRestorePage.tsx to HTMX. Backup is
+// Package handlers: backup.go serves playlist backup and restore. Backup is
 // a plain GET download (browser handles the "save file" part natively -
 // no client-side Blob/anchor-click dance needed). Restore reuses the same
 // pieces as import.go's file-upload path: importsvc.ImportTracksFromFile to
 // match each backed-up playlist's tracks against the user's Plex library,
 // then importsvc.FinalizeImportResult to create it - restore never
-// overwrites a same-named playlist, matching the React version's behavior,
-// since FinalizeImportResult always creates fresh.
+// overwrites a same-named playlist, since FinalizeImportResult always
+// creates fresh.
 package handlers
 
 import (
@@ -47,21 +47,21 @@ func (h *BackupHandler) page(w http.ResponseWriter, r *http.Request) {
 	userServer, _ := db.GetUserMusicServer(h.DB, user.ID)
 	data := map[string]any{"User": user, "HasServer": userServer != nil && userServer.LibraryID.Valid}
 	if userServer != nil && userServer.LibraryID.Valid {
-		client := plex.NewClient(userServer.ServerURL, plex.ResolveToken(user.PlexToken, userServer.AccessToken.String), h.PlexAuth.ClientID, "Playlist Lab")
+		client := plexClient(h.PlexAuth.ClientID, user, userServer)
 		if playlists, err := client.GetPlaylists(); err == nil {
 			data["Playlists"] = playlists
 		}
 	}
 	if IsModalRequest(r) {
-		h.Tmpl.RenderModal(w, r, "backup_restore", "Backup / Restore", data)
+		h.Tmpl.RenderModal(w, r, "backup_restore", "Backup and restore", data)
 		return
 	}
 	h.Tmpl.RenderPage(w, r, "backup_restore", data)
 }
 
-// backupTrack/backupPlaylist/backupFile mirror BackupRestorePage.tsx's
-// BackupPlaylist/BackupData JSON shape exactly, so a file exported by the
-// React app (or an earlier Go export) can still be restored here.
+// backupTrack/backupPlaylist/backupFile keep the backup JSON shape fixed,
+// so a file exported by an earlier version of the app can still be
+// restored here.
 type backupTrack struct {
 	Title  string `json:"title"`
 	Artist string `json:"artist"`
@@ -81,7 +81,7 @@ type backupFile struct {
 	Playlists  []backupPlaylist `json:"playlists"`
 }
 
-// export ports handleBackup(): the selected Plex playlist IDs (repeated
+// export downloads a backup: the selected Plex playlist IDs (repeated
 // "id" form values on a GET, since this is a plain browser download link,
 // not a fetch) get their tracks pulled and written out as one JSON file.
 func (h *BackupHandler) export(w http.ResponseWriter, r *http.Request) {
@@ -91,7 +91,7 @@ func (h *BackupHandler) export(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no Plex server selected", http.StatusBadRequest)
 		return
 	}
-	client := plex.NewClient(userServer.ServerURL, plex.ResolveToken(user.PlexToken, userServer.AccessToken.String), h.PlexAuth.ClientID, "Playlist Lab")
+	client := plexClient(h.PlexAuth.ClientID, user, userServer)
 
 	ids := r.URL.Query()["id"]
 	if len(ids) == 0 {
@@ -113,12 +113,14 @@ func (h *BackupHandler) export(w http.ResponseWriter, r *http.Request) {
 	for _, id := range ids {
 		p, ok := byID[id]
 		if !ok {
-			continue
+			http.Error(w, "A selected playlist is no longer available", http.StatusNotFound)
+			return
 		}
 		tracks, err := client.GetPlaylistTracks(id)
 		if err != nil {
 			slog.Warn("[Backup] failed to load playlist tracks", "playlistId", id, "error", err)
-			continue
+			http.Error(w, "Could not read all selected playlists from Plex", http.StatusBadGateway)
+			return
 		}
 		bp := backupPlaylist{Title: p.Title, BackupDate: now}
 		for _, t := range tracks {
@@ -136,13 +138,12 @@ func (h *BackupHandler) export(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(out)
 }
 
-// restore ports handleRestore(): parse the uploaded backup JSON, then for
+// restore parses the uploaded backup JSON, then for
 // each selected playlist run it through the same match+create pipeline as
 // a regular file import (importsvc.ImportTracksFromFile / FinalizeImportResult),
 // synchronously (backups are small enough - a handful of playlists, not a
 // bulk external-source scrape) so the result partial can render per-playlist
-// matched/total counts immediately, same as the React version's inline
-// restoreResults state.
+// matched/total counts immediately.
 func (h *BackupHandler) restore(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	userServer, err := db.GetUserMusicServer(h.DB, user.ID)
@@ -151,16 +152,23 @@ func (h *BackupHandler) restore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := r.ParseMultipartForm(maxImportFileSize); err != nil {
+	if err := parseLimitedMultipart(w, r, maxImportFileSize); err != nil {
 		http.Error(w, "invalid or too-large file upload (10MB limit)", http.StatusBadRequest)
 		return
 	}
-	file, _, err := r.FormFile("file")
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
+	file, header, err := r.FormFile("file")
 	if err != nil {
 		http.Error(w, "no backup file uploaded", http.StatusBadRequest)
 		return
 	}
 	defer file.Close()
+	if header.Size > maxImportFileSize {
+		http.Error(w, "backup exceeds 10MB", http.StatusRequestEntityTooLarge)
+		return
+	}
 
 	var data backupFile
 	if err := json.NewDecoder(file).Decode(&data); err != nil || data.Version != 1 {
@@ -168,7 +176,7 @@ func (h *BackupHandler) restore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	client := plex.NewClient(userServer.ServerURL, plex.ResolveToken(user.PlexToken, userServer.AccessToken.String), h.PlexAuth.ClientID, "Playlist Lab")
+	client := plexClient(h.PlexAuth.ClientID, user, userServer)
 
 	type restoreResult struct {
 		Name    string

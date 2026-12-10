@@ -1,6 +1,12 @@
 package plex
 
-import "testing"
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
 
 // BuildTrackURI/BuildLibraryURI produce the server://<id>/... URIs Plex
 // expects on every playlist create/merge/clone/share call - a subtly wrong
@@ -74,5 +80,153 @@ func TestResolveToken(t *testing.T) {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestGetPlaylistTracksLoadsEveryPage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("X-Plex-Container-Start") {
+		case "", "0":
+			w.Write([]byte(`{"MediaContainer":{"totalSize":2,"Metadata":[{"ratingKey":"first","playlistItemID":1}]}}`))
+		case "1":
+			w.Write([]byte(`{"MediaContainer":{"totalSize":2,"Metadata":[{"ratingKey":"last","playlistItemID":2}]}}`))
+		default:
+			http.Error(w, "wrong offset", http.StatusBadRequest)
+		}
+	}))
+	defer srv.Close()
+	client := NewClient(srv.URL, "token", "client-id", "Playlist Lab")
+	got, err := client.GetPlaylistTracks("playlist")
+	if err != nil || len(got) != 2 || got[1].RatingKey != "last" {
+		t.Fatalf("want both pages in order, got %v, %v", got, err)
+	}
+}
+
+func TestSearchLibraryItemsFiltersEveryPage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("X-Plex-Container-Start") {
+		case "", "0":
+			w.Write([]byte(`{"MediaContainer":{"totalSize":2,"Metadata":[{"ratingKey":"skip","Genre":[{"tag":"Other"}]}]}}`))
+		case "1":
+			w.Write([]byte(`{"MediaContainer":{"totalSize":2,"Metadata":[{"ratingKey":"keep","Genre":[{"tag":"Comedy"}]}]}}`))
+		default:
+			http.Error(w, "wrong offset", http.StatusBadRequest)
+		}
+	}))
+	defer srv.Close()
+	client := NewClient(srv.URL, "token", "client-id", "Playlist Lab")
+	got, err := client.SearchLibraryItems("1", 1, LibraryFilterOptions{Genres: []string{"Comedy"}})
+	if err != nil || len(got) != 1 || got[0].RatingKey != "keep" {
+		t.Fatalf("want a matching item on the second page, got %v, %v", got, err)
+	}
+}
+
+func TestGetPlaylists_ReturnsOver50WithoutDefault50Header(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("X-Plex-Container-Size"); got == "50" {
+			t.Fatalf("unexpected default X-Plex-Container-Size: 50 on %s", r.URL.Path)
+		}
+		meta := make([]string, 60)
+		for i := range meta {
+			meta[i] = fmt.Sprintf(`{"ratingKey":"pl-%d","title":"Playlist %d"}`, i+1, i+1)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"MediaContainer":{"Metadata":[%s]}}`, strings.Join(meta, ","))
+	}))
+	defer srv.Close()
+
+	client := NewClient(srv.URL, "token", "client-id", "Playlist Lab")
+	got, err := client.GetPlaylists()
+	if err != nil {
+		t.Fatalf("GetPlaylists: %v", err)
+	}
+	if len(got) != 60 {
+		t.Fatalf("len(GetPlaylists) = %d, want 60", len(got))
+	}
+}
+
+func TestGetTracksWithAdvancedFilters_RandomSortAndPagedClientFilters(t *testing.T) {
+	var sawRandomSort bool
+	var starts []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.RawQuery, "sort=random") {
+			sawRandomSort = true
+		}
+		start := r.Header.Get("X-Plex-Container-Start")
+		starts = append(starts, start)
+		switch start {
+		case "", "0":
+			// First page has 1 match ("rk-1") plus duplicate "rk-1"
+			_, _ = w.Write([]byte(`{"MediaContainer":{"totalSize":2000,"Metadata":[{"ratingKey":"rk-1","Genre":[{"tag":"Rock"}]},{"ratingKey":"rk-1","Genre":[{"tag":"Rock"}]},{"ratingKey":"rk-skip","Genre":[{"tag":"Jazz"}]}]}}`))
+		case "3":
+			// Second page adds two more matches; limit=2 should stop at 2!
+			_, _ = w.Write([]byte(`{"MediaContainer":{"totalSize":2000,"Metadata":[{"ratingKey":"rk-2","Genre":[{"tag":"Rock"}]},{"ratingKey":"rk-3","Genre":[{"tag":"Rock"}]}]}}`))
+		default:
+			t.Fatalf("unexpected paging offset %q", start)
+		}
+	}))
+	defer srv.Close()
+
+	client := NewClient(srv.URL, "token", "client-id", "Playlist Lab")
+	got, err := client.GetTracksWithAdvancedFilters("1", AdvancedFilterOptions{
+		Genres: []string{"Rock"},
+		SortBy: "random",
+		Limit:  2,
+	})
+	if err != nil {
+		t.Fatalf("GetTracksWithAdvancedFilters: %v", err)
+	}
+	if !sawRandomSort {
+		t.Fatal("expected sort=random in Plex query")
+	}
+	if len(starts) != 2 {
+		t.Fatalf("expected 2 pages fetched to fill limit=2, got %v", starts)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d tracks, want 2 deduplicated matches (%+v)", len(got), got)
+	}
+}
+
+func TestSearchLibraryItems_ParentYearForMusicVsYearForMovie(t *testing.T) {
+	var seenMusicQuery, seenMovieQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.RawQuery, "type=10") {
+			seenMusicQuery = r.URL.RawQuery
+		} else {
+			seenMovieQuery = r.URL.RawQuery
+		}
+		_, _ = w.Write([]byte(`{"MediaContainer":{"totalSize":0,"Metadata":[]}}`))
+	}))
+	defer srv.Close()
+
+	client := NewClient(srv.URL, "token", "client-id", "Playlist Lab")
+	if _, err := client.SearchLibraryItems("1", 10, LibraryFilterOptions{YearFrom: 1990, YearTo: 1999}); err != nil {
+		t.Fatalf("music search: %v", err)
+	}
+	if _, err := client.SearchLibraryItems("2", 1, LibraryFilterOptions{YearFrom: 1990, YearTo: 1999}); err != nil {
+		t.Fatalf("movie search: %v", err)
+	}
+	if !strings.Contains(seenMusicQuery, "parentYear>=1990") || !strings.Contains(seenMusicQuery, "parentYear<=1999") {
+		t.Fatalf("music query %q missing parentYear bounds", seenMusicQuery)
+	}
+	if !strings.Contains(seenMovieQuery, "year>=1990") || !strings.Contains(seenMovieQuery, "year<=1999") {
+		t.Fatalf("movie query %q missing year bounds", seenMovieQuery)
+	}
+}
+
+func TestSearchByTitleOnly_Requests200ContainerSize(t *testing.T) {
+	var gotSize string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotSize = r.Header.Get("X-Plex-Container-Size")
+		_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[]}}`))
+	}))
+	defer srv.Close()
+
+	client := NewClient(srv.URL, "token", "client-id", "Playlist Lab")
+	if _, err := client.searchByTitleOnly("1", "Test Track"); err != nil {
+		t.Fatalf("searchByTitleOnly: %v", err)
+	}
+	if gotSize != "200" {
+		t.Fatalf("X-Plex-Container-Size = %q, want 200", gotSize)
 	}
 }

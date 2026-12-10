@@ -17,15 +17,14 @@ func DeleteOldCache(sqlDB *sql.DB, maxAgeDays int) (int64, error) {
 	return res.RowsAffected()
 }
 
-// CachedTrack mirrors one entry of cached_playlists.tracks's JSON array -
-// import.ts's ExternalPlaylist['tracks'] shape.
+// CachedTrack is one entry of cached_playlists.tracks's JSON array.
 type CachedTrack struct {
 	Title  string `json:"title"`
 	Artist string `json:"artist"`
 	Album  string `json:"album"`
 }
 
-// CachedPlaylist mirrors database.ts's getCachedPlaylist row, used by the
+// CachedPlaylist is a cached_playlists row, used by the
 // import service as a fallback when a fresh scrape fails.
 type CachedPlaylist struct {
 	Source      string
@@ -37,7 +36,7 @@ type CachedPlaylist struct {
 	ScrapedAt   int64
 }
 
-// GetCachedPlaylist ports database.ts's getCachedPlaylist. Returns nil, nil
+// GetCachedPlaylist returns the cached playlist row. Returns nil, nil
 // if there is no cache row for this source/sourceID.
 func GetCachedPlaylist(sqlDB *sql.DB, source, sourceID string) (*CachedPlaylist, error) {
 	var c CachedPlaylist
@@ -58,8 +57,7 @@ func GetCachedPlaylist(sqlDB *sql.DB, source, sourceID string) (*CachedPlaylist,
 	return &c, nil
 }
 
-// SaveCachedPlaylist upserts a scraped playlist's data into cached_playlists,
-// ports database.ts's saveCachedPlaylist.
+// SaveCachedPlaylist upserts a scraped playlist's data into cached_playlists.
 func SaveCachedPlaylist(sqlDB *sql.DB, source, sourceID, name, description string, tracks []CachedTrack, coverURL string) error {
 	tracksJSON, err := json.Marshal(tracks)
 	if err != nil {

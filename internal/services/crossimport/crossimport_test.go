@@ -1,7 +1,9 @@
 package crossimport
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/drevilish/playlist-lab/internal/adapters"
 )
@@ -13,7 +15,7 @@ import (
 // GetResults must hand back a copy - a caller mutating its slice must never
 // bleed back into session state it didn't go through Update for.
 func TestSessionUpdate(t *testing.T) {
-	s := &Session{Results: []adapters.MatchResult{
+	s := &Session{Progress: Progress{Phase: PhaseReview}, Results: []adapters.MatchResult{
 		{SourceTrack: adapters.TrackInfo{Title: "a"}, Matched: true},
 		{SourceTrack: adapters.TrackInfo{Title: "b"}, Matched: true},
 	}}
@@ -42,8 +44,7 @@ func TestSessionUpdate(t *testing.T) {
 	}
 }
 
-// TestSessionCancelIsolation ports cross-import-sse.test.ts's "cancel sets
-// flag" / "does not affect other sessions" cases: Cancel/IsCancelled must be
+// TestSessionCancelIsolation: Cancel/IsCancelled must be
 // per-session state, not shared across the store.
 func TestSessionCancelIsolation(t *testing.T) {
 	s1 := &Session{}
@@ -61,10 +62,8 @@ func TestSessionCancelIsolation(t *testing.T) {
 	}
 }
 
-// TestSessionProgressRoundTrip covers SetProgress/GetProgress - the "each new
-// event overwrites the state" behaviour the TS test pinned on the raw
-// matchProgressState map, ported here to the Progress struct that replaced
-// it.
+// TestSessionProgressRoundTrip covers SetProgress/GetProgress - each new
+// event overwrites the state.
 func TestSessionProgressRoundTrip(t *testing.T) {
 	s := &Session{}
 	s.SetProgress(Progress{Phase: PhaseFetching})
@@ -80,9 +79,8 @@ func TestSessionProgressRoundTrip(t *testing.T) {
 }
 
 // TestSessionSetResultsSetsReviewPhase covers SetResults' side effect: the
-// TS suite's "job status transitions from matching to review on successful
-// match" - in this port that transition happens as part of SetResults itself
-// rather than a separate route step.
+// job moves from matching to review as part of SetResults itself rather
+// than a separate route step.
 func TestSessionSetResultsSetsReviewPhase(t *testing.T) {
 	s := &Session{Progress: Progress{Phase: PhaseMatching}}
 	s.SetResults(nil)
@@ -93,15 +91,112 @@ func TestSessionSetResultsSetsReviewPhase(t *testing.T) {
 
 func TestStoreNewAndDelete(t *testing.T) {
 	store := NewStore()
-	sess := store.New("sid", 42, "youtube", adapters.TargetConfig{})
-	if sess.JobID != 42 || sess.TargetID != "youtube" {
+	sess := store.New("sid", 42, "youtube", 7)
+	if sess.JobID != 42 || sess.TargetID != "youtube" || sess.UserID != 7 {
 		t.Fatalf("unexpected session fields: %+v", sess)
 	}
-	if _, ok := store.Get("sid"); !ok {
-		t.Fatal("expected session to be retrievable after New")
+	if _, ok := store.Get("sid", 7); !ok {
+		t.Fatal("expected session to be retrievable by its owner after New")
+	}
+	if _, ok := store.Get("sid", 99); ok {
+		t.Fatal("expected session to be hidden from a different user")
 	}
 	store.Delete("sid")
-	if _, ok := store.Get("sid"); ok {
+	if _, ok := store.Get("sid", 7); ok {
 		t.Fatal("expected session to be gone after Delete")
+	}
+}
+
+func TestSessionCancelIsTerminal(t *testing.T) {
+	s := &Session{Progress: Progress{Phase: PhaseMatching}}
+	s.Cancel()
+	s.SetProgress(Progress{Phase: PhaseMatching})
+	s.SetResults([]adapters.MatchResult{{Matched: true}})
+	if got := s.GetProgress().Phase; got != "cancelled" {
+		t.Fatalf("late worker changed canceled phase to %q", got)
+	}
+	if len(s.GetResults()) != 0 {
+		t.Fatal("late matching results reopened review")
+	}
+}
+
+func TestCancelAndExecuteAreExclusive(t *testing.T) {
+	t.Run("cancel wins", func(t *testing.T) {
+		s := &Session{Progress: Progress{Phase: PhaseReview}, Results: []adapters.MatchResult{{Matched: true}}}
+		if _, changed := s.Cancel(); !changed {
+			t.Fatal("review must allow cancellation before export")
+		}
+		if _, ok := s.BeginExecution(); ok {
+			t.Fatal("canceled review started export")
+		}
+	})
+	t.Run("execute wins", func(t *testing.T) {
+		s := &Session{Progress: Progress{Phase: PhaseReview}, Results: []adapters.MatchResult{{Matched: true}}}
+		results, ok := s.BeginExecution()
+		if !ok || len(results) != 1 || !results[0].Matched {
+			t.Fatalf("ready review did not start with its result: %v", results)
+		}
+		if _, changed := s.Cancel(); changed {
+			t.Fatal("cancellation interrupted playlist creation")
+		}
+		if _, ok := s.BeginExecution(); ok {
+			t.Fatal("review started a second export")
+		}
+	})
+}
+
+func TestCancelStopsMatchingContext(t *testing.T) {
+	s := &Session{Progress: Progress{Phase: PhaseFetching}}
+	ctx, finish, ok := s.MatchContext(context.Background())
+	if !ok {
+		t.Fatal("fresh matching session should be eligible")
+	}
+	defer finish()
+	s.Cancel()
+	select {
+	case <-ctx.Done():
+	default:
+		t.Fatal("cancellation did not reach the adapter")
+	}
+	if _, _, ok := s.MatchContext(context.Background()); ok {
+		t.Fatal("canceled job tried to start an adapter request")
+	}
+}
+
+func TestSessionFinishExecutionAndStoreSweep(t *testing.T) {
+	s := &Session{Progress: Progress{Phase: PhaseReview}, Results: []adapters.MatchResult{{Matched: true}}}
+	if _, ok := s.BeginExecution(); !ok {
+		t.Fatal("BeginExecution should succeed from PhaseReview")
+	}
+	// Failed execution returns to PhaseReview so the user can retry.
+	s.FinishExecution(false)
+	if got := s.GetProgress().Phase; got != PhaseReview {
+		t.Fatalf("FinishExecution(false) phase = %q, want %q", got, PhaseReview)
+	}
+	if _, ok := s.BeginExecution(); !ok {
+		t.Fatal("retry BeginExecution should succeed after FinishExecution(false)")
+	}
+	// Successful execution moves to PhaseDone and blocks further retries.
+	s.FinishExecution(true)
+	if got := s.GetProgress().Phase; got != PhaseDone {
+		t.Fatalf("FinishExecution(true) phase = %q, want %q", got, PhaseDone)
+	}
+	if _, ok := s.BeginExecution(); ok {
+		t.Fatal("BeginExecution must fail after FinishExecution(true)")
+	}
+
+	// Store.Sweep evicts only sessions older than maxAge.
+	store := NewStore()
+	old := store.New("old", 1, "youtube", 7)
+	fresh := store.New("fresh", 2, "youtube", 7)
+	old.CreatedAt = time.Now().Add(-2 * time.Hour)
+	fresh.CreatedAt = time.Now()
+
+	store.Sweep(time.Hour)
+	if _, ok := store.Get("old", 7); ok {
+		t.Fatal("expected expired session to be evicted by Sweep")
+	}
+	if _, ok := store.Get("fresh", 7); !ok {
+		t.Fatal("expected fresh session to survive Sweep")
 	}
 }

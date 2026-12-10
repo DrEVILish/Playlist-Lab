@@ -1,5 +1,4 @@
-// Package limiter provides the app-wide concurrency caps ported from
-// task-queues.ts: one in-flight call per resource type (Plex, other
+// Package limiter provides the app-wide concurrency caps: one in-flight call per resource type (Plex, other
 // external services, matching), regardless of which feature triggered it,
 // so a burst of unrelated background work can't stack its own local caps
 // and overload a shared resource. This is a concurrency cap, not a
@@ -23,18 +22,16 @@ func (s Semaphore) Release() {
 	<-s
 }
 
-// Run acquires the semaphore, runs fn, and always releases - the Go
-// equivalent of Limiter.run() in task-queues.ts.
+// Run acquires the semaphore, runs fn, and always releases.
 func Run[T any](s Semaphore, fn func() (T, error)) (T, error) {
 	s.Acquire()
 	defer s.Release()
 	return fn()
 }
 
-// One in-flight call per resource type, app-wide - see task-queues.ts for
-// why this is capped to strictly one rather than a small pool.
+// Bounded in-flight concurrency per resource type, app-wide.
 var (
-	Plex     = New(1)
-	External = New(1)
+	Plex     = New(4)
+	External = New(4)
 	Matching = New(1)
 )

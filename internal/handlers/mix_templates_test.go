@@ -113,8 +113,8 @@ func TestMixTemplateCreate_RejectsEmptyName(t *testing.T) {
 
 // TestMixTemplateUpdate_GranularFieldsMergePreservesOtherFields automates
 // the create -> edit-granular-fields -> read-back invariant that was
-// previously only checked by hand with curl: EditTemplateModal.tsx's form
-// only exposes a handful of scalar fields (trackCount, sortBy, ...), so
+// previously only checked by hand with curl: the edit form only exposes a
+// handful of scalar fields (trackCount, sortBy, ...), so
 // editing one of them must merge onto the existing configuration rather
 // than replacing it outright - fields the form doesn't expose (artistIds)
 // must survive untouched.

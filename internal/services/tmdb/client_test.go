@@ -1,6 +1,15 @@
 package tmdb
 
-import "testing"
+import (
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestExtractListID(t *testing.T) {
 	cases := map[string]string{
@@ -41,5 +50,25 @@ func TestGetChartValidation(t *testing.T) {
 	}
 	if _, err := c.GetChart("album", "popular", 10); err == nil {
 		t.Error("expected error for unsupported media type")
+	}
+}
+
+func TestClient_ScrubsAPIKeyFromURLError(t *testing.T) {
+	const secretKey = "super-secret-tmdb-api-key"
+	c := NewClient(secretKey)
+	c.http = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return nil, errors.New("dial tcp: lookup failed")
+	})}
+
+	if _, err := c.GetListItems("12345"); err == nil {
+		t.Fatal("expected error from failing transport")
+	} else if strings.Contains(err.Error(), secretKey) || strings.Contains(err.Error(), "api_key=") {
+		t.Fatalf("GetListItems leaked secret URL query in error: %q", err.Error())
+	}
+
+	if err := c.ValidateKey(); err == nil {
+		t.Fatal("expected error from failing transport")
+	} else if strings.Contains(err.Error(), secretKey) || strings.Contains(err.Error(), "api_key=") {
+		t.Fatalf("ValidateKey leaked secret URL query in error: %q", err.Error())
 	}
 }

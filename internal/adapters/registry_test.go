@@ -11,13 +11,12 @@ func (f fakeOAuthTarget) Meta() ServiceMeta { return ServiceMeta{ID: f.id} }
 func (f fakeOAuthTarget) SearchCatalog(ctx context.Context, query string, userID int64, allowLive, allowStatic bool) ([]MatchResult, error) {
 	return nil, nil
 }
-func (f fakeOAuthTarget) MatchTracks(ctx context.Context, tracks []TrackInfo, cfg TargetConfig, userID int64, progress func(current, total int), isCancelled func() bool) ([]MatchResult, error) {
+func (f fakeOAuthTarget) MatchTracks(ctx context.Context, tracks []TrackInfo, userID int64, progress func(current, total int), isCancelled func() bool) ([]MatchResult, error) {
 	return nil, nil
 }
-func (f fakeOAuthTarget) CreatePlaylist(ctx context.Context, name string, matches []MatchResult, cfg TargetConfig, userID int64) (string, string, int, error) {
+func (f fakeOAuthTarget) CreatePlaylist(ctx context.Context, name string, matches []MatchResult, userID int64) (string, string, int, error) {
 	return "", "", 0, nil
 }
-func (f fakeOAuthTarget) IsConfigured() bool { return true }
 func (f fakeOAuthTarget) GetOAuthURL(ctx context.Context, userID int64, redirectURI string) (string, error) {
 	return "https://example.com/oauth", nil
 }
@@ -36,13 +35,12 @@ func (f fakePlainTarget) Meta() ServiceMeta { return ServiceMeta{ID: f.id} }
 func (f fakePlainTarget) SearchCatalog(ctx context.Context, query string, userID int64, allowLive, allowStatic bool) ([]MatchResult, error) {
 	return nil, nil
 }
-func (f fakePlainTarget) MatchTracks(ctx context.Context, tracks []TrackInfo, cfg TargetConfig, userID int64, progress func(current, total int), isCancelled func() bool) ([]MatchResult, error) {
+func (f fakePlainTarget) MatchTracks(ctx context.Context, tracks []TrackInfo, userID int64, progress func(current, total int), isCancelled func() bool) ([]MatchResult, error) {
 	return nil, nil
 }
-func (f fakePlainTarget) CreatePlaylist(ctx context.Context, name string, matches []MatchResult, cfg TargetConfig, userID int64) (string, string, int, error) {
+func (f fakePlainTarget) CreatePlaylist(ctx context.Context, name string, matches []MatchResult, userID int64) (string, string, int, error) {
 	return "", "", 0, nil
 }
-func (f fakePlainTarget) IsConfigured() bool { return true }
 
 func TestRegistry_OAuthCapablePreservedThroughWrapper(t *testing.T) {
 	r := NewRegistry()

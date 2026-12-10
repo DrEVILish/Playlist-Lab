@@ -1,10 +1,13 @@
 package db
 
-import "testing"
+import (
+	"database/sql"
+	"testing"
+)
 
-// TestOpenIdempotent mirrors migration.property.test.ts's expectation that
-// running the migration/init path twice against the same database file is
-// safe - no error, no duplicate-column failures.
+// TestOpenIdempotent checks that running the migration/init path twice
+// against the same database file is safe - no error, no duplicate-column
+// failures.
 func TestOpenIdempotent(t *testing.T) {
 	dbPath := t.TempDir() + "/test.db"
 
@@ -59,5 +62,67 @@ func TestHasColumn(t *testing.T) {
 	}
 	if has {
 		t.Fatal("expected users.no_such_column to not exist")
+	}
+}
+
+func TestOpenReadsSchedulesCreatedBeforeTimestampMigration(t *testing.T) {
+	path := t.TempDir() + "/legacy.db"
+	oldDB, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := CreateUser(oldDB, "test-plex-user", "Test", "test-token", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := oldDB.Exec("ALTER TABLE schedules DROP COLUMN created_at"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := oldDB.Exec("INSERT INTO schedules (user_id,schedule_type,frequency,start_date) VALUES (?,'mix_generation','daily','2026-01-01')", user.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := oldDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	migratedDB, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer migratedDB.Close()
+	if rows, err := GetDueSchedules(migratedDB); err != nil || len(rows) != 1 {
+		t.Fatalf("due schedules = %v, %v", rows, err)
+	}
+	if rows, err := GetAllSchedules(migratedDB); err != nil || len(rows) != 1 {
+		t.Fatalf("admin schedules = %v, %v", rows, err)
+	}
+}
+
+// Indexes on migration-added columns must be created after runMigrations,
+// or schema.sql fails on a database whose tables predate those columns.
+func TestOpenIndexesColumnsAddedByMigrations(t *testing.T) {
+	path := t.TempDir() + "/legacy.db"
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`
+		CREATE TABLE collections (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, server_id INTEGER NOT NULL);
+		CREATE TABLE schedules (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, playlist_id INTEGER,
+			schedule_type TEXT NOT NULL, frequency TEXT NOT NULL, start_date TEXT NOT NULL, last_run INTEGER);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	raw.Close()
+
+	sqlDB, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open legacy database: %v", err)
+	}
+	defer sqlDB.Close()
+	for _, name := range []string{"idx_collections_dynamic_set_id", "idx_schedules_collection_id"} {
+		var n int
+		if err := sqlDB.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?", name).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("index %s: count=%d err=%v", name, n, err)
+		}
 	}
 }

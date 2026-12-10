@@ -88,8 +88,8 @@ func TestFetchTracks_NotFoundStatusSurfacesError(t *testing.T) {
 
 func TestFetchTracks_EmptyPlaylistBodySurfacesError(t *testing.T) {
 	// An empty/valid-JSON-but-empty playlist object (no title, no tracks)
-	// is treated the same as "not found" - mirrors the Node scraper's
-	// invariant that a hollow ListenBrainz response isn't silently accepted.
+	// is treated the same as "not found" - a hollow ListenBrainz response
+	// isn't silently accepted.
 	src := newTestSource(t, `{"playlist": {}}`, http.StatusOK)
 
 	_, _, err := src.FetchTracks(context.Background(), "11111111-1111-1111-1111-111111111111", 1)

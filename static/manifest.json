@@ -2,14 +2,22 @@
   "name": "Playlist Lab",
   "short_name": "Playlist Lab",
   "description": "Multi-user web application for managing Plex playlists",
+  "id": "/",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
   "orientation": "any",
   "background_color": "#0a1018",
   "theme_color": "#0a1018",
   "categories": ["music", "entertainment", "productivity"],
   "icons": [
+    {
+      "src": "/static/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    },
     {
       "src": "/static/favicon.svg",
       "sizes": "any",
@@ -17,28 +25,30 @@
       "purpose": "any"
     }
   ],
-  "screenshots": [],
   "shortcuts": [
+    {
+      "name": "Playlists",
+      "short_name": "Playlists",
+      "description": "View and manage your Plex playlists",
+      "url": "/"
+    },
+    {
+      "name": "Missing Tracks",
+      "short_name": "Missing",
+      "description": "Review and resolve missing tracks",
+      "url": "/missing"
+    },
     {
       "name": "Import Playlist",
       "short_name": "Import",
-      "description": "Import a playlist from Spotify or other sources",
-      "url": "/import",
-      "icons": []
+      "description": "Import a playlist from Spotify, Apple Music, Deezer, or a file",
+      "url": "/import"
     },
     {
       "name": "Generate Mixes",
-      "short_name": "Generate",
-      "description": "Generate new playlist mixes",
-      "url": "/generate",
-      "icons": []
-    },
-    {
-      "name": "View Playlists",
-      "short_name": "Playlists",
-      "description": "View and manage your playlists",
-      "url": "/playlists",
-      "icons": []
+      "short_name": "Mixes",
+      "description": "Generate new playlist mixes from your library",
+      "url": "/mixes"
     }
   ],
   "prefer_related_applications": false

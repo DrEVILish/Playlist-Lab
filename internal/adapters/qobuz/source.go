@@ -4,22 +4,21 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
-
-	"github.com/chromedp/chromedp"
+	"time"
 
 	"github.com/drevilish/playlist-lab/internal/adapters"
 	"github.com/drevilish/playlist-lab/internal/services/browser"
 )
 
-// Source ports scrapeQobuzWithBrowser (browser-scrapers.ts:780-848): Qobuz's
+// Source reads Qobuz playlists with a headless browser: Qobuz's
 // public playlist pages have no unauthenticated read API either, so this
-// follows the same chromedp browser-scrape pattern as apple/tidal/amazon.
+// follows the same browser-scrape pattern as apple/tidal/amazon.
 type Source struct{}
 
 func NewSource() *Source { return &Source{} }
 
 func (s *Source) Meta() adapters.ServiceMeta {
-	return adapters.ServiceMeta{ID: serviceName, Name: "Qobuz", Icon: "qobuz"}
+	return adapters.ServiceMeta{ID: "qobuz", Name: "Qobuz"}
 }
 
 var qobuzPlaylistIDPattern = regexp.MustCompile(`playlist/([0-9]+)`)
@@ -32,8 +31,7 @@ type qobuzScrapedPlaylist struct {
 	} `json:"tracks"`
 }
 
-// qobuzScrapeJS is a direct port of the page.evaluate() callback body in
-// scrapeQobuzWithBrowser.
+// qobuzScrapeJS runs in the playlist page to pull its track list.
 const qobuzScrapeJS = `(() => {
   const tracks = [];
   let playlistName = (document.querySelector('h1, .playlist-title, [class*="PlaylistTitle"]') || {}).textContent;
@@ -57,10 +55,13 @@ const qobuzScrapeJS = `(() => {
 
 func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID int64) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
 	var raw string
-	err := browser.Scrape(ctx, "Qobuz Browser", browser.DefaultTimeout,
-		chromedp.Navigate(playlistURLOrID),
-		chromedp.WaitVisible(`body`, chromedp.ByQuery),
-		chromedp.Evaluate(qobuzScrapeJS, &raw),
+	err := browser.Scrape(ctx, "Qobuz Browser", browser.DefaultTimeout, playlistURLOrID, []string{"qobuz.com", "qobuz-cdn.com"},
+		func(ctx context.Context, p *browser.Page) error {
+			if err := p.WaitSelector(ctx, `body`, 20*time.Second); err != nil {
+				return err
+			}
+			return p.Eval(ctx, qobuzScrapeJS, &raw)
+		},
 	)
 	if err != nil {
 		return adapters.PlaylistInfo{}, nil, err

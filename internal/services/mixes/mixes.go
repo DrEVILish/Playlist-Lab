@@ -1,14 +1,13 @@
-// Package mixes ports services/mixes.ts's MixService: the mix-generation
+// Package mixes holds the mix-generation
 // algorithms (Weekly/Daily/Time Capsule/New Music/Custom/Sonic/Deep
 // Cuts/Artist Discovery/Mood/Era/Genre Evolution/Artist Journey/Workout/
 // Forgotten Favorites/Genre Blend). Every method takes a server URL + Plex
 // token + library id and returns a MixResult of track rating keys - the
 // consuming handler is responsible for turning that into a Plex playlist.
 //
-// The TS version batches independent per-artist/per-seed Plex lookups with
-// mapBatched to bound in-flight requests; this port keeps the same shape but
-// with a plain bounded worker loop (batchSize goroutines at a time) since Go
-// doesn't need a promise-pool helper for that.
+// Independent per-artist/per-seed Plex lookups run through mapBatched, a
+// plain bounded worker loop (batchSize goroutines at a time), to bound
+// in-flight requests.
 package mixes
 
 import (
@@ -20,12 +19,13 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/drevilish/playlist-lab/internal/services/lastfm"
 	"github.com/drevilish/playlist-lab/internal/services/plex"
 )
 
-// plexLookupBatchSize mirrors plex.ts's PLEX_LOOKUP_BATCH_SIZE.
+// plexLookupBatchSize caps concurrent Plex lookups per mapBatched call.
 const plexLookupBatchSize = 8
 
 // MixResult is the output of every generate* method: the ordered set of
@@ -37,9 +37,20 @@ type MixResult struct {
 
 func result(keys []string) MixResult { return MixResult{TrackKeys: keys, TrackCount: len(keys)} }
 
+// trackResult caps tracks to limit and returns their rating keys.
+func trackResult(tracks []plex.Track, limit int) MixResult {
+	if len(tracks) > limit {
+		tracks = tracks[:limit]
+	}
+	keys := make([]string, len(tracks))
+	for i, t := range tracks {
+		keys[i] = t.RatingKey
+	}
+	return result(keys)
+}
+
 // ProgressFunc reports {stage, message, progress 0-100} updates during
-// generateCustomMix, matching the TS progressEmitter.emit('progress', ...)
-// calls. Callers that don't need progress reporting (e.g. non-interactive
+// GenerateCustomMix. Callers that don't need progress reporting (e.g. non-interactive
 // mix types) pass nil.
 type ProgressFunc func(stage, message string, progress int)
 
@@ -50,8 +61,7 @@ func emit(fn ProgressFunc, stage, message string, progress int) {
 }
 
 // Service groups every mix-generation algorithm. It's stateless -
-// constructed fresh per call site, same as `new MixService()` in the TS
-// routes.
+// constructed fresh per call site.
 type Service struct{}
 
 func New() *Service { return &Service{} }
@@ -59,8 +69,7 @@ func New() *Service { return &Service{} }
 func (s *Service) client(serverURL, plexToken string) *plex.Client {
 	// clientID/product are only used for building playlist URIs, which
 	// mix generation never does itself (the caller does, using its own
-	// server-client-id) - empty strings here match plex.ts's mix-service
-	// PlexClient construction, which also never builds URIs.
+	// server-client-id), so empty strings are fine here.
 	return plex.NewClient(serverURL, plexToken, "", "Playlist Lab")
 }
 
@@ -72,8 +81,7 @@ func shuffle[T any](in []T) []T {
 }
 
 // mapBatched runs fn over items with at most batchSize concurrent calls,
-// preserving input order in the returned slice - matches plex.ts's
-// mapBatched helper.
+// preserving input order in the returned slice.
 func mapBatched[T, R any](items []T, batchSize int, fn func(T) R) []R {
 	out := make([]R, len(items))
 	for start := 0; start < len(items); start += batchSize {
@@ -303,11 +311,7 @@ func (s *Service) GenerateTimeCapsule(serverURL, plexToken, libraryID string, se
 		}
 	}
 
-	keys := make([]string, len(selected))
-	for i, t := range selected {
-		keys[i] = t.RatingKey
-	}
-	return result(shuffle(keys)), nil
+	return trackResult(shuffle(selected), len(selected)), nil
 }
 
 // ---- New Music Mix ----
@@ -353,7 +357,7 @@ func (s *Service) GenerateNewMusicMix(serverURL, plexToken, libraryID string, se
 // on that side, matching config.yearRanges' {min?, max?} shape.
 type YearRange struct{ Min, Max *int }
 
-// CustomMixSettings mirrors generateCustomMix's settings object 1:1.
+// CustomMixSettings is GenerateCustomMix's settings.
 type CustomMixSettings struct {
 	TrackCount int
 
@@ -425,22 +429,21 @@ func hasAny(tags []plex.Tag, want map[string]bool) bool {
 	return false
 }
 
-// GenerateCustomMix ports generateCustomMix (mixes.ts:311-927). progress may
+// GenerateCustomMix builds a mix from user-chosen filters. progress may
 // be nil.
 func (s *Service) GenerateCustomMix(serverURL, plexToken, libraryID string, settings CustomMixSettings, progress ProgressFunc) (MixResult, error) {
 	p := s.client(serverURL, plexToken)
 	var tracks []plex.Track
 
-	hasYearFilter := settings.ReleasedAfterYear != 0 || settings.ReleasedBeforeYear != 0 || len(settings.YearRanges) > 0
 	hasArtistFilter := len(settings.ArtistNames) > 0
-	usePopularOptimization := settings.PopularTracksOnly || (hasYearFilter && !settings.PopularTracksOnly)
+	usePopularOptimization := settings.PopularTracksOnly
 
 	switch {
 	case hasArtistFilter && usePopularOptimization:
 		emit(progress, "fetching_artists", fmt.Sprintf("Fetching tracks from %d specified artists...", len(settings.ArtistNames)), 10)
 		perArtistLimit := settings.PopularTracksPerArtist
 		if perArtistLimit == 0 {
-			perArtistLimit = maxInt(3, ceilDiv(settings.TrackCount, len(settings.ArtistNames)))
+			perArtistLimit = max(3, ceilDiv(settings.TrackCount, len(settings.ArtistNames)))
 		}
 		processed := 0
 		for i := 0; i < len(settings.ArtistNames); i += plexLookupBatchSize {
@@ -466,6 +469,7 @@ func (s *Service) GenerateCustomMix(serverURL, plexToken, libraryID string, sett
 			processed += len(batch)
 			emit(progress, "fetching_artists", fmt.Sprintf("Processed %d/%d artists...", processed, len(settings.ArtistNames)), 10+int(float64(processed)/float64(len(settings.ArtistNames))*70))
 		}
+		tracks = applyClientSideFilters(tracks, settings)
 
 	case usePopularOptimization:
 		emit(progress, "fetching_artists", "Fetching popular artists from Last.fm...", 10)
@@ -473,7 +477,10 @@ func (s *Service) GenerateCustomMix(serverURL, plexToken, libraryID string, sett
 		if maxArtists == 0 {
 			maxArtists = 20
 		}
-		lastfmArtists := lastfm.GetTopArtists(context.Background(), maxArtists*2)
+		lastfmArtists, err := lastfm.GetTopArtistsErr(context.Background(), maxArtists*2)
+		if err != nil {
+			slog.Warn("lastfm GetTopArtists failed", "error", err)
+		}
 		if len(lastfmArtists) == 0 {
 			return MixResult{}, errors.New("failed to fetch popular artists from Last.fm. Please try again")
 		}
@@ -511,7 +518,7 @@ func (s *Service) GenerateCustomMix(serverURL, plexToken, libraryID string, sett
 		emit(progress, "fetching_popular", fmt.Sprintf("Fetching popular tracks from %d artists...", len(matchedOrder)), 40)
 		perArtistLimit := settings.PopularTracksPerArtist
 		if perArtistLimit == 0 {
-			perArtistLimit = maxInt(3, ceilDiv(settings.TrackCount, len(matchedOrder)))
+			perArtistLimit = max(3, ceilDiv(settings.TrackCount, len(matchedOrder)))
 		}
 		processed := 0
 		for i := 0; i < len(matchedOrder); i += plexLookupBatchSize {
@@ -624,17 +631,29 @@ func (s *Service) GenerateCustomMix(serverURL, plexToken, libraryID string, sett
 					artistKeys[t.GrandparentRatingKey] = true
 				}
 			}
+			keys := make([]string, 0, len(artistKeys))
+			for artistKey := range artistKeys {
+				keys = append(keys, artistKey)
+			}
 			popularArtists := map[string]bool{}
 			checked := 0
-			for artistKey := range artistKeys {
-				details, err := p.GetArtistDetails(artistKey)
-				if err == nil && details != nil && details.RatingCount > 0 {
-					popularArtists[artistKey] = true
+			for i := 0; i < len(keys); i += plexLookupBatchSize {
+				end := i + plexLookupBatchSize
+				if end > len(keys) {
+					end = len(keys)
 				}
-				checked++
-				if checked%10 == 0 {
-					emit(progress, "filtering_artists", fmt.Sprintf("Checked %d/%d artists for Last.fm data...", checked, len(artistKeys)), 75+int(float64(checked)/float64(len(artistKeys))*10))
+				batch := keys[i:end]
+				results := mapBatched(batch, plexLookupBatchSize, func(artistKey string) bool {
+					details, err := p.GetArtistDetails(artistKey)
+					return err == nil && details != nil && details.RatingCount > 0
+				})
+				for j, ok := range results {
+					if ok {
+						popularArtists[batch[j]] = true
+					}
 				}
+				checked += len(batch)
+				emit(progress, "filtering_artists", fmt.Sprintf("Checked %d/%d artists for Last.fm data...", checked, len(keys)), 75+int(float64(checked)/float64(len(keys))*10))
 			}
 			tracks = filterTracks(tracks, func(t plex.Track) bool {
 				return t.GrandparentRatingKey != "" && popularArtists[t.GrandparentRatingKey]
@@ -668,22 +687,7 @@ func (s *Service) GenerateCustomMix(serverURL, plexToken, libraryID string, sett
 	if settings.SortBy == "random" {
 		tracks = shuffle(tracks)
 	}
-	if len(tracks) > settings.TrackCount {
-		tracks = tracks[:settings.TrackCount]
-	}
-
-	keys := make([]string, len(tracks))
-	for i, t := range tracks {
-		keys[i] = t.RatingKey
-	}
-	return result(keys), nil
-}
-
-func maxInt(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
+	return trackResult(tracks, settings.TrackCount), nil
 }
 
 func filterTracks(tracks []plex.Track, keep func(plex.Track) bool) []plex.Track {
@@ -708,8 +712,8 @@ func dedupeTracks(tracks []plex.Track) []plex.Track {
 	return out
 }
 
-// applyClientSideFilters ports the popular-tracks-optimization path's
-// client-side filter block (mixes.ts:573-696) - filters not already handled
+// applyClientSideFilters is the popular-tracks-optimization path's
+// client-side filter block - filters not already handled
 // by the Plex-side query used elsewhere.
 func applyClientSideFilters(tracks []plex.Track, settings CustomMixSettings) []plex.Track {
 	genresWant := lowerSet(settings.Genres)
@@ -721,8 +725,23 @@ func applyClientSideFilters(tracks []plex.Track, settings CustomMixSettings) []p
 	collectionsWant := lowerSet(settings.Collections)
 	labelsWant := lowerSet(settings.Labels)
 	codecsWant := lowerSet(settings.AudioCodec)
+	now := time.Now().Unix()
+
+	albumSubstrings := make([]string, len(settings.AlbumTitles))
+	for i, a := range settings.AlbumTitles {
+		albumSubstrings[i] = strings.ToLower(a)
+	}
 
 	return filterTracks(tracks, func(t plex.Track) bool {
+		if settings.PlayedInLastDays > 0 && t.LastViewedAt < now-int64(settings.PlayedInLastDays)*86400 {
+			return false
+		}
+		if settings.NotPlayedInLastDays > 0 && t.LastViewedAt >= now-int64(settings.NotPlayedInLastDays)*86400 {
+			return false
+		}
+		if settings.AddedInLastDays > 0 && t.AddedAt < now-int64(settings.AddedInLastDays)*86400 {
+			return false
+		}
 		year := t.Year
 		if year == 0 {
 			year = t.ParentYear
@@ -783,6 +802,19 @@ func applyClientSideFilters(tracks []plex.Track, settings CustomMixSettings) []p
 		}
 		if len(settings.Labels) > 0 && !labelsWant[strings.ToLower(t.ParentStudio)] {
 			return false
+		}
+		if len(albumSubstrings) > 0 {
+			title := strings.ToLower(t.ParentTitle)
+			matched := false
+			for _, want := range albumSubstrings {
+				if strings.Contains(title, want) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				return false
+			}
 		}
 		if len(t.Media) > 0 {
 			m := t.Media[0]
@@ -853,11 +885,7 @@ func (s *Service) GenerateSonicMix(serverURL, plexToken, libraryID string, setti
 	if err != nil {
 		return MixResult{}, err
 	}
-	keys := make([]string, len(tracks))
-	for i, t := range tracks {
-		keys[i] = t.RatingKey
-	}
-	return result(keys), nil
+	return trackResult(tracks, len(tracks)), nil
 }
 
 // ---- All Mixes ----
@@ -903,7 +931,13 @@ type DeepCutsSettings struct {
 
 func (s *Service) GenerateDeepCutsMix(serverURL, plexToken, libraryID string, settings DeepCutsSettings) (MixResult, error) {
 	p := s.client(serverURL, plexToken)
+	var maxPlays *int
+	if settings.MaxPlayCount != 0 {
+		v := settings.MaxPlayCount
+		maxPlays = &v
+	}
 	allTracks, err := p.GetTracksWithAdvancedFilters(libraryID, plex.AdvancedFilterOptions{
+		MaxPlayCount: maxPlays, MinRating: settings.MinRating,
 		SortBy: "playCount", SortDirection: "asc", Limit: settings.TrackCount * 3,
 	})
 	if err != nil {
@@ -919,14 +953,7 @@ func (s *Service) GenerateDeepCutsMix(serverURL, plexToken, libraryID string, se
 		return true
 	})
 	deepCuts = shuffle(deepCuts)
-	if len(deepCuts) > settings.TrackCount {
-		deepCuts = deepCuts[:settings.TrackCount]
-	}
-	keys := make([]string, len(deepCuts))
-	for i, t := range deepCuts {
-		keys[i] = t.RatingKey
-	}
-	return result(keys), nil
+	return trackResult(deepCuts, settings.TrackCount), nil
 }
 
 // ---- Artist Discovery ----
@@ -985,11 +1012,7 @@ func (s *Service) GenerateArtistDiscoveryMix(serverURL, plexToken, libraryID str
 	allTracks = dedupeTracks(allTracks)
 	allTracks = shuffle(allTracks)
 
-	keys := make([]string, len(allTracks))
-	for i, t := range allTracks {
-		keys[i] = t.RatingKey
-	}
-	return result(keys), nil
+	return trackResult(allTracks, len(allTracks)), nil
 }
 
 // ---- Mood Mix ----
@@ -1016,27 +1039,13 @@ func (s *Service) GenerateMoodMix(serverURL, plexToken, libraryID string, settin
 			moodsWant := lowerSet(settings.Moods)
 			moodFiltered := filterTracks(sonicTracks, func(t plex.Track) bool { return hasAny(t.Mood, moodsWant) })
 			if len(moodFiltered) >= settings.TrackCount/2 {
-				if len(moodFiltered) > settings.TrackCount {
-					moodFiltered = moodFiltered[:settings.TrackCount]
-				}
-				keys := make([]string, len(moodFiltered))
-				for i, t := range moodFiltered {
-					keys[i] = t.RatingKey
-				}
-				return result(keys), nil
+				return trackResult(moodFiltered, settings.TrackCount), nil
 			}
 		}
 	}
 
 	tracks = shuffle(tracks)
-	if len(tracks) > settings.TrackCount {
-		tracks = tracks[:settings.TrackCount]
-	}
-	keys := make([]string, len(tracks))
-	for i, t := range tracks {
-		keys[i] = t.RatingKey
-	}
-	return result(keys), nil
+	return trackResult(tracks, settings.TrackCount), nil
 }
 
 // ---- Era Mix ----
@@ -1063,14 +1072,7 @@ func (s *Service) GenerateEraMix(serverURL, plexToken, libraryID string, setting
 	if !settings.UsePopularTracks {
 		tracks = shuffle(tracks)
 	}
-	if len(tracks) > settings.TrackCount {
-		tracks = tracks[:settings.TrackCount]
-	}
-	keys := make([]string, len(tracks))
-	for i, t := range tracks {
-		keys[i] = t.RatingKey
-	}
-	return result(keys), nil
+	return trackResult(tracks, settings.TrackCount), nil
 }
 
 // ---- Genre Evolution ----
@@ -1096,10 +1098,14 @@ func (s *Service) GenerateGenreEvolutionMix(serverURL, plexToken, libraryID stri
 	byDecade := map[int][]plex.Track{}
 	var decades []int
 	for _, t := range allTracks {
-		if t.Year == 0 {
+		year := t.Year
+		if year == 0 {
+			year = t.ParentYear
+		}
+		if year == 0 {
 			continue
 		}
-		decade := (t.Year / 10) * 10
+		decade := (year / 10) * 10
 		if _, ok := byDecade[decade]; !ok {
 			decades = append(decades, decade)
 		}
@@ -1120,14 +1126,7 @@ func (s *Service) GenerateGenreEvolutionMix(serverURL, plexToken, libraryID stri
 		}
 		selected = append(selected, decadeTracks...)
 	}
-	if len(selected) > settings.TrackCount {
-		selected = selected[:settings.TrackCount]
-	}
-	keys := make([]string, len(selected))
-	for i, t := range selected {
-		keys[i] = t.RatingKey
-	}
-	return result(keys), nil
+	return trackResult(selected, settings.TrackCount), nil
 }
 
 // ---- Artist Journey ----
@@ -1162,11 +1161,7 @@ func (s *Service) GenerateArtistJourneyMix(serverURL, plexToken, _libraryID stri
 		allTracks = append(allTracks, albumTracks...)
 	}
 
-	keys := make([]string, len(allTracks))
-	for i, t := range allTracks {
-		keys[i] = t.RatingKey
-	}
-	return result(keys), nil
+	return trackResult(allTracks, len(allTracks)), nil
 }
 
 // ---- Workout Mix ----
@@ -1174,7 +1169,6 @@ func (s *Service) GenerateArtistJourneyMix(serverURL, plexToken, _libraryID stri
 type WorkoutMixSettings struct {
 	TrackCount                               int
 	WarmupTracks, PeakTracks, CooldownTracks int
-	MinTempo, MaxTempo                       float64
 }
 
 func (s *Service) GenerateWorkoutMix(serverURL, plexToken, libraryID string, settings WorkoutMixSettings) (MixResult, error) {
@@ -1191,14 +1185,7 @@ func (s *Service) GenerateWorkoutMix(serverURL, plexToken, libraryID string, set
 
 	if len(withTempo) == 0 {
 		fallback := shuffle(allTracks)
-		if len(fallback) > settings.TrackCount {
-			fallback = fallback[:settings.TrackCount]
-		}
-		keys := make([]string, len(fallback))
-		for i, t := range fallback {
-			keys[i] = t.RatingKey
-		}
-		return result(keys), nil
+		return trackResult(fallback, settings.TrackCount), nil
 	}
 
 	third := len(withTempo) / 3
@@ -1224,11 +1211,7 @@ func (s *Service) GenerateWorkoutMix(serverURL, plexToken, libraryID string, set
 	add(sliceUpTo(med, buildTracks, buildTracks*2))
 	add(sliceUpTo(low, settings.WarmupTracks, settings.WarmupTracks+settings.CooldownTracks))
 
-	keys := make([]string, len(workout))
-	for i, t := range workout {
-		keys[i] = t.RatingKey
-	}
-	return result(keys), nil
+	return trackResult(workout, len(workout)), nil
 }
 
 func sliceUpTo(tracks []plex.Track, from, to int) []plex.Track {
@@ -1266,14 +1249,7 @@ func (s *Service) GenerateForgottenFavoritesMix(serverURL, plexToken, libraryID 
 		return MixResult{}, err
 	}
 	tracks = shuffle(tracks)
-	if len(tracks) > settings.TrackCount {
-		tracks = tracks[:settings.TrackCount]
-	}
-	keys := make([]string, len(tracks))
-	for i, t := range tracks {
-		keys[i] = t.RatingKey
-	}
-	return result(keys), nil
+	return trackResult(tracks, settings.TrackCount), nil
 }
 
 // ---- Genre Blend ----
@@ -1311,12 +1287,5 @@ func (s *Service) GenerateGenreBlendMix(serverURL, plexToken, libraryID string, 
 	}
 
 	filtered = shuffle(filtered)
-	if len(filtered) > settings.TrackCount {
-		filtered = filtered[:settings.TrackCount]
-	}
-	keys := make([]string, len(filtered))
-	for i, t := range filtered {
-		keys[i] = t.RatingKey
-	}
-	return result(keys), nil
+	return trackResult(filtered, settings.TrackCount), nil
 }

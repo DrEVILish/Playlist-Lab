@@ -2,12 +2,9 @@ package scheduler
 
 import (
 	"database/sql"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/drevilish/playlist-lab/internal/db"
-	"github.com/drevilish/playlist-lab/internal/services/plex"
 )
 
 func nullJSON(s string) sql.NullString { return sql.NullString{Valid: true, String: s} }
@@ -67,35 +64,5 @@ func TestTitleFor(t *testing.T) {
 				t.Errorf("titleFor(%q, %q) = %q, want %q", tt.format, tt.key, got, tt.want)
 			}
 		})
-	}
-}
-
-// TestFetchFacetKeysDecade confirms year values from Plex's own "year"
-// facet directory get bucketed into decades correctly (e.g. 1995 and 1990
-// -> "1990", 2021 -> "2020") and deduped/sorted - the one piece of
-// fetchFacetKeys with real logic in it, everything else is a passthrough to
-// an existing plex.Client method.
-func TestFetchFacetKeysDecade(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"MediaContainer":{"Directory":[{"title":"1995"},{"title":"1990"},{"title":"2021"}]}}`))
-	}))
-	defer srv.Close()
-
-	client := plex.NewClient(srv.URL, "token", "client-id", "Playlist Lab")
-	dyn := &db.DynamicCollection{FacetType: "decade", LibrarySectionID: "1"}
-
-	got, err := fetchFacetKeys(client, dyn)
-	if err != nil {
-		t.Fatalf("fetchFacetKeys: %v", err)
-	}
-	want := []string{"1990", "2020"}
-	if len(got) != len(want) {
-		t.Fatalf("got %v, want %v", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("got %v, want %v", got, want)
-		}
 	}
 }

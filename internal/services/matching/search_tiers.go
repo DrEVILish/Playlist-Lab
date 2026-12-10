@@ -2,7 +2,6 @@ package matching
 
 import (
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/drevilish/playlist-lab/internal/services/plex"
@@ -15,30 +14,26 @@ var (
 	nonWordDashApostrophePattern = regexp.MustCompile(`[^\p{L}\p{N}_\s\-']`)
 )
 
-// normalizeSearch/normalizeSearchKeepApostrophe port matching.ts's two
+// normalizeSearch/normalizeSearchKeepApostrophe are the two
 // query-normalization helpers used to build the literal-substring queries
 // Plex's own search filters expect (as opposed to the fuzzy comparison
 // normalizeForComparison does for scoring). The apostrophe-preserving
 // variant exists because Plex's title/artist filters are a literal
 // substring match: stripping the apostrophe changes the literal query, so a
 // library that kept "Wan'na" as tagged needs a search that also keeps it.
-func normalizeSearch(s string) string {
-	s = stripCombiningMarks(nfkd(s))
-	s = nfc(s)
-	s = curlyApostrophePattern.ReplaceAllString(s, "")
-	s = strings.ReplaceAll(s, "/", " ")
-	s = strings.ReplaceAll(s, ".", "")
-	s = nonWordDashPattern.ReplaceAllString(s, " ")
-	return strings.TrimSpace(whitespacePattern.ReplaceAllString(s, " "))
-}
+func normalizeSearch(s string) string { return normalizeSearchWith(s, "", nonWordDashPattern) }
 
 func normalizeSearchKeepApostrophe(s string) string {
+	return normalizeSearchWith(s, "'", nonWordDashApostrophePattern)
+}
+
+func normalizeSearchWith(s, apostrophe string, strip *regexp.Regexp) string {
 	s = stripCombiningMarks(nfkd(s))
 	s = nfc(s)
-	s = curlyApostrophePattern.ReplaceAllString(s, "'")
+	s = curlyApostrophePattern.ReplaceAllString(s, apostrophe)
 	s = strings.ReplaceAll(s, "/", " ")
 	s = strings.ReplaceAll(s, ".", "")
-	s = nonWordDashApostrophePattern.ReplaceAllString(s, " ")
+	s = strip.ReplaceAllString(s, " ")
 	return strings.TrimSpace(whitespacePattern.ReplaceAllString(s, " "))
 }
 
@@ -46,19 +41,23 @@ func normalizeSearchKeepApostrophe(s string) string {
 // uses and returns the raw, unscored, unfiltered results - exported so a
 // manual-rematch search endpoint (later phase) can retrieve candidates for
 // a track the same way, rather than maintaining a second implementation.
-// tierLog, if given, collects a one-line record of every search tier that
-// ran and what it returned, so a failed match can be explained afterwards.
-func FindPlexCandidates(track Track, client *plex.Client, libraryID string, settings Settings, tierLog *[]string) ([]plex.Track, error) {
+func FindPlexCandidates(track Track, client *plex.Client, libraryID string, settings Settings) ([]plex.Track, error) {
 	// Counts letters/digits in any script - restricted to [a-zA-Z0-9], this
 	// guard would see a fully Japanese/Cyrillic/Korean title as having no
 	// characters at all and never search Plex for it even once.
 	titleWithoutPunctuation := letterOrDigitOnlyPattern.ReplaceAllString(track.Title, "")
-	if len([]rune(titleWithoutPunctuation)) < 2 {
+	if len([]rune(titleWithoutPunctuation)) == 0 {
 		return nil, nil
 	}
 
 	cleanedArtist := cleanArtistName(track.Artist, settings)
 	coreTitle := getCoreTitle(track.Title, settings)
+	// A title made only of parentheticals ("(Coffee's For Closers) (Album
+	// Version)") cleans down to nothing; an empty filter makes Plex return
+	// 400, which strict search treats as fatal.
+	if letterOrDigitOnlyPattern.ReplaceAllString(coreTitle, "") == "" {
+		coreTitle = track.Title
+	}
 
 	searchTitle := normalizeSearch(coreTitle)
 	searchArtist := normalizeSearch(cleanedArtist)
@@ -70,26 +69,23 @@ func FindPlexCandidates(track Track, client *plex.Client, libraryID string, sett
 	var allResults []plex.Track
 	seen := map[string]bool{}
 
-	runTier := func(name string, search func() ([]plex.Track, error)) error {
+	searchTrack := client.SearchTrack
+	if settings.StrictSearch {
+		searchTrack = client.SearchTrackComplete
+	}
+	runTier := func(search func() ([]plex.Track, error)) error {
 		results, err := search()
 		if err != nil {
-			if _, ok := err.(*plex.AuthError); ok {
+			if _, ok := err.(*plex.AuthError); ok || settings.StrictSearch {
 				return err
-			}
-			if tierLog != nil {
-				*tierLog = append(*tierLog, name+" -> ERROR: "+err.Error())
 			}
 			return nil
 		}
-		before := len(allResults)
 		for _, r := range results {
 			if !seen[r.RatingKey] {
 				seen[r.RatingKey] = true
 				allResults = append(allResults, r)
 			}
-		}
-		if tierLog != nil {
-			*tierLog = append(*tierLog, name+" -> "+strconv.Itoa(len(results))+" found, "+strconv.Itoa(len(allResults)-before)+" new")
 		}
 		return nil
 	}
@@ -97,41 +93,56 @@ func FindPlexCandidates(track Track, client *plex.Client, libraryID string, sett
 	stillSearching := func() bool { return !HasGateWorthyCandidate(track, allResults, settings) }
 
 	if strings.Contains(searchTitleWithApostrophe, "'") || strings.Contains(searchArtistWithApostrophe, "'") {
-		if err := runTier("apostrophe-preserved", func() ([]plex.Track, error) {
-			return client.SearchTrack("", libraryID, searchArtistWithApostrophe, searchTitleWithApostrophe)
+		if err := runTier(func() ([]plex.Track, error) {
+			return searchTrack("", libraryID, searchArtistWithApostrophe, searchTitleWithApostrophe)
 		}); err != nil {
 			return nil, err
 		}
 	}
 
 	if stillSearching() {
-		if err := runTier("filtered", func() ([]plex.Track, error) {
-			return client.SearchTrack("", libraryID, searchArtist, searchTitle)
+		if err := runTier(func() ([]plex.Track, error) {
+			return searchTrack("", libraryID, searchArtist, searchTitle)
 		}); err != nil {
 			return nil, err
 		}
 	}
 
 	if stillSearching() && originalTitle != searchTitle {
-		if err := runTier("original-title", func() ([]plex.Track, error) {
-			return client.SearchTrack("", libraryID, searchArtist, originalTitle)
+		if err := runTier(func() ([]plex.Track, error) {
+			return searchTrack("", libraryID, searchArtist, originalTitle)
 		}); err != nil {
 			return nil, err
 		}
 	}
 
 	if stillSearching() && searchArtistNoHyphen != searchArtist {
-		if err := runTier("artist-no-hyphen", func() ([]plex.Track, error) {
-			return client.SearchTrack("", libraryID, searchArtistNoHyphen, searchTitle)
+		if err := runTier(func() ([]plex.Track, error) {
+			return searchTrack("", libraryID, searchArtistNoHyphen, searchTitle)
 		}); err != nil {
 			return nil, err
 		}
 	}
 
+	// Spotify/Apple credit every artist in one string ("Mike Posner,
+	// Gigamesh"). Plex has no artist by that combined name, so the
+	// artist-first tiers above find nothing even when the track is in the
+	// library under its lead artist. The gate still checks the full credit.
+	if artists := splitArtists(cleanedArtist); stillSearching() && len(artists) > 1 {
+		firstArtist := normalizeSearch(artists[0])
+		if firstArtist != "" && firstArtist != searchArtist {
+			if err := runTier(func() ([]plex.Track, error) {
+				return searchTrack("", libraryID, firstArtist, searchTitle)
+			}); err != nil {
+				return nil, err
+			}
+		}
+	}
+
 	titleWithoutParens := normalizeSearch(strings.TrimSpace(whitespacePattern.ReplaceAllString(parenthesesPattern.ReplaceAllString(coreTitle, ""), " ")))
 	if stillSearching() && titleWithoutParens != "" && titleWithoutParens != searchTitle {
-		if err := runTier("parenthetical-stripped", func() ([]plex.Track, error) {
-			return client.SearchTrack("", libraryID, searchArtist, titleWithoutParens)
+		if err := runTier(func() ([]plex.Track, error) {
+			return searchTrack("", libraryID, searchArtist, titleWithoutParens)
 		}); err != nil {
 			return nil, err
 		}
@@ -139,8 +150,8 @@ func FindPlexCandidates(track Track, client *plex.Client, libraryID string, sett
 
 	if stillSearching() {
 		hubQuery := cleanedArtist + " " + cleanTrackTitle(track.Title, settings)
-		if err := runTier("hub-search", func() ([]plex.Track, error) {
-			return client.SearchTrack(hubQuery, libraryID, "", "")
+		if err := runTier(func() ([]plex.Track, error) {
+			return searchTrack(hubQuery, libraryID, "", "")
 		}); err != nil {
 			return nil, err
 		}

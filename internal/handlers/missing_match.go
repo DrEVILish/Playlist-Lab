@@ -36,8 +36,8 @@ func matchTargetSelector(r *http.Request) string {
 
 // openMatchModal is GET /missing/{id}/match: the modal shell, pre-filled
 // with the track's own title+artist as the initial query and already
-// showing that search's results (DESIGN.md §8.12 - live search fields
-// still ought to show something on first open, not force an empty state).
+// showing that search's results (live search fields still ought to show
+// something on first open, not force an empty state).
 func (h *MissingHandler) openMatchModal(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	trackID, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
@@ -87,7 +87,7 @@ func (h *MissingHandler) searchPlexForMatch(user *db.User, query string) ([]trac
 	if query == "" {
 		return nil, nil
 	}
-	client, userServer, err := h.client(user)
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
 	if err != nil || userServer == nil {
 		return nil, err
 	}

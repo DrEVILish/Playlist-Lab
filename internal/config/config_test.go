@@ -2,7 +2,7 @@ package config
 
 import "testing"
 
-// Node's config precedence is env var > persisted DB override > hardcoded
+// Config precedence is env var > persisted DB override > hardcoded
 // default; this package only handles the env-var/default half (the DB
 // override layer lives elsewhere), so these tests pin getEnv/getBool's own
 // contract: an explicit env var always wins, and a missing or garbage value
@@ -58,6 +58,11 @@ func TestGetBool_GarbageValueFallsBackToDefault(t *testing.T) {
 // a wrong answer either bricks a correctly-configured deploy or lets an
 // unconfigured one serve with a key published in this repo.
 func TestUsingDefaultSessionSecret(t *testing.T) {
+	for _, value := range []string{"", "   ", "change-this-to-a-random-string-in-production"} {
+		if !(Config{SessionSecret: value}).UsingDefaultSessionSecret() {
+			t.Errorf("production guard accepted empty or sample key %q", value)
+		}
+	}
 	if got := (Config{SessionSecret: defaultSessionSecret}).UsingDefaultSessionSecret(); !got {
 		t.Errorf("with the fallback value: got %v, want true", got)
 	}
@@ -67,5 +72,24 @@ func TestUsingDefaultSessionSecret(t *testing.T) {
 	t.Setenv("SESSION_SECRET", "from-the-environment")
 	if got := Load().UsingDefaultSessionSecret(); got {
 		t.Errorf("with SESSION_SECRET set: got %v, want false", got)
+	}
+}
+
+func TestCookieSecureDefaultsToProduction(t *testing.T) {
+	t.Setenv("COOKIE_SECURE", "")
+	t.Setenv("NODE_ENV", "production")
+	if !Load().CookieSecure {
+		t.Fatalf("CookieSecure in production with COOKIE_SECURE unset = false, want true")
+	}
+
+	t.Setenv("COOKIE_SECURE", "false")
+	if Load().CookieSecure {
+		t.Fatalf("CookieSecure with explicit COOKIE_SECURE=false = true, want false")
+	}
+
+	t.Setenv("COOKIE_SECURE", "")
+	t.Setenv("NODE_ENV", "development")
+	if Load().CookieSecure {
+		t.Fatalf("CookieSecure in development with COOKIE_SECURE unset = true, want false")
 	}
 }

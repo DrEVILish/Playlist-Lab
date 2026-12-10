@@ -3,7 +3,7 @@ package db
 import "database/sql"
 
 // UserServer is one Plex Media Server a user has linked. A user may have
-// several (DESIGN.md §11.11/multi-server support) - exactly one is flagged
+// several - exactly one is flagged
 // IsDefault at any time (DB-enforced by a partial unique index on
 // user_servers, schema.sql), used by every music-only feature (Playlists,
 // Mixes, Import, ...) that has no reason to ask "which server" when the
@@ -18,7 +18,7 @@ type UserServer struct {
 	LibraryID      sql.NullString
 	LibraryName    sql.NullString
 	AccessToken    sql.NullString
-	IsOwner        bool // Plex account owns this server (vs a shared/managed user) - gates the Collections page, DESIGN.md §11.11
+	IsOwner        bool // Plex account owns this server (vs a shared/managed user) - gates the Collections page
 	IsDefault      bool // the one server music-only features resolve to automatically (GetUserMusicServer)
 }
 
@@ -43,10 +43,14 @@ func AddUserServer(sqlDB *sql.DB, userID int64, serverName, serverClientID, serv
 	}
 	isDefault := existing == 0
 
+	storedToken, err := encryptSecret(accessToken)
+	if err != nil {
+		return nil, err
+	}
 	res, err := tx.Exec(
 		`INSERT INTO user_servers (user_id, server_name, server_client_id, server_url, library_id, library_name, access_token, is_owner, is_default)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		userID, serverName, serverClientID, serverURL, nullIfEmpty(libraryID), nullIfEmpty(libraryName), nullIfEmpty(accessToken), owned, isDefault,
+		userID, serverName, serverClientID, serverURL, nullIfEmpty(libraryID), nullIfEmpty(libraryName), nullIfEmpty(storedToken), owned, isDefault,
 	)
 	if err != nil {
 		return nil, err
@@ -77,6 +81,9 @@ func GetUserServers(sqlDB *sql.DB, userID int64) ([]UserServer, error) {
 		var s UserServer
 		if err := rows.Scan(&s.ID, &s.UserID, &s.ServerName, &s.ServerClientID, &s.ServerURL, &s.LibraryID, &s.LibraryName, &s.AccessToken, &s.IsOwner, &s.IsDefault); err != nil {
 			return nil, err
+		}
+		if s.AccessToken.Valid {
+			s.AccessToken.String = decryptSecret(s.AccessToken.String)
 		}
 		out = append(out, s)
 	}
@@ -130,7 +137,7 @@ func SetDefaultServer(sqlDB *sql.DB, userID, serverID int64) error {
 // servers remain, the lowest-id remaining one is promoted so a default
 // always exists whenever >=1 server does. Callers are responsible for
 // warning about the collections/schedules ON DELETE CASCADE removes along
-// with it (DESIGN.md §11.11) before calling this.
+// with it before calling this.
 func RemoveUserServer(sqlDB *sql.DB, userID, serverID int64) error {
 	tx, err := sqlDB.Begin()
 	if err != nil {
@@ -159,7 +166,7 @@ func RemoveUserServer(sqlDB *sql.DB, userID, serverID int64) error {
 // CascadeCountsForServer counts how many collections (and, transitively,
 // their schedules) reference a server - both have ON DELETE CASCADE FKs to
 // user_servers/collections, so removing a server silently removes these
-// too. Callers must surface this before deleting (DESIGN.md §11.11) - the
+// too. Callers must surface this before deleting - the
 // Plex-side collection itself is untouched, only Playlist Lab's tracking
 // of it disappears, but that's not something to do silently.
 func CascadeCountsForServer(sqlDB *sql.DB, serverID int64) (collections, schedules int, err error) {
@@ -174,12 +181,14 @@ func CascadeCountsForServer(sqlDB *sql.DB, serverID int64) (collections, schedul
 	return collections, schedules, nil
 }
 
-// UpdateServerURL refreshes a linked server's stored connection URL - the
-// Settings "refresh connection" action (DESIGN.md §11.11), for when network
-// topology changes which of a server's connections (local/remote/relay)
-// is best after it was originally linked.
-func UpdateServerURL(sqlDB *sql.DB, id int64, url string) error {
-	_, err := sqlDB.Exec("UPDATE user_servers SET server_url = ? WHERE id = ?", url, id)
+// UpdateServerConnection keeps the Plex discovery address and credentials together.
+func UpdateServerConnection(sqlDB *sql.DB, id, userID int64, url, token string, owned bool) error {
+	storedToken, err := encryptSecret(token)
+	if err != nil {
+		return err
+	}
+	_, err = sqlDB.Exec("UPDATE user_servers SET server_url = ?, access_token = ?, is_owner = ? WHERE id = ? AND user_id = ?",
+		url, nullIfEmpty(storedToken), owned, id, userID)
 	return err
 }
 
@@ -192,33 +201,56 @@ func scanUserServer(row *sql.Row) (*UserServer, error) {
 	if err != nil {
 		return nil, err
 	}
+	if s.AccessToken.Valid {
+		s.AccessToken.String = decryptSecret(s.AccessToken.String)
+	}
 	return &s, nil
 }
 
-// CopyServerConfig gives toUserID copies of every server fromUserID has
-// linked, if any - ports database.ts's copyServerConfig, used both at
-// login-time auto-approval and admin's manual "Enable" so a newly-approved
-// user doesn't have to run the server/library picker themselves. Copies
-// all linked servers, not just the default: an admin who's linked both a
-// movie/TV server and a music server clearly intends an approved user to
-// have both, not just one. access_token is deliberately not copied: it's
-// the source user's own Plex auth, not something the new user should
-// inherit. Same reasoning for is_owner=false: toUserID is being granted
-// access to the admin's already-configured servers, not becoming their
-// Plex owner. AddUserServer auto-defaults the first insert, and
-// GetUserServers already returns default-first, so the copy's default
-// lands on the equivalent server with no extra call.
-func CopyServerConfig(sqlDB *sql.DB, fromUserID, toUserID int64) error {
+// CopyServerConfigWithTokens copies fromUserID's servers to toUserID, storing
+// each server's friend-specific access_token from tokensByClientID when
+// provided. If tokensByClientID is non-nil, servers without a resolved token
+// are skipped so a shared friend is never left with a NULL access_token.
+func CopyServerConfigWithTokens(sqlDB *sql.DB, fromUserID, toUserID int64, tokensByClientID map[string]string) error {
 	servers, err := GetUserServers(sqlDB, fromUserID)
+	if err != nil || len(servers) == 0 {
+		return err
+	}
+	tx, err := sqlDB.Begin()
 	if err != nil {
 		return err
 	}
+	defer tx.Rollback()
+
+	var existing int
+	if err := tx.QueryRow("SELECT COUNT(*) FROM user_servers WHERE user_id = ?", toUserID).Scan(&existing); err != nil {
+		return err
+	}
+	inserted := 0
 	for _, src := range servers {
-		if _, err := AddUserServer(sqlDB, toUserID, src.ServerName, src.ServerClientID, src.ServerURL, src.LibraryID.String, src.LibraryName.String, "", false); err != nil {
+		var accessTok any
+		if tokensByClientID != nil {
+			tok := tokensByClientID[src.ServerClientID]
+			if tok == "" {
+				continue
+			}
+			enc, err := encryptSecret(tok)
+			if err != nil {
+				return err
+			}
+			accessTok = enc
+		}
+		isDefault := existing == 0 && inserted == 0
+		if _, err := tx.Exec(
+			`INSERT INTO user_servers (user_id, server_name, server_client_id, server_url, library_id, library_name, access_token, is_owner, is_default)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			toUserID, src.ServerName, src.ServerClientID, src.ServerURL, nullIfEmpty(src.LibraryID.String), nullIfEmpty(src.LibraryName.String), accessTok, false, isDefault,
+		); err != nil {
 			return err
 		}
+		inserted++
 	}
-	return nil
+	return tx.Commit()
 }
 
 func nullIfEmpty(s string) any {

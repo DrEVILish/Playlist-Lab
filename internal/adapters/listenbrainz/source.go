@@ -5,22 +5,21 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"time"
 
 	"github.com/drevilish/playlist-lab/internal/adapters"
 )
 
-// Source ports adapters/listenbrainz-source.ts's fetchTracks: fetching a
-// playlist by MBID is a plain public API call.
+// Source reads ListenBrainz playlists: fetching a playlist by MBID is a
+// plain public API call.
 //
-// listPlaylists() is NOT ported: the Node version reads a
-// users.listenbrainz_username column that was never actually added to
-// schema.sql (confirmed by reading it directly) - that query throws a raw
-// SQL "no such column" error in the real app rather than the friendly
-// "no username configured" message the code implies, so there is nothing
-// working to port. Add it properly (with a real migration) if this
-// feature is wanted.
+// Listing a user's playlists is not supported: there is no
+// users.listenbrainz_username column to read it from. Add one (with a real
+// migration) if this feature is wanted.
+const apiBase = "https://api.listenbrainz.org"
+
 type Source struct {
 	httpClient *http.Client
 }
@@ -30,7 +29,7 @@ func NewSource() *Source {
 }
 
 func (s *Source) Meta() adapters.ServiceMeta {
-	return adapters.ServiceMeta{ID: serviceName, Name: "ListenBrainz", Icon: "listenbrainz"}
+	return adapters.ServiceMeta{ID: "listenbrainz", Name: "ListenBrainz"}
 }
 
 var mbidPattern = regexp.MustCompile(`(?i)playlist/([0-9a-f-]{36})`)
@@ -45,7 +44,11 @@ func extractMBID(urlOrMBID string) string {
 func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID int64) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
 	mbid := extractMBID(playlistURLOrID)
 
-	resp, err := s.httpClient.Get(apiBase + "/1/playlist/" + mbid)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiBase+"/1/playlist/"+url.PathEscape(mbid), nil)
+	if err != nil {
+		return adapters.PlaylistInfo{}, nil, err
+	}
+	resp, err := s.httpClient.Do(req)
 	if err != nil {
 		return adapters.PlaylistInfo{}, nil, err
 	}

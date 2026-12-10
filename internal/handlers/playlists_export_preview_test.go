@@ -1,5 +1,4 @@
-// Covers the two new Playlists-table routes added for the design-system
-// rollout (DESIGN.md §8.6/§11.1): CSV export and the row-click track
+// Covers two Playlists-table routes: CSV export and the row-click track
 // preview. Both are otherwise easy to silently break (a template field
 // rename, a wrong query path) without a build/run against the real
 // embedded templates catching it - see nopTemplates().

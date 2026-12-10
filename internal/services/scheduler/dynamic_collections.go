@@ -25,54 +25,6 @@ import (
 	"github.com/drevilish/playlist-lab/internal/services/plex"
 )
 
-// fetchFacetKeys pulls the distinct values of one library facet, the same
-// primitive Collections' own Smart rule fields already filter against
-// (scheduler.go's resolveCollectionTargets) - a Dynamic Collection set's
-// facet_type is one of the exact same field names, so generation and
-// matching agree on what each key means. "decade" has no facet endpoint of
-// its own on a real Plex server; it's derived here from GetLibraryYears.
-func fetchFacetKeys(client *plex.Client, dyn *db.DynamicCollection) ([]string, error) {
-	switch dyn.FacetType {
-	case "genre":
-		return client.GetLibraryGenres(dyn.LibrarySectionID), nil
-	case "mood":
-		return client.GetLibraryMoods(dyn.LibrarySectionID), nil
-	case "style":
-		return client.GetLibraryStyles(dyn.LibrarySectionID), nil
-	case "studio":
-		return client.GetLibraryStudios(dyn.LibrarySectionID), nil
-	case "content_rating":
-		return client.GetLibraryContentRatings(dyn.LibrarySectionID), nil
-	case "actor":
-		return client.GetLibraryActors(dyn.LibrarySectionID), nil
-	case "director":
-		return client.GetLibraryDirectors(dyn.LibrarySectionID), nil
-	case "writer":
-		return client.GetLibraryWriters(dyn.LibrarySectionID), nil
-	case "year":
-		return client.GetLibraryYears(dyn.LibrarySectionID), nil
-	case "decade":
-		years := client.GetLibraryYears(dyn.LibrarySectionID)
-		seen := map[string]bool{}
-		var decades []string
-		for _, y := range years {
-			n, err := strconv.Atoi(y)
-			if err != nil {
-				continue
-			}
-			d := strconv.Itoa(n - (n % 10))
-			if !seen[d] {
-				seen[d] = true
-				decades = append(decades, d)
-			}
-		}
-		sort.Strings(decades)
-		return decades, nil
-	default:
-		return nil, fmt.Errorf("unsupported dynamic collection type %q", dyn.FacetType)
-	}
-}
-
 // filterKeys applies a Dynamic Collection set's include/exclude lists
 // (mutually exclusive, same as Kometa's own - include wins if both are
 // somehow set). Matching is case-insensitive since a facet value's exact
@@ -111,7 +63,7 @@ func filterKeys(keys []string, dyn *db.DynamicCollection) []string {
 }
 
 // titleFor applies the Kometa-style "<<key_name>>" placeholder convention
-// (DESIGN.md §11.11's Dynamic Collections builder) - a title format missing
+// - a title format missing
 // the placeholder entirely just falls back to the bare key, rather than
 // generating every collection under the same literal name.
 func titleFor(dyn *db.DynamicCollection, key string) string {
@@ -121,20 +73,102 @@ func titleFor(dyn *db.DynamicCollection, key string) string {
 	return strings.ReplaceAll(dyn.TitleFormat, "<<key_name>>", key)
 }
 
+func extractItemFacetValues(item plex.Track, facetType string) ([]string, error) {
+	extractTags := func(tags []plex.Tag) []string {
+		out := make([]string, 0, len(tags))
+		for _, t := range tags {
+			if t.Tag != "" {
+				out = append(out, t.Tag)
+			}
+		}
+		return out
+	}
+	switch facetType {
+	case "genre":
+		return extractTags(item.Genre), nil
+	case "mood":
+		return extractTags(item.Mood), nil
+	case "style":
+		return extractTags(item.Style), nil
+	case "actor":
+		return extractTags(item.Role), nil
+	case "director":
+		return extractTags(item.Director), nil
+	case "writer":
+		return extractTags(item.Writer), nil
+	case "studio":
+		s := item.Studio
+		if s == "" {
+			s = item.ParentStudio
+		}
+		if s == "" {
+			return nil, nil
+		}
+		return []string{s}, nil
+	case "content_rating":
+		if item.ContentRating == "" {
+			return nil, nil
+		}
+		return []string{item.ContentRating}, nil
+	case "year":
+		y := item.Year
+		if y == 0 {
+			y = item.ParentYear
+		}
+		if y <= 0 {
+			return nil, nil
+		}
+		return []string{strconv.Itoa(y)}, nil
+	case "decade":
+		y := item.Year
+		if y == 0 {
+			y = item.ParentYear
+		}
+		if y <= 0 {
+			return nil, nil
+		}
+		return []string{strconv.Itoa(y - (y % 10))}, nil
+	default:
+		return nil, fmt.Errorf("unsupported dynamic collection type %q", facetType)
+	}
+}
+
 // GenerateDynamicCollections is the "Generate Now" action (and, on the
-// same button, every re-run): fetch the current facet keys, create a Smart
-// collection for any new one and refresh every existing one's membership in
-// place, then - only in "sync" mode - delete any previously-generated
-// collection whose key no longer appears (e.g. the last movie in a genre
-// was removed from the library). Deletion never touches the Plex-side
-// collection itself, matching Collections' own plain-delete default
-// (collections.go's delete handler) - a rarer explicit sweep is left to the
-// caller via deleteStaleFromPlex.
+// same button, every re-run): scans the library once to discover active facet
+// keys and item memberships, creates/refreshes matching collections in place,
+// then - in "sync" mode - removes stale generated collections.
 func GenerateDynamicCollections(sqlDB *sql.DB, client *plex.Client, dyn *db.DynamicCollection, server *db.UserServer, deleteStaleFromPlex bool) (created, refreshed, removed int, errs []error) {
-	keys, err := fetchFacetKeys(client, dyn)
+	if _, err := extractItemFacetValues(plex.Track{}, dyn.FacetType); err != nil {
+		return 0, 0, 0, []error{err}
+	}
+	items, err := client.SearchLibraryItems(dyn.LibrarySectionID, itemTypeForLibraryType(dyn.LibraryType), plex.LibraryFilterOptions{})
 	if err != nil {
 		return 0, 0, 0, []error{err}
 	}
+
+	displayKey := map[string]string{}
+	targetsByLower := map[string][]string{}
+	seenItemForKey := map[string]map[string]bool{}
+	for _, item := range items {
+		vals, _ := extractItemFacetValues(item, dyn.FacetType)
+		for _, v := range vals {
+			lower := strings.ToLower(v)
+			if _, ok := displayKey[lower]; !ok {
+				displayKey[lower] = v
+				seenItemForKey[lower] = map[string]bool{}
+			}
+			if !seenItemForKey[lower][item.RatingKey] {
+				seenItemForKey[lower][item.RatingKey] = true
+				targetsByLower[lower] = append(targetsByLower[lower], item.RatingKey)
+			}
+		}
+	}
+
+	keys := make([]string, 0, len(displayKey))
+	for _, k := range displayKey {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
 	keys = filterKeys(keys, dyn)
 
 	existing, err := db.GetGeneratedCollections(sqlDB, dyn.ID)
@@ -152,13 +186,14 @@ func GenerateDynamicCollections(sqlDB *sql.DB, client *plex.Client, dyn *db.Dyna
 	for _, key := range keys {
 		seen[key] = true
 		title := titleFor(dyn, key)
+		targetKeys := targetsByLower[strings.ToLower(key)]
 
 		if row, ok := existingByKey[key]; ok {
 			if title != row.Name {
 				_ = db.UpdateCollection(sqlDB, row.ID, db.CollectionUpdate{Name: &title})
 				row.Name = title
 			}
-			if _, _, err := RefreshCollection(sqlDB, client, &row, server); err != nil {
+			if _, _, err := refreshCollectionWithTargets(sqlDB, client, &row, server, targetKeys); err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", key, err))
 				continue
 			}
@@ -172,7 +207,7 @@ func GenerateDynamicCollections(sqlDB *sql.DB, client *plex.Client, dyn *db.Dyna
 			errs = append(errs, fmt.Errorf("%s: %w", key, err))
 			continue
 		}
-		if _, _, err := RefreshCollection(sqlDB, client, row, server); err != nil {
+		if _, _, err := refreshCollectionWithTargets(sqlDB, client, row, server, targetKeys); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", key, err))
 			continue
 		}
@@ -185,7 +220,10 @@ func GenerateDynamicCollections(sqlDB *sql.DB, client *plex.Client, dyn *db.Dyna
 				continue
 			}
 			if deleteStaleFromPlex && row.PlexCollectionID.Valid {
-				_ = client.DeleteCollection(row.PlexCollectionID.String)
+				if err := client.DeleteCollection(row.PlexCollectionID.String); err != nil {
+					errs = append(errs, fmt.Errorf("deleting stale Plex collection %q: %w", key, err))
+					continue
+				}
 			}
 			if err := db.DeleteCollection(sqlDB, row.ID); err != nil {
 				errs = append(errs, fmt.Errorf("removing stale %q: %w", key, err))

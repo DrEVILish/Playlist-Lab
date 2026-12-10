@@ -1,6 +1,6 @@
-// Package config parses the same environment-variable surface the current
-// Node server uses, so the Go binary can be dropped into the existing
-// systemd unit and .env files without a config migration of its own.
+// Package config parses the app's environment variables. The names are
+// kept stable so existing systemd units and .env files keep working
+// without a config migration.
 package config
 
 import (
@@ -10,7 +10,7 @@ import (
 )
 
 // defaultSessionSecret is the fallback used when SESSION_SECRET is unset. It
-// must match utils/encryption.ts's fallback exactly (see the SessionSecret
+// is baked into existing encrypted data (see the SessionSecret
 // field doc), so it can never be changed - only guarded against in
 // production, where a well-known key protecting stored OAuth tokens/API
 // keys would be a real vulnerability.
@@ -28,8 +28,6 @@ type Config struct {
 	TrustProxy    bool
 	CookieSecure  bool
 
-	AdminPlexIDs []string
-
 	PlexClientID string
 
 	SpotifyClientID     string
@@ -44,8 +42,6 @@ type Config struct {
 
 	EnableJobs              bool
 	EnableCacheCleanup      bool
-	EnableScraperJob        bool
-	ScraperSchedule         string
 	EnableScheduleChecker   bool
 	ScheduleCheckerSchedule string
 
@@ -54,34 +50,40 @@ type Config struct {
 	// only the startup fallback used when admin_config has no "deemix_arl"
 	// row yet - once the admin saves it via /admin (Deemix tab),
 	// cmd/server/main.go's admin_config lookup takes over and this value is
-	// never read again, matching Node's configService behavior.
+	// never read again.
 	DeemixArl              string
 	EnableDeemixArlCheck   bool
 	DeemixArlCheckSchedule string
 
-	// Lidarr (services/lidarr.ts) - same admin_config-overrides-env-fallback
+	// Lidarr - same admin_config-overrides-env-fallback
 	// behavior as DeemixArl above ("lidarr_url"/"lidarr_api_key" keys).
 	LidarrURL    string
 	LidarrAPIKey string
+
+	// LastFMAPIKey overrides lastfm.go's public fallback key for Last.fm chart/tag fetches.
+	LastFMAPIKey string
+
+	// ObscuraBin overrides the obscura executable path used for headless scrapes.
+	ObscuraBin string
 }
 
 func Load() Config {
+	nodeEnv := getEnv("NODE_ENV", "development")
 	return Config{
-		NodeEnv:      getEnv("NODE_ENV", "development"),
+		NodeEnv:      nodeEnv,
 		Port:         getEnv("PORT", "3001"),
 		Host:         getEnv("HOST", "0.0.0.0"),
 		DatabasePath: getEnv("DATABASE_PATH", "./data/playlist-lab.db"),
 		LogLevel:     getEnv("LOG_LEVEL", "info"),
 		LogDir:       getEnv("LOG_DIR", "./logs"),
 
-		// Must match utils/encryption.ts's fallback exactly: it's also used
-		// to derive the AES key for values (OAuth tokens, API keys) already
-		// encrypted by the Node server in the production database this
-		// binary reads at cutover - a different default here would make
-		// every such value permanently undecryptable.
+		// Must never change: it's also used to derive the AES key for
+		// values (OAuth tokens, API keys) already encrypted in existing
+		// databases - a different default here would make every such value
+		// permanently undecryptable.
 		SessionSecret: getEnv("SESSION_SECRET", defaultSessionSecret),
 		TrustProxy:    getBool("TRUST_PROXY", false),
-		CookieSecure:  getBool("COOKIE_SECURE", false),
+		CookieSecure:  getBool("COOKIE_SECURE", nodeEnv == "production"),
 
 		PlexClientID: getEnv("PLEX_CLIENT_ID", "playlist-lab-server"),
 
@@ -97,8 +99,6 @@ func Load() Config {
 
 		EnableJobs:              getBool("ENABLE_JOBS", false),
 		EnableCacheCleanup:      getBool("ENABLE_CACHE_CLEANUP", true),
-		EnableScraperJob:        getBool("ENABLE_SCRAPER_JOB", true),
-		ScraperSchedule:         getEnv("SCRAPER_SCHEDULE", "0 2 * * *"), // 2:00 AM daily
 		EnableScheduleChecker:   getBool("ENABLE_SCHEDULE_CHECKER", true),
 		ScheduleCheckerSchedule: getEnv("SCHEDULE_CHECKER_SCHEDULE", "0,10,20,30,40,50 * * * *"), // every 10 minutes
 
@@ -108,6 +108,8 @@ func Load() Config {
 
 		LidarrURL:    strings.TrimSuffix(getEnv("LIDARR_URL", ""), "/"),
 		LidarrAPIKey: getEnv("LIDARR_API_KEY", ""),
+		LastFMAPIKey: strings.TrimSpace(getEnv("LASTFM_API_KEY", "")),
+		ObscuraBin:   strings.TrimSpace(getEnv("OBSCURA_BIN", "")),
 	}
 }
 
@@ -115,11 +117,15 @@ func (c Config) IsProduction() bool {
 	return c.NodeEnv == "production"
 }
 
-// UsingDefaultSessionSecret reports whether SESSION_SECRET was left unset,
-// meaning session cookies and the AES key that encrypts stored OAuth
-// tokens/API keys are protected by a value published in this repo's source.
+// UsingDefaultSessionSecret rejects the built-in key and the key shown in
+// older copies of .env.example.
 func (c Config) UsingDefaultSessionSecret() bool {
-	return c.SessionSecret == defaultSessionSecret
+	switch strings.TrimSpace(c.SessionSecret) {
+	case "", defaultSessionSecret, "change-this-to-a-random-string-in-production":
+		return true
+	default:
+		return false
+	}
 }
 
 func getEnv(key, fallback string) string {

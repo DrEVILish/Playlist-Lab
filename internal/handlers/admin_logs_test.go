@@ -48,7 +48,7 @@ func TestReadEntries_NewestFirstAcrossRotations(t *testing.T) {
 	restore := setLevelForTest(t, "debug")
 	defer restore()
 
-	entries, truncated := readEntries(dir, "", 10)
+	entries, truncated := readEntries(dir, "", "", 10)
 	if len(entries) != 3 {
 		t.Fatalf("got %d entries, want 3 (both files read)", len(entries))
 	}
@@ -72,7 +72,7 @@ func TestReadEntries_LimitTruncates(t *testing.T) {
 	restore := setLevelForTest(t, "debug")
 	defer restore()
 
-	entries, truncated := readEntries(dir, "", 2)
+	entries, truncated := readEntries(dir, "", "", 2)
 	if len(entries) != 2 {
 		t.Fatalf("got %d entries, want 2", len(entries))
 	}
@@ -86,8 +86,7 @@ func TestReadEntries_LimitTruncates(t *testing.T) {
 
 // The configured level is a floor for this view, not just for what gets
 // written: history already in the file from a chattier period must not
-// reappear after an admin turns the level down. This is the bug the Node
-// route's own comment records.
+// reappear after an admin turns the level down.
 func TestReadEntries_ConfiguredLevelIsAFloor(t *testing.T) {
 	dir := t.TempDir()
 	writeLog(t, filepath.Join(dir, "combined.log"),
@@ -98,7 +97,7 @@ func TestReadEntries_ConfiguredLevelIsAFloor(t *testing.T) {
 	restore := setLevelForTest(t, "error")
 	defer restore()
 
-	entries, _ := readEntries(dir, "", 10)
+	entries, _ := readEntries(dir, "", "", 10)
 	if len(entries) != 1 || entries[0].Message != "boom" {
 		t.Fatalf("got %d entries (%v), want only the error entry", len(entries), messages(entries))
 	}
@@ -117,7 +116,7 @@ func TestReadEntries_ExplicitLevelFilter(t *testing.T) {
 	restore := setLevelForTest(t, "debug")
 	defer restore()
 
-	entries, _ := readEntries(dir, "error", 10)
+	entries, _ := readEntries(dir, "error", "", 10)
 	if len(entries) != 1 || entries[0].Message != "rare" {
 		t.Fatalf("got %v, want just the one error buried behind 50 info lines", messages(entries))
 	}
@@ -180,7 +179,6 @@ func messages(entries []logEntry) []string {
 }
 
 // TestAdminLogsExportCSV_WritesEntries covers GET /admin/logs/export
-// (DESIGN.md §8.6/§11.5, follow-up to the Playlists/Missing Tracks exports)
 // end to end through the real handler/router, not just readEntries in
 // isolation - the "one runnable check" that the CSV header actually lines
 // up with what gets written per row.
@@ -219,7 +217,7 @@ func TestAdminLogsExportCSV_WritesEntries(t *testing.T) {
 }
 
 // TestAdminLogsStream_PushesNewEntriesFilteredByLevel is the "one runnable
-// check" for the SSE live-tail (DESIGN.md §11.5/§17): a real HTTP
+// check" for the SSE live-tail: a real HTTP
 // connection to GET /admin/logs/stream, a real slog call through
 // logging.Setup's handler chain, and confirmation that the pushed fragment
 // both arrives and is dropped when it's below the configured level floor -
@@ -299,8 +297,8 @@ func TestAdminLogsStream_PushesNewEntriesFilteredByLevel(t *testing.T) {
 		if !strings.Contains(fragment, "sync completed") {
 			t.Fatalf("streamed fragment = %q, want it to contain the logged message", fragment)
 		}
-		if !strings.Contains(fragment, "admin-log-level-info") {
-			t.Fatalf("streamed fragment = %q, want the info level class", fragment)
+		if !strings.Contains(fragment, `data-level="info"`) {
+			t.Fatalf("streamed fragment = %q, want the info level attribute", fragment)
 		}
 		if strings.Contains(fragment, "should not stream") {
 			t.Fatalf("streamed fragment = %q, the sub-info debug line should have been filtered out", fragment)

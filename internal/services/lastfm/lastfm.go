@@ -1,37 +1,90 @@
-// Package lastfm ports services/lastfm.ts: read-only access to Last.fm's
+// Package lastfm gives read-only access to Last.fm's
 // public chart/tag endpoints, used by the mix-generation "popular tracks
-// optimization" path (services/mixes.ts) to find popular artists without
+// optimization" path to find popular artists without
 // querying the whole Plex library. No API key registration needed - Last.fm
-// publishes a public read-only key for exactly this kind of chart data,
-// ported verbatim rather than replaced (it's not a secret to rotate).
+// publishes a public read-only key for exactly this kind of chart data
+// (it's not a secret to rotate).
 package lastfm
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"strings"
+	"sync"
 	"time"
 )
 
-const (
-	apiBase = "https://ws.audioscrobbler.com/2.0/"
-	apiKey  = "b25b959554ed76058ac220b7b2e0a026"
+func scrubURLError(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
+}
+
+const defaultAPIKey = "b25b959554ed76058ac220b7b2e0a026"
+
+var (
+	apiBase          = "https://ws.audioscrobbler.com/2.0/"
+	apiKeyMu         sync.RWMutex
+	configuredAPIKey string
 )
+
+// SetAPIKey configures a custom Last.fm API key (e.g. from LASTFM_API_KEY).
+// Pass "" to revert to the built-in public fallback key.
+func SetAPIKey(key string) {
+	apiKeyMu.Lock()
+	configuredAPIKey = strings.TrimSpace(key)
+	apiKeyMu.Unlock()
+}
+
+func currentAPIKey() string {
+	apiKeyMu.RLock()
+	k := configuredAPIKey
+	apiKeyMu.RUnlock()
+	if k != "" {
+		return k
+	}
+	return defaultAPIKey
+}
+
+// SetAPIBaseForTest overrides apiBase for tests and returns a restore func.
+func SetAPIBaseForTest(base string) func() {
+	prev := apiBase
+	apiBase = base
+	return func() { apiBase = prev }
+}
+
+// APIError is an explicit {"error": code, "message": ...} response from Last.fm
+// (often delivered with HTTP 200).
+type APIError struct {
+	Code    int
+	Message string
+}
+
+func (e *APIError) Error() string {
+	if e.Code == 33 {
+		return "Last.fm API requires a Last.fm Pro API key (error 33: set LASTFM_API_KEY from a Last.fm Pro account)"
+	}
+	if e.Message != "" {
+		return fmt.Sprintf("lastfm api error %d: %s", e.Code, e.Message)
+	}
+	return fmt.Sprintf("lastfm api error %d", e.Code)
+}
 
 var httpClient = &http.Client{Timeout: 10 * time.Second}
 
 type Artist struct {
-	Name      string
-	PlayCount string
-	Listeners string
-	MBID      string
-	URL       string
+	Name string `json:"name"`
 }
 
 func get(ctx context.Context, params url.Values, out interface{}) error {
-	params.Set("api_key", apiKey)
+	params.Set("api_key", currentAPIKey())
 	params.Set("format", "json")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiBase+"?"+params.Encode(), nil)
 	if err != nil {
@@ -39,60 +92,47 @@ func get(ctx context.Context, params url.Values, out interface{}) error {
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return err
+		return scrubURLError(err)
 	}
 	defer resp.Body.Close()
+
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return err
+	}
+	var apiErr struct {
+		Error   int    `json:"error"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(raw, &apiErr) == nil && apiErr.Error != 0 {
+		return &APIError{Code: apiErr.Error, Message: apiErr.Message}
+	}
 	if resp.StatusCode >= 400 {
 		return fmt.Errorf("lastfm api error: status %d", resp.StatusCode)
 	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	return json.Unmarshal(raw, out)
 }
 
 type topArtistsResponse struct {
 	Artists struct {
-		Artist []rawArtist `json:"artist"`
+		Artist []Artist `json:"artist"`
 	} `json:"artists"`
 }
 
-type tagTopArtistsResponse struct {
-	TopArtists struct {
-		Artist []rawArtist `json:"artist"`
-	} `json:"topartists"`
-}
-
-type rawArtist struct {
-	Name      string `json:"name"`
-	PlayCount string `json:"playcount"`
-	Listeners string `json:"listeners"`
-	MBID      string `json:"mbid"`
-	URL       string `json:"url"`
-}
-
-func (a rawArtist) toArtist() Artist {
-	return Artist(a)
-}
-
-// GetTopArtists ports getTopArtists (lastfm.ts:33-63) using chart.gettopartists.
-// On any request/decode error it returns (nil, nil), matching the TS
-// behavior of logging and returning an empty array rather than propagating.
-func GetTopArtists(ctx context.Context, limit int) []Artist {
+// GetTopArtistsErr queries chart.gettopartists and returns any Last.fm API error.
+func GetTopArtistsErr(ctx context.Context, limit int) ([]Artist, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 	params := url.Values{"method": {"chart.gettopartists"}, "limit": {fmt.Sprint(limit)}}
 	var resp topArtistsResponse
 	if err := get(ctx, params, &resp); err != nil {
-		return nil
+		return nil, err
 	}
-	out := make([]Artist, 0, len(resp.Artists.Artist))
-	for _, a := range resp.Artists.Artist {
-		out = append(out, a.toArtist())
-	}
-	return out
+	return resp.Artists.Artist, nil
 }
 
-// Track mirrors ExternalTrack's shape for the Last.fm chart endpoints used
-// by scrapeLastfmPlaylist (scrapers.ts:955).
+// Track is one track from the Last.fm chart endpoints.
 type Track struct {
 	Title  string
 	Artist string
@@ -116,9 +156,8 @@ func (t rawTrack) toTrack() Track {
 	return Track{Title: title, Artist: artist}
 }
 
-// GetTopTracks ports the 'top-tracks' branch of scrapeLastfmPlaylist using
-// chart.gettoptracks.
-func GetTopTracks(ctx context.Context, limit int) []Track {
+// GetTopTracksErr queries chart.gettoptracks and returns any Last.fm API error.
+func GetTopTracksErr(ctx context.Context, limit int) ([]Track, error) {
 	if limit <= 0 {
 		limit = 100
 	}
@@ -129,18 +168,17 @@ func GetTopTracks(ctx context.Context, limit int) []Track {
 	}
 	params := url.Values{"method": {"chart.gettoptracks"}, "limit": {fmt.Sprint(limit)}}
 	if err := get(ctx, params, &resp); err != nil {
-		return nil
+		return nil, err
 	}
 	out := make([]Track, 0, len(resp.Tracks.Track))
 	for _, t := range resp.Tracks.Track {
 		out = append(out, t.toTrack())
 	}
-	return out
+	return out, nil
 }
 
-// GetArtistTopTracks ports the artist.gettoptracks call inside the
-// 'top-artists' branch of scrapeLastfmPlaylist.
-func GetArtistTopTracks(ctx context.Context, artist string, limit int) []Track {
+// GetArtistTopTracksErr queries artist.gettoptracks and returns any Last.fm API error.
+func GetArtistTopTracksErr(ctx context.Context, artist string, limit int) ([]Track, error) {
 	if limit <= 0 {
 		limit = 5
 	}
@@ -151,18 +189,17 @@ func GetArtistTopTracks(ctx context.Context, artist string, limit int) []Track {
 	}
 	params := url.Values{"method": {"artist.gettoptracks"}, "artist": {artist}, "limit": {fmt.Sprint(limit)}}
 	if err := get(ctx, params, &resp); err != nil {
-		return nil
+		return nil, err
 	}
 	out := make([]Track, 0, len(resp.TopTracks.Track))
 	for _, t := range resp.TopTracks.Track {
 		out = append(out, t.toTrack())
 	}
-	return out
+	return out, nil
 }
 
-// GetTopTags ports the chart.gettoptags call inside the 'top-tags' branch of
-// scrapeLastfmPlaylist, returning just the tag names.
-func GetTopTags(ctx context.Context, limit int) []string {
+// GetTopTagsErr queries chart.gettoptags and returns any Last.fm API error.
+func GetTopTagsErr(ctx context.Context, limit int) ([]string, error) {
 	if limit <= 0 {
 		limit = 10
 	}
@@ -175,18 +212,17 @@ func GetTopTags(ctx context.Context, limit int) []string {
 	}
 	params := url.Values{"method": {"chart.gettoptags"}, "limit": {fmt.Sprint(limit)}}
 	if err := get(ctx, params, &resp); err != nil {
-		return nil
+		return nil, err
 	}
 	out := make([]string, 0, len(resp.Tags.Tag))
 	for _, t := range resp.Tags.Tag {
 		out = append(out, t.Name)
 	}
-	return out
+	return out, nil
 }
 
-// GetTagTopTracks ports the tag.gettoptracks call used by both the
-// 'top-tags' and 'tag' branches of scrapeLastfmPlaylist.
-func GetTagTopTracks(ctx context.Context, tag string, limit int) []Track {
+// GetTagTopTracksErr queries tag.gettoptracks and returns any Last.fm API error.
+func GetTagTopTracksErr(ctx context.Context, tag string, limit int) ([]Track, error) {
 	if limit <= 0 {
 		limit = 10
 	}
@@ -197,29 +233,11 @@ func GetTagTopTracks(ctx context.Context, tag string, limit int) []Track {
 	}
 	params := url.Values{"method": {"tag.gettoptracks"}, "tag": {tag}, "limit": {fmt.Sprint(limit)}}
 	if err := get(ctx, params, &resp); err != nil {
-		return nil
+		return nil, err
 	}
 	out := make([]Track, 0, len(resp.Tracks.Track))
 	for _, t := range resp.Tracks.Track {
 		out = append(out, t.toTrack())
 	}
-	return out
-}
-
-// GetTopArtistsByTag ports getTopArtistsByTag (lastfm.ts:98-...) using
-// tag.gettopartists, for genre-specific mixes.
-func GetTopArtistsByTag(ctx context.Context, tag string, limit int) []Artist {
-	if limit <= 0 {
-		limit = 50
-	}
-	params := url.Values{"method": {"tag.gettopartists"}, "tag": {tag}, "limit": {fmt.Sprint(limit)}}
-	var resp tagTopArtistsResponse
-	if err := get(ctx, params, &resp); err != nil {
-		return nil
-	}
-	out := make([]Artist, 0, len(resp.TopArtists.Artist))
-	for _, a := range resp.TopArtists.Artist {
-		out = append(out, a.toArtist())
-	}
-	return out
+	return out, nil
 }

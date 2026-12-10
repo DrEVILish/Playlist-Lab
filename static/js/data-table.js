@@ -1,40 +1,40 @@
-// Shared behavior for the canonical data table (DESIGN.md §8.6), used by
+// Shared behavior for the canonical data table, used by
 // both the Playlists and Missing Tracks tables so this logic exists once:
 //
-// - Right-click anywhere on a row opens that row's "..." row-menu (the same
-//   hover-revealed .row-actions icons, just forced visible) as a themed
-//   context-menu alternative - not a separately-templated floating menu.
-//   ponytail: reveal-in-place rather than a cursor-positioned floating
-//   panel - much less code, and every action stays a real, keyboard-
-//   reachable, already-tabbable button. Upgrade to a floating menu if a
-//   pixel-perfect "menu follows cursor" interaction is ever requested.
+// - Right-click anywhere on a row opens that row's "⋯" menu: a popover
+//   ([data-row-menu-trigger] points at it), or a v4 <details class="row-menu">.
 // - A global helper, isRowActionTarget(), lets each page's row-click
 //   handler (e.g. "expand this row's track preview") ignore clicks that
 //   landed on an actual action/checkbox instead of the row background.
 (function () {
-  function closestDataRow(el) {
-    return el.closest && el.closest("tr[data-row-menu]");
-  }
-
   document.addEventListener("contextmenu", function (e) {
-    var row = closestDataRow(e.target);
-    if (!row) return;
+    var row = e.target.closest && e.target.closest("tr[data-row-menu]");
+    if (!row || isRowActionTarget(e)) return;
+    var trigger = row.querySelector("[data-row-menu-trigger]");
+    var pop = trigger && document.getElementById(trigger.getAttribute("popovertarget"));
+    if (pop && pop.showPopover) {
+      e.preventDefault();
+      try { pop.showPopover({ source: trigger }); } catch (err) { pop.showPopover(); }
+      return;
+    }
+    var menu = row.querySelector("details.row-menu");
+    if (!menu) return;
     e.preventDefault();
-    document.querySelectorAll("tr.row-menu-open").forEach(function (r) {
-      if (r !== row) r.classList.remove("row-menu-open");
-    });
-    row.classList.add("row-menu-open");
+    menu.open = true;
   });
 
+  // Sortable headers: the th[aria-sort] itself is the click target
+  // (CONTRACT.md "Tables"). A data-sort-href header navigates; one carrying
+  // hx-get is handled by htmx's own click trigger. Enter/Space do the same
+  // for keyboard users. Clicks on a header's filter dropdown are ignored.
   document.addEventListener("click", function (e) {
-    var openRow = document.querySelector("tr.row-menu-open");
-    // Bug: comparing against closestDataRow(e.target) truthiness alone
-    // only closed the open menu when the click landed outside every row -
-    // clicking a *different* row's non-action area (not the open one) left
-    // the first row's menu stuck open, since that row is also "a data row".
-    if (openRow && closestDataRow(e.target) !== openRow) {
-      openRow.classList.remove("row-menu-open");
-    }
+    var th = e.target.closest && e.target.closest("th[data-sort-href]");
+    if (th && !e.target.closest("details, button")) location.href = th.dataset.sortHref;
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    var th = e.target.matches && e.target.matches("th[aria-sort], th[data-sort-href], th[hx-get]") && e.target;
+    if (th) { e.preventDefault(); th.click(); }
   });
 
   window.isRowActionTarget = function (evt) {
@@ -43,24 +43,57 @@
     );
   };
 
+  // Row click -> inline read-only preview: toggles the
+  // "preview-row-<key>" row and loads url into it the first time it opens.
+  // mainRow, when given, gets aria-expanded to match.
+  window.toggleRowPreview = function (key, url, mainRow) {
+    var row = document.getElementById("preview-row-" + key);
+    if (!row) return;
+    var opening = row.hidden;
+    row.hidden = !opening;
+    if (mainRow) mainRow.setAttribute("aria-expanded", opening);
+    var content = document.getElementById("preview-row-" + key + "-content");
+    if (opening && content && !content.dataset.loaded) {
+      content.dataset.loaded = "1";
+      htmx.ajax("GET", url, { target: content, swap: "innerHTML" });
+    }
+  };
+
   // Per-table "select all" checkbox (class="select-all-in-table") - used by
   // the Missing Tracks page, which (unlike the single-table Playlists page)
   // can render several small per-playlist tables on one page, each needing
   // its own independent select-all rather than one shared to the whole
   // document.
-  document.addEventListener("change", function (e) {
-    if (!e.target.classList.contains("select-all-in-table")) return;
-    var table = e.target.closest("table");
-    if (!table) return;
-    table.querySelectorAll("input.row-select").forEach(function (cb) {
-      cb.checked = e.target.checked;
+  function directScopeMatches(scope, selector) {
+    return Array.from(scope.querySelectorAll(selector)).filter(function (el) {
+      return el.closest(".bulk-select-scope") === scope;
     });
+  }
+
+  document.addEventListener("change", function (e) {
+    if (e.target.classList.contains("select-all-in-table")) {
+      var table = e.target.closest("table");
+      if (table) table.querySelectorAll("input.row-select").forEach(function (cb) {
+        if (cb.closest("table") === table) cb.checked = e.target.checked;
+      });
+    }
+    // A scope's bulk-action bar ([data-bulk-bar]) only shows while at
+    // least one of its rows is checked. Filter to elements whose closest
+    // .bulk-select-scope is this scope so nested sub-tables do not leak.
+    var scope = e.target.closest(".bulk-select-scope");
+    if (!scope) return;
+    var checkedCount = directScopeMatches(scope, "input.row-select:checked").length;
+    var bar = directScopeMatches(scope, "[data-bulk-bar]")[0];
+    if (bar) bar.hidden = checkedCount === 0;
+    // A .bulk-bar shows itself (CSS); the app writes its count.
+    var count = directScopeMatches(scope, "[data-bulk-count]")[0];
+    if (count) count.textContent = checkedCount + " selected";
   });
 
   // Live-filters a column-header filter popover's own option buttons by
   // typed text (class="th-filter-search") - generic, not tied to any one
   // column, so a future filter with a long option list (Collections'
-  // Builder column, DESIGN.md §11.11, is the first with enough options -
+  // Builder column is the first with enough options -
   // type + 4 providers - to actually need this) gets it for free just by
   // adding the input.
   document.addEventListener("input", function (e) {

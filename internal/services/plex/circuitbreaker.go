@@ -1,6 +1,7 @@
 package plex
 
 import (
+	"log/slog"
 	"sync"
 	"time"
 )
@@ -11,7 +12,7 @@ import (
 // whenever Plex was busy. After a connection-level failure the server is
 // treated as down for a short cooldown and further calls fail immediately,
 // so one request pays the timeout and the rest return at once with
-// something the UI can show. Ported from plex.ts's unreachableUntil map.
+// something the UI can show.
 //
 // ponytail: a plain cooldown, not a half-open probe - the first call after
 // it expires is the probe. Add proper half-open state if a busy server ends
@@ -33,14 +34,24 @@ func checkUnreachable(serverURL string) (down bool, message string) {
 	return false, ""
 }
 
-func markConnectionFailure(serverURL string, _ error) {
+func markConnectionFailure(serverURL string, err error) {
 	unreachableMu.Lock()
-	defer unreachableMu.Unlock()
-	unreachableUntil[serverURL] = time.Now().Add(cooldown)
+	now := time.Now()
+	prev, existed := unreachableUntil[serverURL]
+	wasDown := existed && now.Before(prev)
+	unreachableUntil[serverURL] = now.Add(cooldown)
+	unreachableMu.Unlock()
+	if !wasDown {
+		slog.Warn("plex circuit breaker opened", "component", "plex", "server", serverURL, "cooldownSec", int(cooldown.Seconds()), "error", err)
+	}
 }
 
 func clearUnreachable(serverURL string) {
 	unreachableMu.Lock()
-	defer unreachableMu.Unlock()
+	_, wasDown := unreachableUntil[serverURL]
 	delete(unreachableUntil, serverURL)
+	unreachableMu.Unlock()
+	if wasDown {
+		slog.Info("plex circuit breaker closed", "component", "plex", "server", serverURL)
+	}
 }

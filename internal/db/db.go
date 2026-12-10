@@ -1,7 +1,5 @@
-// Package db owns the single SQLite connection and schema, mirroring the
-// current Node server's better-sqlite3 setup (WAL mode, foreign keys on,
-// synchronous single-writer access) so the existing production database
-// file can be opened as-is at cutover with no data migration.
+// Package db owns the single SQLite connection and schema (WAL mode,
+// foreign keys on, synchronous single-writer access).
 package db
 
 import (
@@ -32,7 +30,7 @@ func Open(path string) (*sql.DB, error) {
 		}
 	}
 
-	sqlDB, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)")
+	sqlDB, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
 	if err != nil {
 		return nil, fmt.Errorf("opening database: %w", err)
 	}
@@ -40,6 +38,9 @@ func Open(path string) (*sql.DB, error) {
 
 	for _, pragma := range []string{
 		"PRAGMA journal_mode = WAL",
+		"PRAGMA synchronous = NORMAL",
+		"PRAGMA temp_store = MEMORY",
+		"PRAGMA cache_size = -16000",
 		"PRAGMA foreign_keys = ON",
 	} {
 		if _, err := sqlDB.Exec(pragma); err != nil {
@@ -77,6 +78,29 @@ func Open(path string) (*sql.DB, error) {
 	`); err != nil {
 		sqlDB.Close()
 		return nil, fmt.Errorf("creating user_servers default index: %w", err)
+	}
+
+	// Same reasoning: collections.dynamic_set_id and schedules.collection_id
+	// are added by runMigrations. The DROPs clear the unused import_queue
+	// table and indexes that duplicated a UNIQUE constraint or another
+	// index's prefix from databases created by older versions.
+	for _, stmt := range []string{
+		"CREATE INDEX IF NOT EXISTS idx_collections_dynamic_set_id ON collections(dynamic_set_id)",
+		"CREATE INDEX IF NOT EXISTS idx_schedules_collection_id ON schedules(collection_id)",
+		"DROP TABLE IF EXISTS import_queue",
+		"DROP INDEX IF EXISTS idx_mix_templates_mix_type",
+		"DROP INDEX IF EXISTS idx_manual_matches_lookup",
+		"DROP INDEX IF EXISTS idx_manual_matches_norm_lookup",
+		"DROP INDEX IF EXISTS idx_missing_tracks_user_id",
+		"DROP INDEX IF EXISTS idx_schedule_executions_user_id",
+		"DROP INDEX IF EXISTS idx_users_plex_user_id",
+		"DROP INDEX IF EXISTS idx_cached_playlists_source_id",
+		"DROP INDEX IF EXISTS idx_oauth_connections_user_service",
+	} {
+		if _, err := sqlDB.Exec(stmt); err != nil {
+			sqlDB.Close()
+			return nil, fmt.Errorf("%s: %w", stmt, err)
+		}
 	}
 
 	return sqlDB, nil

@@ -64,8 +64,8 @@ func TestAISettingsDefaultsAndCRUD(t *testing.T) {
 	}
 }
 
-// TestUserSettingsIsolation matches data-isolation.property.test.ts's
-// "Property 5: Independent User Settings".
+// TestUserSettingsIsolation checks one user's settings never leak into
+// another's.
 func TestUserSettingsIsolation(t *testing.T) {
 	sqlDB := newTestDB(t)
 	u1, _ := CreateUser(sqlDB, "plex1", "u1", "tok1", "")
@@ -134,7 +134,7 @@ func TestUserServerCRUDMultiple(t *testing.T) {
 		t.Fatalf("unexpected first server (should auto-default): %+v", srv1)
 	}
 
-	// Adding a second server (DESIGN.md §11.11 multi-server support) must
+	// Adding a second server (multi-server support) must
 	// accumulate, not replace - a user can link a movies/TV server and a
 	// music server at the same time.
 	srv2, err := AddUserServer(sqlDB, u.ID, "Server 2", "client2", "http://server2", "", "", "", false)
@@ -182,9 +182,8 @@ func TestUserServerCRUDMultiple(t *testing.T) {
 	}
 }
 
-// TestAddUserServerRollbackOnFailedInsert matches database.test.ts's
-// "saveUserServer should leave the previous server intact if the insert
-// fails" - a failed insert (FK violation on a nonexistent user) must not
+// TestAddUserServerRollbackOnFailedInsert: a failed insert (FK violation
+// on a nonexistent user) must not
 // leave partial state or touch an unrelated user's existing row.
 func TestAddUserServerRollbackOnFailedInsert(t *testing.T) {
 	sqlDB := newTestDB(t)
@@ -214,12 +213,12 @@ func TestCopyServerConfig(t *testing.T) {
 		t.Fatalf("AddUserServer: %v", err)
 	}
 	// A second linked server - CopyServerConfig should copy both, not just
-	// the default (DESIGN.md §11.11).
+	// the default.
 	if _, err := AddUserServer(sqlDB, u1.ID, "Movies Server", "client2", "http://server2", "", "", "", false); err != nil {
 		t.Fatalf("AddUserServer (second): %v", err)
 	}
 
-	if err := CopyServerConfig(sqlDB, u1.ID, u2.ID); err != nil {
+	if err := CopyServerConfigWithTokens(sqlDB, u1.ID, u2.ID, nil); err != nil {
 		t.Fatalf("CopyServerConfig: %v", err)
 	}
 
@@ -233,5 +232,34 @@ func TestCopyServerConfig(t *testing.T) {
 	// access_token deliberately not copied.
 	if got[0].AccessToken.Valid {
 		t.Fatalf("expected access_token NOT to be copied, got %v", got[0].AccessToken)
+	}
+}
+
+func TestCopyServerConfigWithTokensAndDecryptCache(t *testing.T) {
+	SetEncryptionKey("test-key-1")
+	defer SetEncryptionKey("")
+
+	sqlDB := newTestDB(t)
+	u1, _ := CreateUser(sqlDB, "p1", "admin", "tok-admin", "")
+	u2, _ := CreateUser(sqlDB, "p2", "friend", "tok-friend", "")
+	_, _ = AddUserServer(sqlDB, u1.ID, "Music", "client-a", "http://a", "1", "Music", "admin-srv-tok", true)
+	_, _ = AddUserServer(sqlDB, u1.ID, "Movies", "client-b", "http://b", "2", "Movies", "admin-srv-tok-2", true)
+
+	// Only client-a has a friend token; client-b must be skipped instead of inserted with NULL token.
+	if err := CopyServerConfigWithTokens(sqlDB, u1.ID, u2.ID, map[string]string{"client-a": "friend-srv-tok"}); err != nil {
+		t.Fatalf("CopyServerConfigWithTokens: %v", err)
+	}
+	got, err := GetUserServers(sqlDB, u2.ID)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("expected 1 server with token, got %d (err=%v)", len(got), err)
+	}
+	if got[0].AccessToken.String != "friend-srv-tok" || !got[0].IsDefault {
+		t.Fatalf("unexpected copied server: %+v", got[0])
+	}
+
+	// Second read hits decryptCache and returns identical plaintext.
+	got2, err := GetUserServers(sqlDB, u2.ID)
+	if err != nil || got2[0].AccessToken.String != "friend-srv-tok" {
+		t.Fatalf("cached decrypt failed: %+v, %v", got2, err)
 	}
 }

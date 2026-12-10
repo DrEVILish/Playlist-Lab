@@ -1,11 +1,11 @@
-// Package logging sets up slog to match the Node app's winston setup
-// (utils/logger.ts): console output plus size-rotated combined.log and
-// error.log files under LOG_DIR, so ops tooling/log-shipping built around
-// those file paths keeps working after cutover.
+// Package logging sets up slog: console output plus size-rotated
+// combined.log and error.log files under LOG_DIR, so ops tooling/log-shipping
+// can rely on those file paths.
 package logging
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 )
 
@@ -31,15 +31,16 @@ func (m *multiHandler) Enabled(ctx context.Context, level slog.Level) bool {
 }
 
 func (m *multiHandler) Handle(ctx context.Context, r slog.Record) error {
+	var errs []error
 	for _, h := range m.handlers {
 		if !h.Enabled(ctx, r.Level) {
 			continue
 		}
 		if err := h.Handle(ctx, r.Clone()); err != nil {
-			return err
+			errs = append(errs, err)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (m *multiHandler) WithAttrs(attrs []slog.Attr) slog.Handler {

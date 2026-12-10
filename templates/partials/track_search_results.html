@@ -1,5 +1,4 @@
-{{/* Track search results for the editor page's "add tracks" box, ported
-     from PlaylistEditor.tsx's search results list. Rendered into
+{{/* Track search results for the editor page's "add tracks" box. Rendered into
      #search-results by GET /playlists/{plexId}/search-tracks. Wraps its own
      checkboxes in a form posting straight to POST /playlists/{plexId}/tracks,
      the same "checkboxes native to a form, no JS needed" technique the
@@ -8,10 +7,10 @@
 <div id="search-results">
   {{if .Query}}
     {{if not .Results}}
-      <p class="settings-hint">No tracks found for "{{.Query}}".</p>
+      <p class="field-hint">No tracks found for "{{.Query}}".</p>
     {{else}}
       <form hx-post="/playlists/{{.PlexID}}/tracks" hx-target="body" hx-swap="outerHTML">
-        <ul class="track-search-list">
+        <ul class="list">
           {{range .Results}}
           <li>
             <label>
@@ -21,7 +20,7 @@
           </li>
           {{end}}
         </ul>
-        <button type="submit" class="btn btn-secondary btn-small">Add Checked Tracks</button>
+        <button type="submit" class="btn btn-secondary btn-sm">Add Checked Tracks</button>
       </form>
     {{end}}
   {{end}}

@@ -1,17 +1,13 @@
-// Package importreview backs the plain-import preview/review/confirm flow
-// (routes/import.ts's POST /preview, /match, /confirm), ported for the
-// first time in this rewrite: until now, submitting an import ran
-// importsvc.ImportPlaylist and created the Plex playlist immediately with
-// no chance to see or fix the match results first - the human-in-the-loop
-// review step ImportPage.tsx's handlePreview/handleConfirmUpdated give
-// every import in the real app.
+// Package importreview backs the plain-import preview/review/confirm flow:
+// the user sees and can fix the match results before the Plex playlist is
+// created.
 //
 // Modeled directly on internal/services/crossimport's session/store, which
 // solves the identical "hold matched-but-not-yet-committed results, keyed
 // by an opaque id, so a follow-up request can edit one row and re-render"
 // problem for cross-import's own review step. Kept as a separate,
 // parallel implementation rather than generalizing crossimport's own
-// types: those are shaped around adapters.MatchResult/TargetConfig
+// types: those are shaped around adapters.MatchResult
 // (cross-service target matching), not matching.MatchedTrack (matching
 // against this user's own Plex library), and forcing one shape to serve
 // both would be a bigger, riskier change than duplicating ~100 lines of
@@ -19,10 +15,9 @@
 package importreview
 
 import (
+	"crypto/rand"
 	"sync"
 	"time"
-
-	"github.com/google/uuid"
 
 	"github.com/drevilish/playlist-lab/internal/services/matching"
 )
@@ -66,6 +61,23 @@ type Session struct {
 	coverURL     string
 	tracks       []Track
 	progress     Progress
+	confirming   bool
+}
+
+func (s *Session) BeginConfirm() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.confirming {
+		return false
+	}
+	s.confirming = true
+	return true
+}
+
+func (s *Session) EndConfirm() {
+	s.mu.Lock()
+	s.confirming = false
+	s.mu.Unlock()
 }
 
 // PlaylistName and CoverURL are read a lot (templates, confirmImport) - kept
@@ -204,6 +216,8 @@ func FromMatchedTracks(matched, unmatched []matching.MatchedTrack) []Track {
 // same lost-on-restart tradeoff as crossimport.Store and the notification
 // store: these are minutes-long interactive flows, not data anyone expects
 // to survive a restart.
+const SessionLifetime = time.Hour
+
 type Store struct {
 	mu       sync.Mutex
 	sessions map[string]*Session
@@ -226,12 +240,14 @@ func (s *Store) New(source, sourceIdentifier, playlistName, coverURL string, use
 // SetTracks fill it in once that finishes.
 func (s *Store) NewBare(source, sourceIdentifier string, userID int64) *Session {
 	sess := &Session{
-		ID: uuid.NewString(), UserID: userID, Source: source, SourceIdentifier: sourceIdentifier,
+		ID: rand.Text(), UserID: userID, Source: source, SourceIdentifier: sourceIdentifier,
 		CreatedAt: time.Now(),
 	}
 	s.mu.Lock()
 	s.sessions[sess.ID] = sess
 	s.mu.Unlock()
+	id := sess.ID
+	time.AfterFunc(SessionLifetime, func() { s.Delete(id) })
 	return sess
 }
 
@@ -246,14 +262,6 @@ func (s *Store) Get(id string, userID int64) (*Session, bool) {
 		return nil, false
 	}
 	return sess, ok
-}
-
-// Count is the number of open sessions, for tests to assert a preview
-// actually created (or a confirm actually cleaned up) one.
-func (s *Store) Count() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.sessions)
 }
 
 func (s *Store) Delete(id string) {

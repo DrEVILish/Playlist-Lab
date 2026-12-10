@@ -1,10 +1,6 @@
-// Preview/review/confirm import flow, ported from routes/import.ts's
-// POST /preview, /match, and /confirm (ImportPage.tsx's handlePreview/
-// handleConfirmUpdated - the real caller of all three, on every chart/
-// search/URL import in the app, not an edge case). Until this, submitting
-// an import ran importsvc.ImportPlaylist and created the Plex playlist
-// immediately with no chance to see match results or fix a wrong/missing
-// match first.
+// Preview/review/confirm import flow: fetch and match a playlist, let the
+// user see the match results and fix a wrong/missing match, then create the
+// Plex playlist.
 package handlers
 
 import (
@@ -41,7 +37,7 @@ func RegisterImportReview(r chi.Router, mw *auth.Middleware, h *ImportHandler) {
 	})
 }
 
-// preview ports POST /api/import/preview + /api/import/match in one step:
+// preview does fetch and match in one step:
 // fetch (or re-use importsvc.ImportPlaylist's own stale-cache fallback) and
 // match sourceIdentifier's tracks against Plex. The fetch/match itself runs
 // in a background goroutine (importPreviewJob below) so this handler can
@@ -57,11 +53,11 @@ func RegisterImportReview(r chi.Router, mw *auth.Middleware, h *ImportHandler) {
 func (h *ImportHandler) preview(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	_ = r.ParseForm()
-	source := r.FormValue("source")
 	identifier := r.FormValue("identifier")
+	source := h.importSource(r.FormValue("source"), identifier)
 	customName := r.FormValue("playlistName")
 	if source == "" || identifier == "" {
-		http.Error(w, "source and identifier are required", http.StatusBadRequest)
+		http.Error(w, "Paste a playlist link or ID first.", http.StatusBadRequest)
 		return
 	}
 	if _, ok := h.Registry.GetSource(source); !ok {
@@ -69,17 +65,12 @@ func (h *ImportHandler) preview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	dbUser, err := db.GetUserByID(h.DB, user.ID)
-	if err != nil {
-		http.Error(w, "user not found", http.StatusNotFound)
-		return
-	}
 	userServer, err := db.GetUserMusicServer(h.DB, user.ID)
 	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
 		http.Error(w, "No music library selected. Please select a library first.", http.StatusBadRequest)
 		return
 	}
-	client := plex.NewClient(userServer.ServerURL, plex.ResolveToken(dbUser.PlexToken, userServer.AccessToken.String), h.PlexAuth.ClientID, "Playlist Lab")
+	client := plexClient(h.PlexAuth.ClientID, user, userServer)
 
 	sess := h.Reviews.NewBare(source, identifier, user.ID)
 	sess.SetProgress(importreview.Progress{Phase: "scraping"})
@@ -88,7 +79,9 @@ func (h *ImportHandler) preview(w http.ResponseWriter, r *http.Request) {
 	// before the fetch/match finishes), so it must not inherit r.Context()
 	// - that gets cancelled the moment this response is written, same
 	// gotcha cross_import.go's startMatch calls out for its own job.
-	go h.runPreview(context.Background(), user.ID, userServer.LibraryID.String, client, source, identifier, customName, sess)
+	goRecover("runPreview", func() {
+		h.runPreview(context.Background(), user.ID, userServer.LibraryID.String, client, source, identifier, customName, sess)
+	})
 
 	h.Tmpl.RenderPartial(w, "partials/import_review_modal.html", map[string]any{
 		"SessionID": sess.ID, "Progress": sess.GetProgress(),
@@ -181,12 +174,7 @@ func (h *ImportHandler) reviewTrackSearch(w http.ResponseWriter, r *http.Request
 		http.Error(w, "no server selected", http.StatusBadRequest)
 		return
 	}
-	dbUser, err := db.GetUserByID(h.DB, user.ID)
-	if err != nil {
-		http.Error(w, "user not found", http.StatusNotFound)
-		return
-	}
-	client := plex.NewClient(userServer.ServerURL, plex.ResolveToken(dbUser.PlexToken, userServer.AccessToken.String), h.PlexAuth.ClientID, "Playlist Lab")
+	client := plexClient(h.PlexAuth.ClientID, user, userServer)
 	tracks, err := client.SearchTrack(q, userServer.LibraryID.String, "", "")
 	if err != nil {
 		http.Error(w, "search failed", http.StatusBadGateway)
@@ -282,9 +270,8 @@ func (h *ImportHandler) reviewExportUnmatched(w http.ResponseWriter, r *http.Req
 	cw.Flush()
 }
 
-// confirmImport ports POST /api/import/confirm: create the Plex playlist
-// from the review session's current (possibly hand-edited) match state.
-// Synchronous, matching the original - this is one CreatePlaylist call plus
+// confirmImport creates the Plex playlist from the review session's
+// current (possibly hand-edited) match state. Synchronous - this is one CreatePlaylist call plus
 // one batched AddToPlaylist, not the slow scrape+match step preview()
 // already finished.
 func (h *ImportHandler) confirmImport(w http.ResponseWriter, r *http.Request) {
@@ -295,6 +282,11 @@ func (h *ImportHandler) confirmImport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "review session not found or expired - try importing again", http.StatusNotFound)
 		return
 	}
+	if !sess.BeginConfirm() {
+		http.Error(w, "Import is already being confirmed", http.StatusConflict)
+		return
+	}
+	defer sess.EndConfirm()
 	_ = r.ParseForm()
 	playlistName := strings.Join(strings.Fields(r.FormValue("playlistName")), " ")
 	if playlistName == "" {
@@ -304,17 +296,12 @@ func (h *ImportHandler) confirmImport(w http.ResponseWriter, r *http.Request) {
 	overwriteExisting := r.FormValue("overwriteExisting") == "true"
 	keepExistingCover := r.FormValue("keepExistingCover") == "true"
 
-	dbUser, err := db.GetUserByID(h.DB, user.ID)
-	if err != nil {
-		http.Error(w, "user not found", http.StatusNotFound)
-		return
-	}
 	userServer, err := db.GetUserMusicServer(h.DB, user.ID)
 	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
 		http.Error(w, "No music library selected.", http.StatusBadRequest)
 		return
 	}
-	client := plex.NewClient(userServer.ServerURL, plex.ResolveToken(dbUser.PlexToken, userServer.AccessToken.String), h.PlexAuth.ClientID, "Playlist Lab")
+	client := plexClient(h.PlexAuth.ClientID, user, userServer)
 
 	var matched, unmatched []matching.MatchedTrack
 	for _, t := range sess.Tracks() {
@@ -336,18 +323,48 @@ func (h *ImportHandler) confirmImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	existingCoverURL := ""
+	var originals []plex.Playlist
 	if overwriteExisting {
-		existingCoverURL = h.overwriteExistingPlaylist(client, playlistName, keepExistingCover, userServer, dbUser)
+		playlists, err := client.GetPlaylists()
+		if err != nil {
+			http.Error(w, "Could not list existing playlists", http.StatusBadGateway)
+			return
+		}
+		for _, p := range playlists {
+			if p.PlaylistType == "audio" && strings.EqualFold(strings.Join(strings.Fields(p.Title), " "), playlistName) {
+				originals = append(originals, p)
+			}
+		}
 	}
 
 	coverURL := sess.CoverURL()
-	if keepExistingCover && existingCoverURL != "" {
-		coverURL = existingCoverURL
+	var cover []byte
+	var coverType string
+	coverRequested := false
+	if keepExistingCover {
+		for _, original := range originals {
+			if original.Composite == "" {
+				continue
+			}
+			coverRequested = true
+			body, _, err := client.FetchMedia(original.Composite)
+			if err != nil {
+				continue
+			}
+			cover, coverType, err = plex.ReadPoster(body)
+			body.Close()
+			if err == nil {
+				break
+			}
+			cover = nil
+		}
+		if len(cover) > 0 {
+			coverURL = ""
+		}
 	}
 
 	result := &importsvc.Result{PlaylistName: playlistName, Source: sess.Source, Matched: matched, Unmatched: unmatched, MatchedCount: len(matched), TotalCount: len(matched) + len(unmatched), CoverURL: coverURL}
-	dbPlaylistID, _, err := importsvc.FinalizeImportResult(h.DB, client, sess.Source, sess.SourceIdentifier, user.ID,
+	dbPlaylistID, createdKey, err := importsvc.FinalizeImportResult(h.DB, client, sess.Source, sess.SourceIdentifier, user.ID,
 		userServer.ServerClientID, userServer.LibraryID.String, result, importsvc.FinalizeOpts{PlaylistName: playlistName})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
@@ -358,41 +375,29 @@ func (h *ImportHandler) confirmImport(w http.ResponseWriter, r *http.Request) {
 
 	status, pct := notifications.StatusSuccess, 100
 	detail := fmt.Sprintf("Created %q - added %d tracks", playlistName, len(matched))
+	canRemoveOriginals := !coverRequested || len(cover) > 0
+	if len(cover) > 0 {
+		if err := client.UploadPlaylistPosterBytes(createdKey, cover, coverType); err != nil {
+			slog.Warn("overwrite: could not preserve cover", "error", err)
+			canRemoveOriginals = false
+		}
+	}
+	if !canRemoveOriginals {
+		originals = nil
+		status = notifications.StatusError
+		detail += ". Kept the previous playlists because their cover could not be copied."
+	}
+	for _, old := range originals {
+		if old.RatingKey != createdKey {
+			if err := deleteOnePlaylist(h.DB, client, user.ID, userServer.ServerClientID, old.RatingKey); err != nil {
+				slog.Warn("overwrite: could not delete previous playlist", "error", err, "ratingKey", old.RatingKey)
+				status = notifications.StatusError
+			}
+		}
+	}
+	if canRemoveOriginals && status == notifications.StatusError {
+		detail += ". One or more previous playlists could not be removed."
+	}
 	h.Notifications.Add(user.ID, notifications.TypeImport, playlistName, detail, status, &pct)
-	h.Tmpl.RenderPartial(w, "partials/notifications.html", map[string]any{"Notifications": h.Notifications.List(user.ID)})
-}
-
-// overwriteExistingPlaylist deletes every existing Plex playlist whose
-// name normalizes (trim, collapse whitespace, lowercase) to the same
-// value as the new one, matching import.ts's own normalize-compare-delete-
-// all-matches loop (deliberately deleting every match, not just the first,
-// since duplicates can and do accumulate). Returns the first match's
-// composite-thumb URL (with this user's token attached) if the caller
-// wants to keep it - "" if there was no existing playlist, or no cover to
-// keep.
-func (h *ImportHandler) overwriteExistingPlaylist(client *plex.Client, playlistName string, keepCover bool, userServer *db.UserServer, dbUser *db.User) string {
-	normalize := func(s string) string {
-		return strings.ToLower(strings.Join(strings.Fields(strings.TrimSpace(s)), " "))
-	}
-	target := normalize(playlistName)
-
-	playlists, err := client.GetPlaylists()
-	if err != nil {
-		slog.Warn("overwrite: failed to list existing playlists", "error", err)
-		return ""
-	}
-	existingCoverURL := ""
-	for _, p := range playlists {
-		if p.PlaylistType != "audio" || normalize(p.Title) != target {
-			continue
-		}
-		if keepCover && existingCoverURL == "" && p.Composite != "" {
-			token := plex.ResolveToken(dbUser.PlexToken, userServer.AccessToken.String)
-			existingCoverURL = userServer.ServerURL + p.Composite + "?X-Plex-Token=" + token
-		}
-		if err := client.DeletePlaylist(p.RatingKey); err != nil {
-			slog.Warn("overwrite: failed to delete an existing playlist", "error", err, "ratingKey", p.RatingKey)
-		}
-	}
-	return existingCoverURL
+	renderNotifications(w, h.Tmpl, h.Notifications, user.ID, http.StatusOK)
 }

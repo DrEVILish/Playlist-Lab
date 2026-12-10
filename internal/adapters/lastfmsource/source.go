@@ -1,9 +1,8 @@
-// Package lastfmsource ports scrapeLastfmPlaylist (scrapers.ts:955) as a
-// SourceAdapter, backing the "lastfm" chart-URL import (import.ts's
-// handleImport 'lastfm' case) - NOT the same thing as the country-chart
-// browsing charts.ts already handles for deezer/apple/spotify. Named
-// lastfmsource (not lastfm) to avoid colliding with the already-ported
-// internal/services/lastfm package it wraps, which this adapter is the only
+// Package lastfmsource is a SourceAdapter backing the "lastfm" chart-URL
+// import - NOT the same thing as the country-chart browsing the charts
+// handler does for deezer/apple/spotify. Named lastfmsource (not lastfm)
+// to avoid colliding with the internal/services/lastfm package it wraps,
+// which this adapter is the only
 // caller of chart.gettoptracks/gettopartists/gettoptags for.
 package lastfmsource
 
@@ -19,8 +18,7 @@ import (
 
 const serviceName = "lastfm"
 
-// ErrNoTracks mirrors the original throwing "Failed to fetch Last.fm chart"
-// when a chart request comes back empty.
+// ErrNoTracks is returned when a chart request comes back empty.
 var ErrNoTracks = errors.New("failed to fetch Last.fm chart: no tracks returned")
 
 type Source struct{}
@@ -28,28 +26,43 @@ type Source struct{}
 func NewSource() *Source { return &Source{} }
 
 func (s *Source) Meta() adapters.ServiceMeta {
-	return adapters.ServiceMeta{ID: serviceName, Name: "Last.fm", Icon: "lastfm"}
+	return adapters.ServiceMeta{ID: serviceName, Name: "Last.fm"}
 }
 
-// FetchTracks ports scrapeLastfmPlaylist's chart-type dispatch: the
-// playlistURLOrID is a last.fm chart URL (or just "top-tracks" etc.), and
-// which chart type to fetch is inferred from substrings in it, exactly as
-// the original does.
+// FetchTracks dispatches on chart type: the playlistURLOrID is a last.fm
+// chart URL (or just "top-tracks" etc.), and which chart type to fetch is
+// inferred from substrings in it.
 func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID int64) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return adapters.PlaylistInfo{}, nil, err
+	}
 	var (
 		name   string
 		tracks []lastfm.Track
+		err    error
 	)
 
 	switch {
 	case strings.Contains(playlistURLOrID, "top-artists"):
 		name = "Last.fm Top Artists"
-		artists := lastfm.GetTopArtists(ctx, 50)
+		var artists []lastfm.Artist
+		artists, err = lastfm.GetTopArtistsErr(ctx, 50)
+		if err != nil {
+			return adapters.PlaylistInfo{}, nil, err
+		}
 		if len(artists) > 20 {
 			artists = artists[:20]
 		}
+		var lastErr error
 		for _, a := range artists {
-			top := lastfm.GetArtistTopTracks(ctx, a.Name, 5)
+			if err := ctx.Err(); err != nil {
+				return adapters.PlaylistInfo{}, nil, err
+			}
+			top, aerr := lastfm.GetArtistTopTracksErr(ctx, a.Name, 5)
+			if aerr != nil {
+				lastErr = aerr
+				continue
+			}
 			if len(top) > 3 {
 				top = top[:3]
 			}
@@ -57,21 +70,52 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 				tracks = append(tracks, lastfm.Track{Title: t.Title, Artist: a.Name})
 			}
 		}
+		if len(tracks) == 0 && lastErr != nil {
+			return adapters.PlaylistInfo{}, nil, lastErr
+		}
 
 	case strings.Contains(playlistURLOrID, "top-tags"):
 		name = "Last.fm Top Tags"
-		for _, tag := range lastfm.GetTopTags(ctx, 10) {
-			tracks = append(tracks, lastfm.GetTagTopTracks(ctx, tag, 10)...)
+		var tags []string
+		tags, err = lastfm.GetTopTagsErr(ctx, 10)
+		if err != nil {
+			return adapters.PlaylistInfo{}, nil, err
+		}
+		var lastErr error
+		for _, tag := range tags {
+			if err := ctx.Err(); err != nil {
+				return adapters.PlaylistInfo{}, nil, err
+			}
+			top, terr := lastfm.GetTagTopTracksErr(ctx, tag, 10)
+			if terr != nil {
+				lastErr = terr
+				continue
+			}
+			tracks = append(tracks, top...)
+		}
+		if len(tracks) == 0 && lastErr != nil {
+			return adapters.PlaylistInfo{}, nil, lastErr
 		}
 
 	case strings.Contains(playlistURLOrID, "/tag/"):
 		tagName := extractTagName(playlistURLOrID)
-		name = "Last.fm Top " + strings.ToUpper(tagName[:1]) + tagName[1:]
-		tracks = lastfm.GetTagTopTracks(ctx, tagName, 100)
+		runes := []rune(tagName)
+		if len(runes) > 0 {
+			name = "Last.fm Top " + strings.ToUpper(string(runes[0])) + string(runes[1:])
+		} else {
+			name = "Last.fm Top Tag"
+		}
+		tracks, err = lastfm.GetTagTopTracksErr(ctx, tagName, 100)
+		if err != nil {
+			return adapters.PlaylistInfo{}, nil, err
+		}
 
-	default: // "top-tracks" and any unrecognized URL, matching the original's default branch
+	default: // "top-tracks" and any unrecognized URL
 		name = "Last.fm Top Tracks"
-		tracks = lastfm.GetTopTracks(ctx, 100)
+		tracks, err = lastfm.GetTopTracksErr(ctx, 100)
+		if err != nil {
+			return adapters.PlaylistInfo{}, nil, err
+		}
 	}
 
 	if len(tracks) == 0 {
@@ -85,8 +129,8 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 	return adapters.PlaylistInfo{ID: "lastfm-chart", Name: name, TrackCount: len(out)}, out, nil
 }
 
-// extractTagName ports the /tag/(name) URL regex in scrapeLastfmPlaylist,
-// falling back to "rock" like the original.
+// extractTagName pulls the tag from a /tag/(name) URL, falling back to
+// "rock".
 func extractTagName(rawURL string) string {
 	idx := strings.Index(rawURL, "/tag/")
 	if idx < 0 {

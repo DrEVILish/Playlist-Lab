@@ -1,6 +1,6 @@
-// Package handlers: mixes.go ports routes/mixes.ts to HTMX. Rather than a
-// bespoke SSE progress-streaming endpoint per generation session (the TS
-// mixGenerationSessions EventEmitter map), mix generation runs through the
+// Package handlers: mixes.go serves the Mixes page. Rather than a
+// bespoke SSE progress-streaming endpoint per generation session,
+// mix generation runs through the
 // same actionqueue + notifications pattern every other background job in
 // this app uses: POST /mixes/generate enqueues the job and returns
 // immediately, and the caller watches it finish via the notification bell's
@@ -61,7 +61,7 @@ func (h *MixesHandler) page(w http.ResponseWriter, r *http.Request) {
 	// this page throws away.
 	data := map[string]any{"User": user, "HasServer": userServer != nil && userServer.LibraryID.Valid}
 	if IsModalRequest(r) {
-		h.Tmpl.RenderModal(w, r, "mixes", "Generate Mixes", data)
+		h.Tmpl.RenderModal(w, r, "mixes", "Generate a mix", data)
 		return
 	}
 	h.Tmpl.RenderPage(w, r, "mixes", data)
@@ -107,8 +107,8 @@ func fetchGenresAndMoods(client *plex.Client, libraryID string) ([]string, []str
 		var res result
 		var wg sync.WaitGroup
 		wg.Add(2)
-		go func() { defer wg.Done(); res.genres = client.GetLibraryGenres(libraryID) }()
-		go func() { defer wg.Done(); res.moods = client.GetLibraryMoods(libraryID) }()
+		go func() { defer wg.Done(); res.genres, _ = client.GetLibraryFacet(libraryID, "genre") }()
+		go func() { defer wg.Done(); res.moods, _ = client.GetLibraryFacet(libraryID, "mood") }()
 		wg.Wait()
 		ch <- res
 	}()
@@ -136,8 +136,8 @@ var quickMixMeta = map[string][3]string{
 	"newmusic":            {"New Music Mix", "Recently added albums", "New Music Mix"},
 }
 
-// quickSettingsForm renders the Quick Mix Settings modal (ported from
-// QuickMixSettingsModal.tsx) for one of the "listening history" / "library
+// quickSettingsForm renders the Quick Mix Settings modal
+// for one of the "listening history" / "library
 // structure" quick mixes - the simple ones with only a couple of numeric
 // sliders, as opposed to the advanced-form mixes below.
 func (h *MixesHandler) quickSettingsForm(w http.ResponseWriter, r *http.Request) {
@@ -170,8 +170,8 @@ var advancedMixDefaultNames = map[string]string{
 	"genre-blend":      "Genre Blend",
 }
 
-// advancedForm renders the modal ported from components/AdvancedMixModal.tsx.
-// Genres/moods are loaded the same way the mixes page itself does, for the
+// advancedForm renders the advanced mix modal. Genres/moods are loaded
+// the same way the mixes page itself does, for the
 // mood/genre-evolution/genre-blend variants that offer tag pickers.
 func (h *MixesHandler) advancedForm(w http.ResponseWriter, r *http.Request) {
 	mixType := chi.URLParam(r, "mixType")
@@ -184,13 +184,13 @@ func (h *MixesHandler) advancedForm(w http.ResponseWriter, r *http.Request) {
 	userServer, _ := db.GetUserMusicServer(h.DB, user.ID)
 	data := map[string]any{"MixType": mixType, "Title": title, "DefaultName": advancedMixDefaultNames[mixType]}
 	if userServer != nil && userServer.LibraryID.Valid {
-		client := plex.NewClient(userServer.ServerURL, plex.ResolveToken(user.PlexToken, userServer.AccessToken.String), h.PlexAuth.ClientID, "Playlist Lab")
+		client := plexClient(h.PlexAuth.ClientID, user, userServer)
 		data["Genres"], data["Moods"] = fetchGenresAndMoods(client, userServer.LibraryID.String)
 	}
 	h.Tmpl.RenderPartial(w, "partials/mix_advanced_form.html", data)
 }
 
-// customForm renders the modal ported from pages/CustomMixModal.tsx, scoped
+// customForm renders the custom mix modal, scoped
 // to the fields mixes.CustomMixSettings (and the "custom" case in run()
 // below) actually accepts - see the doc comment in the template itself for
 // what was left out and why.
@@ -199,18 +199,16 @@ func (h *MixesHandler) customForm(w http.ResponseWriter, r *http.Request) {
 }
 
 // aiForm renders the "Generate with AI" modal - moved here from the Import
-// page (DESIGN.md; user feedback), posts to the existing /import/ai route
+// page, posts to the existing /import/ai route
 // unchanged.
 func (h *MixesHandler) aiForm(w http.ResponseWriter, r *http.Request) {
 	h.Tmpl.RenderPartial(w, "partials/mix_ai_form.html", nil)
 }
 
-// generate dispatches on the mixType form field, mirroring each POST
-// /api/mixes/* route in mixes.ts as one switch case, then enqueues the
-// actual generation + playlist creation as a background action-queue job so
-// the request returns immediately (matching how every other long-running
-// action in this app is handled, instead of the TS route's synchronous
-// await-then-respond).
+// generate dispatches on the mixType form field, one switch case per mix
+// type, then enqueues the actual generation + playlist creation as a
+// background action-queue job so the request returns immediately (matching
+// how every other long-running action in this app is handled).
 func (h *MixesHandler) generate(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	if err := r.ParseForm(); err != nil {
@@ -234,19 +232,16 @@ func (h *MixesHandler) generate(w http.ResponseWriter, r *http.Request) {
 	if mixType == "all" {
 		title = "All Mixes"
 	}
-	jobID, _ := h.Queue.Enqueue(user.ID, "Generating "+title, notifications.TypeMix, func(notificationID string) error {
+	_, _ = h.Queue.Enqueue(user.ID, "Generating "+title, notifications.TypeMix, func(notificationID string) error {
 		return h.run(user.ID, userServer, mixType, form, notificationID)
 	})
 
-	h.Tmpl.RenderPartial(w, "partials/notifications.html", map[string]any{
-		"Notifications": h.Notifications.List(user.ID),
-		"JobID":         jobID,
-	})
+	renderNotifications(w, h.Tmpl, h.Notifications, user.ID, http.StatusOK)
 }
 
 // resolveArtistKey looks up a Plex ratingKey by artist name - the server-side
-// stand-in for the search-as-you-type dropdown AdvancedMixModal.tsx has
-// against /api/search/artists, which this Go server doesn't implement.
+// stand-in for a search-as-you-type artist dropdown, which this server
+// doesn't implement.
 func resolveArtistKey(serverURL, token, clientID, libraryID, name string) (string, error) {
 	if name == "" {
 		return "", fmt.Errorf("artist name is required")
@@ -271,7 +266,7 @@ func formLabel(mixType string) string {
 }
 
 // run does the actual Plex work for one generate request: builds the mix
-// settings from form values (applying the same defaults as the TS routes),
+// settings from form values (applying defaults for missing ones),
 // generates the track list, and creates the resulting Plex playlist.
 // Progress is reported through the notification's own Detail field - this
 // handler's caller (actionqueue) is what makes that visible over SSE.
@@ -294,15 +289,16 @@ func (h *MixesHandler) run(userID int64, userServer *db.UserServer, mixType stri
 		return def
 	}
 	getCSV := func(key string) []string {
-		v := get(key, "")
-		if v == "" {
+		vals := form[key]
+		if len(vals) == 0 {
 			return nil
 		}
-		parts := strings.Split(v, ",")
-		out := make([]string, 0, len(parts))
-		for _, p := range parts {
-			if p = strings.TrimSpace(p); p != "" {
-				out = append(out, p)
+		var out []string
+		for _, v := range vals {
+			for _, p := range strings.Split(v, ",") {
+				if p = strings.TrimSpace(p); p != "" {
+					out = append(out, p)
+				}
 			}
 		}
 		return out
@@ -472,7 +468,7 @@ func (h *MixesHandler) run(userID int64, userServer *db.UserServer, mixType stri
 	if err != nil {
 		return err
 	}
-	if _, err := db.CreatePlaylistRow(h.DB, userID, playlist.RatingKey, playlistName, "mix", ""); err != nil {
+	if _, err := db.CreatePlaylistRowForServer(h.DB, userID, userServer.ServerClientID, playlist.RatingKey, playlistName, "mix", ""); err != nil {
 		slog.Error("failed to record mix playlist", "error", err)
 	}
 
@@ -483,10 +479,9 @@ func (h *MixesHandler) run(userID int64, userServer *db.UserServer, mixType stri
 	return nil
 }
 
-// runAll ports POST /api/mixes/all: generates the four "quick" listening-
-// history mixes with their default settings and creates a playlist for each
-// one that produced tracks, mirroring mixes.ts's /all route (which also
-// hardcodes each mix's default settings rather than taking form input).
+// runAll generates the four "quick" listening-history mixes with their
+// default settings (hardcoded, not form input) and creates a playlist for
+// each one that produced tracks.
 func (h *MixesHandler) runAll(userID int64, userServer *db.UserServer, notificationID string) error {
 	user, err := db.GetUserByID(h.DB, userID)
 	if err != nil {
@@ -530,7 +525,7 @@ func (h *MixesHandler) runAll(userID int64, userServer *db.UserServer, notificat
 			slog.Error("failed to create playlist in generate-all", "mix", m.name, "error", err)
 			continue
 		}
-		if _, err := db.CreatePlaylistRow(h.DB, userID, playlist.RatingKey, m.name, "mix", ""); err != nil {
+		if _, err := db.CreatePlaylistRowForServer(h.DB, userID, userServer.ServerClientID, playlist.RatingKey, m.name, "mix", ""); err != nil {
 			slog.Error("failed to record mix playlist", "error", err)
 		}
 		created++

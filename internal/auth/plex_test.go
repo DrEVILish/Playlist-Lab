@@ -13,8 +13,8 @@ func httpBody(s string) io.ReadCloser {
 }
 
 // DisplayName must fall back through username -> title -> friendlyName ->
-// email -> "plex-<id>", matching plexDisplayName() in routes/auth.ts -
-// managed (restricted) Home users have no username, only a title.
+// email -> "plex-<id>" - managed (restricted) Home users have no username,
+// only a title.
 func TestPlexUser_DisplayName(t *testing.T) {
 	cases := []struct {
 		name string
@@ -37,9 +37,8 @@ func TestPlexUser_DisplayName(t *testing.T) {
 }
 
 // BestURL prefers local-non-relay, then remote-non-relay, then relay, then
-// finally a raw publicAddress guess - same order as services/auth.ts's
-// getBestServerUrl. Picking the wrong connection can route the app through
-// a relay for a server that's actually reachable directly.
+// finally a raw publicAddress guess. Picking the wrong connection can route
+// the app through a relay for a server that's actually reachable directly.
 func TestPlexServer_BestURL(t *testing.T) {
 	t.Run("prefers local non-relay", func(t *testing.T) {
 		s := PlexServer{Connections: []PlexConnection{
@@ -82,7 +81,10 @@ func TestPlexServer_BestURL(t *testing.T) {
 // or {"users": [...]}.
 func TestParseFriendIDs(t *testing.T) {
 	xml := `<?xml version="1.0"?><MediaContainer><User id="11" title="a"/><User id="22" title="b"/></MediaContainer>`
-	ids := parseFriendIDs(strings.NewReader(xml))
+	ids, err := parseFriendIDs(strings.NewReader(xml))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(ids) != 2 || ids[0] != 11 || ids[1] != 22 {
 		t.Fatalf("got %v, want [11 22]", ids)
 	}
@@ -114,8 +116,7 @@ func TestDecodeUsersArrayOrWrapped(t *testing.T) {
 
 // GetHomeUsersDetailed must handle both response shapes plex.tv sends
 // (decodeUsersArrayOrWrapped's own two branches, above) and prefer uuid
-// over the numeric id, and username over title - matching
-// routes/plex-home.ts's GET /users mapping exactly.
+// over the numeric id, and username over title.
 func TestGetHomeUsersDetailed(t *testing.T) {
 	t.Run("bare array, prefers uuid and username", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -184,4 +185,57 @@ func TestGetHomeUsersDetailed(t *testing.T) {
 			t.Fatal("want an error for a 401 response, got nil")
 		}
 	})
+}
+
+func TestGetHomeUsersDetailed_RejectsNon200AndUnexpectedShapes(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"http 500 error body", http.StatusInternalServerError, `{"errors":[{"message":"boom"}]}`},
+		{"http 403 error body", http.StatusForbidden, `{"errors":[{"message":"forbidden"}]}`},
+		{"null json", http.StatusOK, `null`},
+		{"empty object without users key", http.StatusOK, `{}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+
+			c := NewPlexClient("test-client-id", "Playlist Lab")
+			restore := SetPlexAPIBaseForTest(srv.URL, srv.URL+"/")
+			defer restore()
+
+			if users, err := c.GetHomeUsersDetailed("tok"); err == nil {
+				t.Fatalf("expected error for %s, got users=%+v", tc.name, users)
+			}
+		})
+	}
+}
+
+func TestParseFriendIDs_MalformedAndNonNumeric(t *testing.T) {
+	if _, err := parseFriendIDs(strings.NewReader(`<NotAMediaContainer/>`)); err == nil {
+		t.Fatal("expected error when <MediaContainer> is missing")
+	}
+	xmlBody := `<MediaContainer><User id="101"/><User id="not-a-number"/><User/><User id="202"/></MediaContainer>`
+	ids, err := parseFriendIDs(strings.NewReader(xmlBody))
+	if err != nil {
+		t.Fatalf("parseFriendIDs: %v", err)
+	}
+	if len(ids) != 2 || ids[0] != 101 || ids[1] != 202 {
+		t.Fatalf("ids = %v, want [101 202]", ids)
+	}
+}
+
+func TestSwitchToManagedUser_RejectsPathTraversal(t *testing.T) {
+	c := NewPlexClient("test-client-id", "Playlist Lab")
+	for _, badID := range []string{"", "../admin", "123/switch", "123?foo=1", "user id"} {
+		if _, err := c.SwitchToManagedUser("tok", badID); err == nil {
+			t.Fatalf("expected SwitchToManagedUser to reject %q", badID)
+		}
+	}
 }

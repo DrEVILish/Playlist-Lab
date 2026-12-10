@@ -99,13 +99,12 @@ func TestAdminUsers(t *testing.T) {
 }
 
 // TestUserCascadeDelete verifies schema.sql's ON DELETE CASCADE actually
-// wipes every table that references users.id, matching
-// database-schema.property.test.ts's Property 25.
+// wipes every table that references users.id.
 func TestUserCascadeDelete(t *testing.T) {
 	sqlDB := newTestDB(t)
 
 	u, _ := CreateUser(sqlDB, "plex1", "u1", "tok", "")
-	pl, err := CreatePlaylistRow(sqlDB, u.ID, "pl1", "My Playlist", "spotify", "")
+	pl, err := CreatePlaylistRowForServer(sqlDB, u.ID, "", "pl1", "My Playlist", "spotify", "")
 	if err != nil {
 		t.Fatalf("CreatePlaylistRow: %v", err)
 	}

@@ -1,5 +1,5 @@
 // Package letterboxd reads a public Letterboxd list's items for
-// Collections' external list/chart builder (DESIGN.md §11.11). Letterboxd
+// Collections' external list/chart builder. Letterboxd
 // has no public API and no id Plex understands natively, so this is a
 // two-hop scrape (confirmed live against a real public Letterboxd list and
 // a real film page, via the app's existing headless-browser scraper,
@@ -32,8 +32,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/chromedp/chromedp"
 
 	"github.com/drevilish/playlist-lab/internal/services/browser"
 	"github.com/drevilish/playlist-lab/internal/services/medialist"
@@ -79,19 +77,24 @@ func GetListItems(ctx context.Context, listURL string, limit int) ([]medialist.I
 	// results by that point.
 	var slugs []string
 	for page := 1; len(slugs) < limit && page <= 10; page++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		pageURL := "https://letterboxd.com/" + path + "/"
 		if page > 1 {
 			pageURL = "https://letterboxd.com/" + path + "/page/" + strconv.Itoa(page) + "/"
 		}
 		var slugsJSON string
-		err := browser.Scrape(ctx, "Letterboxd list", browser.DefaultTimeout,
-			browser.AcceptLanguage("en-US,en;q=0.9"),
-			chromedp.Navigate(pageURL),
-			chromedp.Sleep(2*time.Second),
-			chromedp.Evaluate(listSlugsJS, &slugsJSON),
+		err := browser.Scrape(ctx, "Letterboxd list", browser.DefaultTimeout, pageURL, []string{"letterboxd.com", "ltrbxd.com", "letterboxdusercontent.com"},
+			func(ctx context.Context, p *browser.Page) error {
+				if err := p.Sleep(ctx, 2*time.Second); err != nil {
+					return err
+				}
+				return p.Eval(ctx, listSlugsJS, &slugsJSON)
+			},
 		)
 		if err != nil {
-			if page == 1 {
+			if page == 1 || ctx.Err() != nil {
 				return nil, fmt.Errorf("Letterboxd list scrape failed: %w", err)
 			}
 			break
@@ -109,15 +112,26 @@ func GetListItems(ctx context.Context, listURL string, limit int) ([]medialist.I
 		slugs = slugs[:limit]
 	}
 
+	var lastErr error
 	out := make([]medialist.Item, 0, len(slugs))
 	for _, slug := range slugs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		var href string
-		err := browser.Scrape(ctx, "Letterboxd film", browser.DefaultTimeout,
-			chromedp.Navigate("https://letterboxd.com/film/"+slug+"/"),
-			chromedp.Sleep(1*time.Second),
-			chromedp.Evaluate(filmTMDbLinkJS, &href),
+		err := browser.Scrape(ctx, "Letterboxd film", browser.DefaultTimeout, "https://letterboxd.com/film/"+slug+"/", []string{"letterboxd.com", "ltrbxd.com", "letterboxdusercontent.com"},
+			func(ctx context.Context, p *browser.Page) error {
+				if err := p.Sleep(ctx, 1*time.Second); err != nil {
+					return err
+				}
+				return p.Eval(ctx, filmTMDbLinkJS, &href)
+			},
 		)
-		if err != nil || href == "" {
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if href == "" {
 			continue // no TMDb link found for this film - skip rather than fail the whole list
 		}
 		m := tmdbLinkPattern.FindStringSubmatch(href)
@@ -125,6 +139,12 @@ func GetListItems(ctx context.Context, listURL string, limit int) ([]medialist.I
 			continue
 		}
 		out = append(out, medialist.Item{GuidKey: "tmdb://" + m[1], MediaType: "movie", Title: slug})
+	}
+	if len(out) == 0 {
+		if lastErr != nil {
+			return nil, fmt.Errorf("Letterboxd film scrapes failed: %w", lastErr)
+		}
+		return nil, fmt.Errorf("Letterboxd list %s yielded no TMDb matches", path)
 	}
 	return out, nil
 }

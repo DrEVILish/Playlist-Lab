@@ -1,5 +1,5 @@
 // admin_stats.go: daily trend buckets for the Admin dashboard's stat-tile
-// sparklines and its one larger trend chart (DESIGN.md §11.5, §8.10). Every
+// sparklines and its one larger trend chart. Every
 // bucket here groups a timestamp column that already exists for its own
 // reason (signup time, playlist creation, missing-track discovery, schedule
 // run history) - nothing new is tracked just to feed a chart.
@@ -31,7 +31,7 @@ func dailyCounts(sqlDB *sql.DB, table, timeCol string, millis bool, days int) ([
 	}
 
 	rows, err := sqlDB.Query(
-		`SELECT date(`+timeCol+`/`+divisor+`, 'unixepoch') as day, COUNT(*)
+		`SELECT date(`+timeCol+`/`+divisor+`, 'unixepoch', 'localtime') as day, COUNT(*)
 		 FROM `+table+` WHERE `+timeCol+` >= ? GROUP BY day`,
 		since,
 	)
@@ -96,10 +96,10 @@ func GetMissingTracksAddedByDay(sqlDB *sql.DB, days int) ([]DayCount, error) {
 }
 
 // ScheduleExecutionTrend is one day's sync activity: how many schedule runs
-// succeeded vs failed. Backs the dashboard's one larger trend chart
-// (DESIGN.md §11.5/§8.10) - the closest existing proxy for the "active
-// syncs"/"error count" trend the spec calls out, without inventing new
-// tracking beyond schedule_executions, which the scheduler already writes.
+// succeeded vs failed. Backs the dashboard's one larger trend chart - the
+// closest existing proxy for an "active syncs"/"error count" trend, without
+// inventing new tracking beyond schedule_executions, which the scheduler
+// already writes.
 type ScheduleExecutionTrend struct {
 	Day       string
 	Succeeded int
@@ -112,7 +112,7 @@ func GetScheduleExecutionTrend(sqlDB *sql.DB, days int) ([]ScheduleExecutionTren
 	startOfDay := dayBucketStart(days)
 
 	rows, err := sqlDB.Query(
-		`SELECT date(started_at, 'unixepoch') as day, status, COUNT(*)
+		`SELECT date(started_at, 'unixepoch', 'localtime') as day, status, COUNT(*)
 		 FROM schedule_executions WHERE started_at >= ? GROUP BY day, status`,
 		startOfDay.Unix(),
 	)

@@ -86,7 +86,7 @@ func TestRunAI_EndToEnd(t *testing.T) {
 		geminiCalls++
 		w.Header().Set("Content-Type", "application/json")
 		if geminiCalls == 1 {
-			// GetSearchQueriesFromGemini expects a JSON array of strings.
+			// GetSearchQueries expects a JSON array of strings.
 			w.Write([]byte(geminiTextResponse(`["road trip", "rock"]`)))
 			return
 		}

@@ -1,6 +1,6 @@
 // Package medialist is the common item shape every external list/chart
 // provider (tmdb, imdb, tvdb, letterboxd) normalizes into, so Collections'
-// external-list builder (DESIGN.md §11.11) can match against a Plex
+// external-list builder can match against a Plex
 // library with one generic code path instead of one per provider.
 package medialist
 

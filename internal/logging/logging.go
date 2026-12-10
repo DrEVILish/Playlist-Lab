@@ -6,12 +6,13 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 
 	"gopkg.in/natefinch/lumberjack.v2"
 )
 
-// maxSizeMB/maxBackups match utils/logger.ts's winston File transports
-// exactly (maxsize: 5242880 bytes = 5MB, maxFiles: 5).
+// maxSizeMB/maxBackups: each log file rotates at 5MB, keeping 5 files.
 const (
 	maxSizeMB   = 5
 	maxBackups  = 5
@@ -19,9 +20,8 @@ const (
 	errorLog    = "error.log"
 )
 
-// ParseLevel maps the LOG_LEVEL env var (error/warn/info/debug, matching
-// utils/logger.ts's LOG_LEVELS) to an slog.Level. "warn" isn't a distinct
-// slog level - it maps to slog.LevelWarn same as the rest.
+// ParseLevel maps the LOG_LEVEL env var (error/warn/info/debug) to an
+// slog.Level; anything else maps to info.
 func ParseLevel(level string) slog.Level {
 	switch level {
 	case "debug":
@@ -35,14 +35,13 @@ func ParseLevel(level string) slog.Level {
 	}
 }
 
-// Levels are the selectable log levels, ordered least to most severe -
-// the same set utils/logger.ts exposes as LOG_LEVELS, in the same order, so
-// the admin Logs tab offers exactly the choices the Node app did.
+// Levels are the selectable log levels offered by the admin Logs tab,
+// ordered least to most severe.
 var Levels = []string{"debug", "info", "warn", "error"}
 
 // level is shared by the stdout and combined.log handlers so an admin
-// changing the level at runtime (PUT /api/admin/log-level in the Node app)
-// takes effect immediately for both, without rebuilding the logger or
+// changing the level at runtime takes effect immediately for both, without
+// rebuilding the logger or
 // restarting. error.log is deliberately not wired to it - it only ever
 // carries errors regardless of what the rest of the app is set to.
 var level = new(slog.LevelVar)
@@ -76,12 +75,10 @@ func CurrentLevel() string {
 }
 
 // Setup wires slog's default logger to write to stdout (text, for the
-// systemd journal - unchanged from before) plus size-rotated combined.log
+// systemd journal) plus size-rotated combined.log
 // (all levels at or above the configured one) and error.log (errors only)
-// under logDir, mirroring utils/logger.ts's three transports. The returned
-// close func flushes/closes the log files; call it before the process
-// exits normally (a crash/kill won't run it, same as Node's process never
-// explicitly closing its winston transports either).
+// under logDir. The returned close func flushes/closes the log files; call
+// it before the process exits normally (a crash/kill won't run it).
 func Setup(logDir, level string) (close func() error, err error) {
 	if err := os.MkdirAll(logDir, 0o755); err != nil {
 		return nil, err
@@ -92,14 +89,14 @@ func Setup(logDir, level string) (close func() error, err error) {
 	errFile := &lumberjack.Logger{Filename: filepath.Join(logDir, errorLog), MaxSize: maxSizeMB, MaxBackups: maxBackups}
 
 	handler := newMultiHandler(
-		slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: levelVar()}),
-		slog.NewJSONHandler(combined, &slog.HandlerOptions{Level: levelVar()}),
-		slog.NewJSONHandler(errFile, &slog.HandlerOptions{Level: slog.LevelError}),
+		slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: levelVar(), ReplaceAttr: redactAttr}),
+		slog.NewJSONHandler(combined, &slog.HandlerOptions{Level: levelVar(), ReplaceAttr: redactAttr}),
+		slog.NewJSONHandler(errFile, &slog.HandlerOptions{Level: slog.LevelError, ReplaceAttr: redactAttr}),
 		// live's JSON shape/level floor matches combined.log's handler
 		// exactly (parseEntry, admin_logs.go, parses either one the same
 		// way) - it just publishes to Subscribe()'s channels instead of a
-		// file, for the admin Logs tab's SSE live-tail (DESIGN.md §17).
-		slog.NewJSONHandler(live, &slog.HandlerOptions{Level: levelVar()}),
+		// file, for the admin Logs tab's SSE live-tail.
+		slog.NewJSONHandler(live, &slog.HandlerOptions{Level: levelVar(), ReplaceAttr: redactAttr}),
 	)
 	slog.SetDefault(slog.New(handler))
 
@@ -112,3 +109,37 @@ func Setup(logDir, level string) (close func() error, err error) {
 // options; naming it apart from the Setup parameter keeps that shadowing
 // obvious rather than accidental.
 func levelVar() slog.Leveler { return level }
+
+var sensitiveQueryRe = regexp.MustCompile(`(?i)([?&](?:x-plex-token|arl|api_?key|access_token|refresh_token|client_secret|token)=)([^&\s"']+)`)
+
+func isSensitiveKey(key string) bool {
+	k := strings.ToLower(strings.ReplaceAll(key, "_", ""))
+	switch k {
+	case "token", "secret", "password", "arl", "apikey", "authorization", "cookie",
+		"clientsecret", "accesstoken", "refreshtoken", "sessionsecret", "plextoken":
+		return true
+	}
+	return false
+}
+
+// redactAttr masks secret attribute values and scrubs known credential query
+// parameters from logged strings/errors before any handler writes them.
+func redactAttr(_ []string, a slog.Attr) slog.Attr {
+	if isSensitiveKey(a.Key) {
+		return slog.String(a.Key, "[REDACTED]")
+	}
+	if a.Value.Kind() == slog.KindString {
+		s := a.Value.String()
+		if scrubbed := sensitiveQueryRe.ReplaceAllString(s, "${1}[REDACTED]"); scrubbed != s {
+			return slog.String(a.Key, scrubbed)
+		}
+	} else if a.Value.Kind() == slog.KindAny {
+		if err, ok := a.Value.Any().(error); ok && err != nil {
+			s := err.Error()
+			if scrubbed := sensitiveQueryRe.ReplaceAllString(s, "${1}[REDACTED]"); scrubbed != s {
+				return slog.String(a.Key, scrubbed)
+			}
+		}
+	}
+	return a
+}

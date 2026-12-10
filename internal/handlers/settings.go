@@ -1,14 +1,13 @@
-// Package handlers: settings.go ports routes/settings.ts to HTMX - the
+// Package handlers: settings.go serves the Settings page - the
 // per-user matching engine config, mix generation defaults, AI provider
 // (Gemini/Grok) API keys, and a library-scan trigger. The Plex server/
-// library picker already has its own page (servers.go's setup flow). The
-// editable "Server Configuration" (public URL) section is deliberately not
-// ported: every OAuth/login redirect-URL construction site (auth.go,
+// library picker already has its own page (servers.go's setup flow). There
+// is deliberately no editable public URL setting: every OAuth/login
+// redirect-URL construction site (auth.go,
 // cross_import.go) builds its callback URL from the request's own
 // scheme+host (baseURLOf/schemeOf in cross_import.go) rather than a fixed
 // configured domain, so there's no PublicURL value left for a settings
-// field to edit. Reverse Proxy Setup and About are static reference text,
-// ported as-is.
+// field to edit. Reverse Proxy Setup and About are static reference text.
 package handlers
 
 import (
@@ -20,6 +19,7 @@ import (
 	"net/http"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -29,7 +29,6 @@ import (
 	"github.com/drevilish/playlist-lab/internal/services/ai"
 	"github.com/drevilish/playlist-lab/internal/services/matching"
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
-	"github.com/drevilish/playlist-lab/internal/services/plex"
 	"github.com/drevilish/playlist-lab/internal/session"
 )
 
@@ -61,12 +60,11 @@ func RegisterSettings(r chi.Router, mw *auth.Middleware, h *SettingsHandler) {
 	})
 }
 
-// mixDefaults mirrors SettingsPage.tsx's DEFAULT_MIX_SETTINGS shape, stored
-// as user_settings.mix_settings JSON (db.SaveMixSettingsJSON/
-// GetMixSettingsJSON already exist from Phase 1's mixes work - nothing in
-// this Go port reads it back into actual mix generation yet, same gap as
-// matching_settings; mixes.go's generate form still takes its own
-// per-request overrides with hard-coded fallbacks).
+// mixDefaults is the per-user mix defaults, stored as
+// user_settings.mix_settings JSON (db.SaveMixSettingsJSON/
+// GetMixSettingsJSON) - nothing reads it back into actual mix generation
+// yet; mixes.go's generate form still takes its own per-request overrides
+// with hard-coded fallbacks.
 type mixDefaults struct {
 	WeeklyMix   struct{ TopArtists, TracksPerArtist int }                                     `json:"weeklyMix"`
 	DailyMix    struct{ RecentTracks, RelatedTracks, RediscoveryTracks, RediscoveryDays int } `json:"dailyMix"`
@@ -106,6 +104,10 @@ func (h *SettingsHandler) page(w http.ResponseWriter, r *http.Request) {
 	isAdmin, _ := db.IsAdmin(h.DB, user.ID)
 	userServer, _ := db.GetUserMusicServer(h.DB, user.ID)
 	textScale, _ := db.GetTextScale(h.DB, user.ID)
+	theme, _ := db.GetTheme(h.DB, user.ID)
+	themeVariant, _ := db.GetThemeVariant(h.DB, user.ID)
+	theme, themeVariant = themeSelection(theme, themeVariant)
+	themeTints, _ := db.GetThemeTints(h.DB, user.ID)
 
 	h.Tmpl.RenderPage(w, r, "settings", map[string]any{
 		"User":      user,
@@ -116,10 +118,20 @@ func (h *SettingsHandler) page(w http.ResponseWriter, r *http.Request) {
 		"HasServer": userServer != nil && userServer.LibraryID.Valid,
 		// "small"/"medium"/"large", for the radio group below - deliberately
 		// not named "TextScale": pageData (templates.go) already reserves
-		// that key for the numeric --text-scale CSS multiplier <html> uses,
+		// that key for the numeric root font-size multiplier <html> uses,
 		// and only fills it in when the caller hasn't set it, so reusing the
-		// name here would silently break every page's --text-scale value.
+		// name here would silently break every page's text size.
 		"TextScaleChoice": textScale,
+		// Same reserved-key reasoning as TextScaleChoice above - pageData
+		// reserves "Theme" for the data-theme attribute value every page's
+		// <html> needs, so the radio group's own current value gets its own
+		// key here instead.
+		"ThemeChoice":       theme,
+		"Themes":            ftlThemes,
+		"VariantChoice":     themeVariant,
+		"Tints":             themeTints,
+		"DefaultTheme":      defaultTheme,
+		"DefaultThemeLabel": themeLabel(defaultTheme),
 		// Server Info (§11.4) - user feedback: the old "Version: (not set
 		// by this build)" placeholder read as an unfinished feature since
 		// this deploy has no ldflags/git-describe wiring to fill it in.
@@ -130,9 +142,8 @@ func (h *SettingsHandler) page(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// scanLibrary ports the Library Scan section's trigger (SettingsPage.tsx's
-// LibraryScanSection, apps/server/src/services/plex.ts's scanLibrary()):
-// asks Plex to refresh the user's selected library for new/changed files.
+// scanLibrary is the Library Scan section's trigger: asks Plex to refresh the
+// user's selected library for new/changed files.
 func (h *SettingsHandler) scanLibrary(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	userServer, err := db.GetUserMusicServer(h.DB, user.ID)
@@ -140,7 +151,7 @@ func (h *SettingsHandler) scanLibrary(w http.ResponseWriter, r *http.Request) {
 		h.renderAlert(w, "", errNoLibrarySelected)
 		return
 	}
-	client := plex.NewClient(userServer.ServerURL, plex.ResolveToken(user.PlexToken, userServer.AccessToken.String), h.PlexAuth.ClientID, "Playlist Lab")
+	client := plexClient(h.PlexAuth.ClientID, user, userServer)
 	path := r.FormValue("path")
 	err = client.ScanLibrary(userServer.LibraryID.String, path)
 	if err != nil {
@@ -156,9 +167,9 @@ func (h *SettingsHandler) scanLibrary(w http.ResponseWriter, r *http.Request) {
 	h.renderAlert(w, msg, nil)
 }
 
-// libraryFolders ports GET /api/servers/library-folders: lists the
+// libraryFolders lists the
 // selected library's on-disk root folders, so scan-library's "scan a
-// specific folder" option (SettingsPage.tsx's LibraryScanSection) has
+// specific folder" option has
 // something to pick from instead of requiring a hand-typed path.
 func (h *SettingsHandler) libraryFolders(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
@@ -167,7 +178,7 @@ func (h *SettingsHandler) libraryFolders(w http.ResponseWriter, r *http.Request)
 		h.Tmpl.RenderPartial(w, "partials/library_folders.html", map[string]any{"Error": errNoLibrarySelected.Error()})
 		return
 	}
-	client := plex.NewClient(userServer.ServerURL, plex.ResolveToken(user.PlexToken, userServer.AccessToken.String), h.PlexAuth.ClientID, "Playlist Lab")
+	client := plexClient(h.PlexAuth.ClientID, user, userServer)
 	folders, err := client.GetLibraryFolders(userServer.LibraryID.String)
 	if err != nil {
 		h.Tmpl.RenderPartial(w, "partials/library_folders.html", map[string]any{"Error": err.Error()})
@@ -244,20 +255,62 @@ func (h *SettingsHandler) resetMixes(w http.ResponseWriter, r *http.Request) {
 	h.renderAlert(w, "Mix defaults reset", err)
 }
 
-// saveAppearance persists Settings > Appearance's text-size choice
-// (DESIGN.md §14) - the only Appearance field today, same autosave shape
-// as saveMatching/saveMixes/saveAI above.
+// saveAppearance persists Settings > Appearance's fields - text size
+// and theme (an ftl-themes slug, or "" for this app's own
+// look). The two live in separate <form>s in templates/settings.html (each
+// with its own status element/hx-target), so a single submission only ever
+// carries one of these two form keys - r.Form.Has, not a zero-value check,
+// distinguishes "field absent, leave it alone" from "field present and
+// blank", so changing the theme never resets text size back to its
+// default and vice versa.
 func (h *SettingsHandler) saveAppearance(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "invalid form", http.StatusBadRequest)
 		return
 	}
-	scale := r.FormValue("textScale")
-	if scale != "small" && scale != "medium" && scale != "large" {
-		scale = "medium"
+
+	var err error
+	if r.Form.Has("textScale") {
+		scale := r.FormValue("textScale")
+		if scale != "small" && scale != "medium" && scale != "large" {
+			scale = "medium"
+		}
+		err = db.SaveTextScale(h.DB, user.ID, scale)
 	}
-	err := db.SaveTextScale(h.DB, user.ID, scale)
+	// "theme" is a slug, or "slug/variant" for one of its palette variants
+	// (the picker lists each theme's variants beneath it). Picking a variant
+	// of a theme that has a tint clears that theme's custom tint, so the
+	// preset actually shows (CONTRACT.md "Theme tint", rule 3).
+	if r.Form.Has("theme") && err == nil {
+		theme, variant, _ := strings.Cut(r.FormValue("theme"), "/")
+		theme, variant = themeSelection(theme, variant)
+		t := findTheme(theme)
+		err = db.SaveThemeSelection(h.DB, user.ID, theme, variant, t != nil && t.Tint != nil && variant != "")
+		if err == nil {
+			saved := theme
+			if variant != "" {
+				saved += "/" + variant
+			}
+			w.Header().Set("X-Playlist-Lab-Theme", saved)
+		}
+	}
+	if r.Form.Has("tint") && err == nil {
+		theme := r.FormValue("tintTheme")
+		if !r.Form.Has("tintTheme") {
+			theme, err = db.GetTheme(h.DB, user.ID)
+		}
+		if theme == "" {
+			theme = defaultTheme
+		}
+		tint := r.FormValue("tint")
+		if t := findTheme(theme); err == nil && t != nil && t.Tint != nil && hexColor.MatchString(tint) {
+			err = db.SaveThemeTint(h.DB, user.ID, theme, tint)
+			if err == nil {
+				w.Header().Set("X-Playlist-Lab-Tint", theme+"/"+tint)
+			}
+		}
+	}
 	h.notifySettingsSave(user.ID, "Save appearance settings", err)
 	h.renderFieldStatus(w, err)
 }
@@ -294,7 +347,7 @@ func (h *SettingsHandler) saveAI(w http.ResponseWriter, r *http.Request) {
 	h.renderFieldStatus(w, err)
 }
 
-// testAI ports the Gemini/Grok branch of POST /api/import/ai/test - "does
+// testAI checks a Gemini/Grok key - "does
 // this key actually work", checked against whichever key was just typed
 // into the form rather than requiring a save first.
 func (h *SettingsHandler) testAI(w http.ResponseWriter, r *http.Request) {
@@ -307,13 +360,23 @@ func (h *SettingsHandler) testAI(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	provider := r.FormValue("aiProvider")
-	var err error
-	switch provider {
-	case "grok":
-		_, err = ai.TestGrok(ctx, r.FormValue("grokApiKey"))
-	default:
-		_, err = ai.TestGemini(ctx, r.FormValue("geminiApiKey"))
+	geminiKey := r.FormValue("geminiApiKey")
+	grokKey := r.FormValue("grokApiKey")
+	if geminiKey == "" || grokKey == "" {
+		if saved, dbErr := db.GetAISettings(h.DB, user.ID); dbErr == nil {
+			if geminiKey == "" {
+				geminiKey = saved.GeminiAPIKey
+			}
+			if grokKey == "" {
+				grokKey = saved.GrokAPIKey
+			}
+		}
 	}
+	apiKey := geminiKey
+	if provider == "grok" {
+		apiKey = grokKey
+	}
+	_, err := ai.Test(ctx, provider, apiKey)
 	if err != nil {
 		h.notifySettingsSave(user.ID, "Test AI connection", err)
 		h.renderAlert(w, "", err)
@@ -346,8 +409,8 @@ func (h *SettingsHandler) renderAlert(w http.ResponseWriter, successMsg string, 
 	h.Tmpl.RenderPartial(w, "partials/settings_alert.html", data)
 }
 
-// renderFieldStatus answers a single autosaving field's change (DESIGN.md
-// §11.4): swapped into that field's own small status span (settings.html),
+// renderFieldStatus answers a single autosaving field's change: swapped into
+// that field's own small status span (settings.html),
 // not the shared section-level alert renderAlert uses - every autosaving
 // field needs its own saved/saving/error indicator since there's no longer
 // a Save click to signal completion. The caller has already done the

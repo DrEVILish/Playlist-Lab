@@ -1,5 +1,5 @@
 // dynamic_collections.go is the WebUI for Dynamic Collection sets
-// (DESIGN.md §11.11 / Kometa's "dynamic_collections" feature): one set
+// (Kometa's "dynamic_collections" feature): one set
 // definition expands into many real Collections rows via
 // scheduler.GenerateDynamicCollections. Gated the same way Collections
 // itself is (RequirePlexOwner) - same per-library-section, server-ownership
@@ -24,7 +24,6 @@ import (
 	"github.com/drevilish/playlist-lab/internal/db"
 	"github.com/drevilish/playlist-lab/internal/services/actionqueue"
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
-	"github.com/drevilish/playlist-lab/internal/services/plex"
 	"github.com/drevilish/playlist-lab/internal/services/scheduler"
 )
 
@@ -51,14 +50,10 @@ func RegisterDynamicCollections(r chi.Router, mw *auth.Middleware, h *DynamicCol
 	})
 }
 
-func (h *DynamicCollectionsHandler) client(user *db.User, server *db.UserServer) *plex.Client {
-	token := plex.ResolveToken(user.PlexToken, server.AccessToken.String)
-	return plex.NewClient(server.ServerURL, token, h.PlexAuth.ClientID, "Playlist Lab")
-}
-
-// facetTypeLabels drives both the New/Edit form's <select> and the list's
-// Type column - kept as one map so adding a facet type later only means
-// touching fetchFacetKeys (scheduler package) and this one map.
+// facetTypeLabels drives the list's Type column and validates a submitted
+// facetType. The New form's <select> (dynamic_collection_form.html) lists
+// the same types by hand, so a new facet type means touching this map and
+// that template.
 var facetTypeLabels = map[string]string{
 	"genre":          "Genre",
 	"decade":         "Decade",
@@ -80,16 +75,12 @@ type DynamicCollectionView struct {
 	GeneratedCount int
 }
 
-func (h *DynamicCollectionsHandler) buildView(d db.DynamicCollection, serverName, libraryDisplay string) DynamicCollectionView {
-	count := 0
-	if generated, err := db.GetGeneratedCollections(h.DB, d.ID); err == nil {
-		count = len(generated)
-	}
+func (h *DynamicCollectionsHandler) buildView(d db.DynamicCollection, serverName, libraryDisplay string, generatedCount int) DynamicCollectionView {
 	label := facetTypeLabels[d.FacetType]
 	if label == "" {
 		label = d.FacetType
 	}
-	return DynamicCollectionView{DynamicCollection: d, ServerName: serverName, LibraryDisplay: libraryDisplay, TypeLabel: label, GeneratedCount: count}
+	return DynamicCollectionView{DynamicCollection: d, ServerName: serverName, LibraryDisplay: libraryDisplay, TypeLabel: label, GeneratedCount: generatedCount}
 }
 
 func (h *DynamicCollectionsHandler) list(w http.ResponseWriter, r *http.Request) {
@@ -117,6 +108,7 @@ func (h *DynamicCollectionsHandler) listFragment(w http.ResponseWriter, r *http.
 		multiServer = owned > 1
 	}
 
+	generatedCounts, _ := db.GetGeneratedCollectionCounts(h.DB, user.ID)
 	views := make([]DynamicCollectionView, 0, len(rows))
 	for _, d := range rows {
 		if _, ok := namesByServer[d.ServerID]; !ok {
@@ -132,7 +124,7 @@ func (h *DynamicCollectionsHandler) listFragment(w http.ResponseWriter, r *http.
 		if name, ok := namesByServer[d.ServerID][d.LibrarySectionID]; ok {
 			libDisplay = name
 		}
-		views = append(views, h.buildView(d, serverNames[d.ServerID], libDisplay))
+		views = append(views, h.buildView(d, serverNames[d.ServerID], libDisplay, generatedCounts[d.ID]))
 	}
 
 	h.Tmpl.RenderPartial(w, "partials/dynamic_collection_list.html", map[string]any{
@@ -145,7 +137,7 @@ func (h *DynamicCollectionsHandler) listFragment(w http.ResponseWriter, r *http.
 // (best-effort: an unreachable server just falls back to raw ids/types).
 func (h *DynamicCollectionsHandler) libraryNamesForUser(user *db.User, server *db.UserServer) map[string]string {
 	names := map[string]string{}
-	libs, err := h.client(user, server).GetLibraries()
+	libs, err := plexClient(h.PlexAuth.ClientID, user, server).GetLibraries()
 	if err != nil {
 		return names
 	}
@@ -167,7 +159,7 @@ func (h *DynamicCollectionsHandler) newForm(w http.ResponseWriter, r *http.Reque
 		if !server.IsOwner {
 			continue
 		}
-		libs, err := h.client(user, &server).GetLibraries()
+		libs, err := plexClient(h.PlexAuth.ClientID, user, &server).GetLibraries()
 		if err != nil {
 			continue
 		}
@@ -190,16 +182,15 @@ func (h *DynamicCollectionsHandler) newForm(w http.ResponseWriter, r *http.Reque
 	}
 
 	h.Tmpl.RenderPartial(w, "partials/dynamic_collection_form.html", map[string]any{
-		"ServerGroups": groups, "FacetTypes": facetTypeLabels,
-		"PrefillFacetType": prefillFacetType, "PrefillName": prefillName,
+		"ServerGroups": groups, "PrefillFacetType": prefillFacetType, "PrefillName": prefillName,
 	})
 }
 
 // parseKeyListForm reads a newline/comma-separated textarea into a JSON
 // []string, or "" when blank - matches how a user is most likely to paste a
 // handful of genre names in, rather than a repeatable-row picker like
-// Collections' own smart rule builder (DESIGN.md §11.11 uses that pattern
-// for AND-combined fields; include/exclude here is just a flat set).
+// Collections' own smart rule builder (that pattern is for AND-combined
+// fields; include/exclude here is just a flat set).
 func parseKeyListForm(raw string) string {
 	var keys []string
 	for _, line := range strings.FieldsFunc(raw, func(r rune) bool { return r == '\n' || r == ',' }) {
@@ -212,6 +203,24 @@ func parseKeyListForm(raw string) string {
 	}
 	b, _ := json.Marshal(keys)
 	return string(b)
+}
+
+func parseIncludeExclude(r *http.Request) (string, string) {
+	switch r.FormValue("matchScope") {
+	case "all":
+		return "", ""
+	case "include":
+		return parseKeyListForm(r.FormValue("include")), ""
+	case "exclude":
+		return "", parseKeyListForm(r.FormValue("exclude"))
+	default:
+		includeJSON := parseKeyListForm(r.FormValue("include"))
+		excludeJSON := ""
+		if includeJSON == "" {
+			excludeJSON = parseKeyListForm(r.FormValue("exclude"))
+		}
+		return includeJSON, excludeJSON
+	}
 }
 
 func (h *DynamicCollectionsHandler) create(w http.ResponseWriter, r *http.Request) {
@@ -230,8 +239,8 @@ func (h *DynamicCollectionsHandler) create(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "A library is required", http.StatusBadRequest)
 		return
 	}
-	server, err := db.GetUserServerByID(h.DB, lib.ServerID)
-	if err != nil || server == nil || server.UserID != user.ID || !server.IsOwner {
+	server := ownedServer(h.DB, user, lib.ServerID)
+	if server == nil {
 		http.Error(w, "Invalid server", http.StatusBadRequest)
 		return
 	}
@@ -248,11 +257,7 @@ func (h *DynamicCollectionsHandler) create(w http.ResponseWriter, r *http.Reques
 	if syncMode != "add_only" {
 		syncMode = "sync"
 	}
-	includeJSON := parseKeyListForm(r.FormValue("include"))
-	excludeJSON := ""
-	if includeJSON == "" {
-		excludeJSON = parseKeyListForm(r.FormValue("exclude"))
-	}
+	includeJSON, excludeJSON := parseIncludeExclude(r)
 
 	dyn, err := db.CreateDynamicCollection(h.DB, user.ID, server.ID, lib.ID, lib.Type, name, facetType, titleFormat, includeJSON, excludeJSON, syncMode)
 	if err != nil {
@@ -290,9 +295,9 @@ func (h *DynamicCollectionsHandler) edit(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	names := h.libraryNamesForUser(auth.CurrentUser(r), server)
+	generated, _ := db.GetGeneratedCollections(h.DB, dyn.ID)
 	h.Tmpl.RenderPartial(w, "partials/dynamic_collection_form.html", map[string]any{
-		"Set":        h.buildView(*dyn, server.ServerName, names[dyn.LibrarySectionID]),
-		"FacetTypes": facetTypeLabels,
+		"Set": h.buildView(*dyn, server.ServerName, names[dyn.LibrarySectionID], len(generated)),
 	})
 }
 
@@ -327,12 +332,8 @@ func (h *DynamicCollectionsHandler) update(w http.ResponseWriter, r *http.Reques
 	if syncMode := r.FormValue("syncMode"); syncMode == "sync" || syncMode == "add_only" {
 		update.SyncMode = &syncMode
 	}
-	if r.Form.Has("include") || r.Form.Has("exclude") {
-		includeJSON := parseKeyListForm(r.FormValue("include"))
-		excludeJSON := ""
-		if includeJSON == "" {
-			excludeJSON = parseKeyListForm(r.FormValue("exclude"))
-		}
+	if r.Form.Has("matchScope") || r.Form.Has("include") || r.Form.Has("exclude") {
+		includeJSON, excludeJSON := parseIncludeExclude(r)
 		update.IncludeKeys = &includeJSON
 		update.ExcludeKeys = &excludeJSON
 	}
@@ -358,7 +359,7 @@ func (h *DynamicCollectionsHandler) delete(w http.ResponseWriter, r *http.Reques
 	if r.FormValue("deleteInPlex") == "true" {
 		if server, err := db.GetUserServerByID(h.DB, dyn.ServerID); err == nil && server != nil {
 			if generated, err := db.GetGeneratedCollections(h.DB, dyn.ID); err == nil {
-				client := h.client(user, server)
+				client := plexClient(h.PlexAuth.ClientID, user, server)
 				for _, c := range generated {
 					if c.PlexCollectionID.Valid {
 						if err := client.DeleteCollection(c.PlexCollectionID.String); err != nil {
@@ -396,9 +397,7 @@ func (h *DynamicCollectionsHandler) run(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	h.enqueueGenerate(user, server, dyn, false)
-	h.Tmpl.RenderPartial(w, "partials/notifications.html", map[string]any{
-		"Notifications": h.Notifications.List(user.ID),
-	})
+	renderNotifications(w, h.Tmpl, h.Notifications, user.ID, http.StatusOK)
 }
 
 // enqueueGenerate runs GenerateDynamicCollections on the background action
@@ -407,7 +406,7 @@ func (h *DynamicCollectionsHandler) run(w http.ResponseWriter, r *http.Request) 
 // applies to a single collection's refresh.
 func (h *DynamicCollectionsHandler) enqueueGenerate(user *db.User, server *db.UserServer, dyn *db.DynamicCollection, deleteStaleFromPlex bool) {
 	_, _ = h.Queue.Enqueue(user.ID, "Generating "+dyn.Name, notifications.TypeSchedule, func(notificationID string) error {
-		client := h.client(user, server)
+		client := plexClient(h.PlexAuth.ClientID, user, server)
 		created, refreshed, removed, errs := scheduler.GenerateDynamicCollections(h.DB, client, dyn, server, deleteStaleFromPlex)
 		status, detail := notifications.StatusSuccess, ""
 		switch {

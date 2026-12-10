@@ -1,11 +1,8 @@
-// mix_templates.go ports routes/mix-templates.ts to HTMX. The TS route's
-// elaborate sanitize/validate/migrate/parse pipeline exists to make a
-// browser-submitted arbitrary JSON blob safe to trust; this port keeps that
-// same contract (name + mixType + a JSON configuration object containing at
-// least trackCount) but skips re-deriving its own bespoke per-mix-type
-// schema-migration system - schemaVersion is still stamped on write so a
-// future migration has somewhere to hook in, but there is only one version
-// so far, on both sides.
+// mix_templates.go is the mix templates page. A template is name + mixType +
+// a JSON configuration object containing at least trackCount; there is no
+// per-mix-type schema-migration system - schemaVersion is still stamped on
+// write so a future migration has somewhere to hook in, but there is only
+// one version so far.
 package handlers
 
 import (
@@ -57,18 +54,17 @@ func RegisterMixTemplates(r chi.Router, mw *auth.Middleware, h *MixTemplatesHand
 	})
 }
 
-// TemplateView adapts db.MixTemplate for the list/card template: TemplateList.tsx
-// derives a "N tracks • N artists • ..." metadata line and a relative
-// "used X ago"/"created X ago" label from the raw config JSON and unix
-// timestamps client-side; since Go templates can't index into a
-// map[string]any as fluently, that derivation is done once here instead of
-// re-implementing getTemplateMetadata/formatDate in template syntax.
+// TemplateView adapts db.MixTemplate for the list/card template: a
+// "N tracks • N artists • ..." metadata line and a relative
+// "used X ago"/"created X ago" label derived from the raw config JSON and
+// unix timestamps. Go templates can't index into a map[string]any
+// fluently, so that derivation is done once here.
 type TemplateView struct {
 	db.MixTemplate
 	Metadata  string
 	DateLabel string
 
-	// Fields the edit form (ports EditTemplateModal.tsx) needs typed access
+	// Fields the edit form needs typed access
 	// to; Go templates can't index into the raw configuration JSON, so it's
 	// unmarshaled once here rather than duplicating this per-field parsing
 	// in template syntax.
@@ -137,8 +133,8 @@ func cfgBool(cfg map[string]any, key string) bool {
 	return b
 }
 
-// relativeTime ports TemplateList.tsx's formatDate (Today/Yesterday/N days/
-// weeks/months/years ago) from a unix-seconds timestamp.
+// relativeTime formats a unix-seconds timestamp as Today/Yesterday/N days/
+// weeks/months/years ago.
 func relativeTime(unix int64) string {
 	days := int(time.Since(time.Unix(unix, 0)).Hours() / 24)
 	switch {
@@ -190,11 +186,10 @@ func (h *MixTemplatesHandler) listFragment(w http.ResponseWriter, r *http.Reques
 }
 
 // parseConfiguration validates the browser-submitted configuration JSON:
-// must be a JSON object with a positive numeric trackCount, matching
-// validateConfiguration()'s baseline check in the TS route (the type-
-// specific array-field checks are left to whichever mix-type branch of
-// MixesHandler.run ends up empty-handed at generate time, same as the TS
-// generator functions' own "no artists/albums found" errors).
+// must be a JSON object with a positive numeric trackCount. Type-specific
+// array-field checks are left to whichever mix-type branch of
+// MixesHandler.run ends up empty-handed at generate time ("no
+// artists/albums found").
 func parseConfiguration(raw string) (map[string]any, error) {
 	var cfg map[string]any
 	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
@@ -253,10 +248,8 @@ func (h *MixTemplatesHandler) create(w http.ResponseWriter, r *http.Request) {
 
 // newForm renders the empty "New Template" modal fragment (same
 // modal-overlay/modal-content pattern as partials/mix_quick_settings_form.html),
-// ports SaveTemplateModal.tsx - which only takes name+description because its
-// caller already has a custom-mix config in hand. This standalone page has no
-// such context, so the mixType+config fields SaveTemplateModal doesn't show
-// are kept here, same as the previous version of this page.
+// with mixType+config fields too, since this standalone page has no custom-mix
+// config in hand to save.
 func (h *MixTemplatesHandler) newForm(w http.ResponseWriter, r *http.Request) {
 	h.Tmpl.RenderPartial(w, "partials/mix_template_new_form.html", nil)
 }
@@ -311,7 +304,7 @@ func (h *MixTemplatesHandler) update(w http.ResponseWriter, r *http.Request) {
 		s := string(cfgJSON)
 		update.Configuration = &s
 	} else if r.Form.Has("trackCount") {
-		// The edit form (ports EditTemplateModal.tsx) submits granular
+		// The edit form submits granular
 		// fields rather than a raw JSON blob; merge them onto the existing
 		// configuration so fields the form doesn't expose (e.g. artistIds/
 		// albumIds) survive the edit.
@@ -404,11 +397,10 @@ func (h *MixTemplatesHandler) delete(w http.ResponseWriter, r *http.Request) {
 	h.renderList(w, user.ID)
 }
 
-// generate ports generateMixFromTemplate (mix-templates.ts:415-800):
-// dispatches on the template's mix_type to build the right track list
-// (custom uses generateCustomMix's full filter surface via customRules;
+// generate dispatches on the template's mix_type to build the right track list
+// (custom uses GenerateCustomMix's full filter surface via customRules;
 // artist/album pull tracks directly by rating key; genre/mood/decade reuse
-// generateCustomMix with the matching filter fields), then creates the
+// GenerateCustomMix with the matching filter fields), then creates the
 // resulting Plex playlist and bumps the template's usage stats. Runs
 // through the actionqueue/notifications pattern same as MixesHandler.run.
 func (h *MixTemplatesHandler) generate(w http.ResponseWriter, r *http.Request) {
@@ -437,14 +429,34 @@ func (h *MixTemplatesHandler) generate(w http.ResponseWriter, r *http.Request) {
 		playlistName = tpl.Name
 	}
 
-	jobID, _ := h.Queue.Enqueue(user.ID, "Generating "+tpl.Name, notifications.TypeMix, func(notificationID string) error {
+	_, _ = h.Queue.Enqueue(user.ID, "Generating "+tpl.Name, notifications.TypeMix, func(notificationID string) error {
 		return h.runTemplate(user.ID, userServer, tpl, cfg, playlistName, notificationID)
 	})
 
-	h.Tmpl.RenderPartial(w, "partials/notifications.html", map[string]any{
-		"Notifications": h.Notifications.List(user.ID),
-		"JobID":         jobID,
-	})
+	renderNotifications(w, h.Tmpl, h.Notifications, user.ID, http.StatusOK)
+}
+
+// collectTrackKeys gathers fetch(id)'s rating keys for each id in order,
+// skipping duplicates and failed fetches, up to limit keys.
+func collectTrackKeys(ids []string, limit int, fetch func(id string) ([]plex.Track, error)) []string {
+	var keys []string
+	seen := map[string]bool{}
+	for _, id := range ids {
+		tracks, err := fetch(id)
+		if err != nil {
+			continue
+		}
+		for _, t := range tracks {
+			if len(keys) >= limit {
+				break
+			}
+			if !seen[t.RatingKey] {
+				keys = append(keys, t.RatingKey)
+				seen[t.RatingKey] = true
+			}
+		}
+	}
+	return keys
 }
 
 func (h *MixTemplatesHandler) runTemplate(userID int64, userServer *db.UserServer, tpl *db.MixTemplate, cfg map[string]any, playlistName, notificationID string) error {
@@ -488,44 +500,16 @@ func (h *MixTemplatesHandler) runTemplate(userID int64, userServer *db.UserServe
 			return &configError{"None of the artists in this template exist in your library"}
 		}
 		perArtistLimit := ceilDivInt(trackCount, len(artistIDs))
-		seen := map[string]bool{}
-		for _, artistID := range artistIDs {
-			tracks, err := client.GetArtistPopularTracks(libraryID, artistID, perArtistLimit)
-			if err != nil {
-				continue
-			}
-			for _, t := range tracks {
-				if len(trackKeys) >= trackCount {
-					break
-				}
-				if !seen[t.RatingKey] {
-					trackKeys = append(trackKeys, t.RatingKey)
-					seen[t.RatingKey] = true
-				}
-			}
-		}
+		trackKeys = collectTrackKeys(artistIDs, trackCount, func(id string) ([]plex.Track, error) {
+			return client.GetArtistPopularTracks(libraryID, id, perArtistLimit)
+		})
 
 	case "album":
 		albumIDs := cfgStrings(cfg, "albumIds")
 		if len(albumIDs) == 0 {
 			return &configError{"None of the albums in this template exist in your library"}
 		}
-		seen := map[string]bool{}
-		for _, albumID := range albumIDs {
-			tracks, err := client.GetAlbumTracks(albumID)
-			if err != nil {
-				continue
-			}
-			for _, t := range tracks {
-				if len(trackKeys) >= trackCount {
-					break
-				}
-				if !seen[t.RatingKey] {
-					trackKeys = append(trackKeys, t.RatingKey)
-					seen[t.RatingKey] = true
-				}
-			}
-		}
+		trackKeys = collectTrackKeys(albumIDs, trackCount, client.GetAlbumTracks)
 
 	case "genre", "mood", "decade":
 		settings := mixes.CustomMixSettings{TrackCount: trackCount, SortBy: cfgString(cfg, "sortBy", "random"), SortDirection: cfgString(cfg, "sortDirection", "desc")}
@@ -564,7 +548,7 @@ func (h *MixTemplatesHandler) runTemplate(userID int64, userServer *db.UserServe
 	if err != nil {
 		return err
 	}
-	if _, err := db.CreatePlaylistRow(h.DB, userID, playlist.RatingKey, playlistName, "template", ""); err != nil {
+	if _, err := db.CreatePlaylistRowForServer(h.DB, userID, userServer.ServerClientID, playlist.RatingKey, playlistName, "template", ""); err != nil {
 		return err
 	}
 	_ = db.UpdateMixTemplateUsage(h.DB, tpl.ID)
@@ -630,9 +614,8 @@ func cfgFloats(cfg map[string]any, key string) []float64 {
 	return out
 }
 
-// commaListToAny/commaListToFloats port the comma-separated-input parsing
-// EditTemplateModal.tsx does inline (e.g. genres.split(',').map(trim)) for
-// the plain <input> fields the HTMX form uses instead of a tag picker.
+// commaListToAny/commaListToFloats parse the comma-separated
+// plain <input> fields the HTMX form uses instead of a tag picker.
 func commaListToAny(raw string) []any {
 	var out []any
 	for _, s := range strings.Split(raw, ",") {

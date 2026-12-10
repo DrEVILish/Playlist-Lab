@@ -1,11 +1,9 @@
-// collections.go ports Kometa-style Plex Collection management (DESIGN.md
-// §11.11): rule-based ("smart") or manual collections across any Plex
+// collections.go is Kometa-style Plex Collection management: rule-based ("smart") or manual collections across any Plex
 // library type, refreshed via the scheduler package's shared
 // RefreshCollection core. Gated to the real Plex server owner (see
 // auth.Middleware.RequirePlexOwner) - not this app's own admin flag - since
 // a Plex Collection is a per-library-section concept and this feature is
-// scoped to the account that actually owns the server, per the user's
-// explicit direction.
+// scoped to the account that actually owns the server.
 //
 // Unlike the ~40 music-only features elsewhere in this app (which resolve
 // to a user's single default server via db.GetUserMusicServer - see
@@ -25,6 +23,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -49,7 +48,6 @@ type CollectionsHandler struct {
 	Tmpl          *Templates
 	Notifications *notifications.Store
 	Queue         *actionqueue.Queue
-	SchedulerDeps scheduler.Deps
 }
 
 func RegisterCollections(r chi.Router, mw *auth.Middleware, h *CollectionsHandler) {
@@ -82,15 +80,20 @@ func RegisterCollections(r chi.Router, mw *auth.Middleware, h *CollectionsHandle
 	})
 }
 
-func (h *CollectionsHandler) client(user *db.User, server *db.UserServer) *plex.Client {
-	token := plex.ResolveToken(user.PlexToken, server.AccessToken.String)
-	return plex.NewClient(server.ServerURL, token, h.PlexAuth.ClientID, "Playlist Lab")
+// ownedServer loads serverID only if it belongs to user and they own it on
+// Plex; nil otherwise (missing, someone else's, or merely shared).
+func ownedServer(sqlDB *sql.DB, user *db.User, serverID int64) *db.UserServer {
+	server, err := db.GetUserServerByID(sqlDB, serverID)
+	if err != nil || server == nil || server.UserID != user.ID || !server.IsOwner {
+		return nil
+	}
+	return server
 }
 
 // libraryOption is the compound "serverID|id|type|name" value packed into
 // the library <select> - the library's server, not just its type, has to
 // round-trip with it now that a user may have linked more than one Plex
-// server (DESIGN.md §11.11): a collection's server is a real choice, not
+// server: a collection's server is a real choice, not
 // implicit.
 type libraryOption struct {
 	ServerID       int64
@@ -127,7 +130,7 @@ type CollectionView struct {
 	MissingCount   int
 	ItemCount      int
 
-	// Schedule fields, DESIGN.md §11.11 - mirrors home.html's Playlists
+	// Schedule fields - mirrors home.html's Playlists
 	// table Schedule/Next Run/Last Run columns (playlists.go's
 	// nextRunRelative - NextRunAt is its second return value, previously
 	// discarded here, needed to sort by next run rather than just display it).
@@ -139,7 +142,7 @@ type CollectionView struct {
 	LastRunStatus string // "success"/"failed"/"running"; empty if never run - mirrors playlists.go's playlistRow.LastRunStatus
 }
 
-func (h *CollectionsHandler) buildView(c db.Collection, serverName string, libraryNames map[string]string, missingCount int, latestStatus map[int64]db.LatestExecution) CollectionView {
+func (h *CollectionsHandler) buildView(c db.Collection, serverName string, libraryNames map[string]string, missingCount int, latestStatus map[int64]db.LatestExecution, sched *db.Schedule) CollectionView {
 	v := CollectionView{Collection: c, ServerName: serverName, LibraryDisplay: c.LibraryType, MissingCount: missingCount}
 	if name, ok := libraryNames[c.LibrarySectionID]; ok {
 		v.LibraryDisplay = name
@@ -176,12 +179,12 @@ func (h *CollectionsHandler) buildView(c db.Collection, serverName string, libra
 		}
 		v.RulesSummary = strings.Join(parts, ", ")
 	}
-	if s, err := db.GetScheduleByCollectionID(h.DB, c.ID); err == nil && s != nil {
-		v.ScheduleID = s.ID
-		v.Frequency = s.Frequency
-		v.NextRun, v.NextRunAt = nextRunRelative(*s)
-		v.LastRun = s.LastRun.Int64
-		v.LastRunStatus = latestStatus[s.ID].Status
+	if sched != nil {
+		v.ScheduleID = sched.ID
+		v.Frequency = sched.Frequency
+		v.NextRun, v.NextRunAt = nextRunRelative(*sched)
+		v.LastRun = sched.LastRun.Int64
+		v.LastRunStatus = latestStatus[sched.ID].Status
 	}
 	return v
 }
@@ -192,7 +195,7 @@ func (h *CollectionsHandler) buildView(c db.Collection, serverName string, libra
 // library no longer exists just falls back to showing its stored type.
 func (h *CollectionsHandler) libraryNamesForUser(user *db.User, server *db.UserServer) map[string]string {
 	names := map[string]string{}
-	libs, err := h.client(user, server).GetLibraries()
+	libs, err := plexClient(h.PlexAuth.ClientID, user, server).GetLibraries()
 	if err != nil {
 		return names
 	}
@@ -204,7 +207,14 @@ func (h *CollectionsHandler) libraryNamesForUser(user *db.User, server *db.UserS
 
 func (h *CollectionsHandler) renderList(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	filter := parseCollectionFilter(r)
+	q := r.URL.Query()
+	if r.Method != http.MethodGet {
+		if current, err := url.Parse(r.Header.Get("HX-Current-URL")); err == nil &&
+			(current.Path == "/collections" || current.Path == "/collections/list") {
+			q = current.Query()
+		}
+	}
+	filter := parseCollectionFilter(q)
 	rows, err := db.GetUserCollections(h.DB, user.ID)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -217,11 +227,20 @@ func (h *CollectionsHandler) renderList(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	// Same lookup playlists.go uses for its own Last Run status column/filter
-	// (DESIGN.md §11.11 mirrors §11.1 here) - schedule_executions is shared
+	// - schedule_executions is shared
 	// across playlist and collection schedules alike, keyed by schedule ID.
 	latestStatus, err := db.GetLatestExecutionStatuses(h.DB, user.ID)
 	if err != nil {
 		latestStatus = map[int64]db.LatestExecution{}
+	}
+
+	scheduleByCollection := map[int64]*db.Schedule{}
+	if schedules, err := db.GetUserSchedules(h.DB, user.ID); err == nil {
+		for i := range schedules {
+			if schedules[i].CollectionID.Valid {
+				scheduleByCollection[schedules[i].CollectionID.Int64] = &schedules[i]
+			}
+		}
 	}
 
 	// Each collection carries its own server - resolve every distinct
@@ -229,6 +248,7 @@ func (h *CollectionsHandler) renderList(w http.ResponseWriter, r *http.Request) 
 	// row), avoiding an N+1 GetLibraries() call when several collections
 	// share a server.
 	namesByServer := map[int64]map[string]string{}
+	libsByServer := map[int64][]plex.Library{}
 	serverNames := map[int64]string{}
 	for _, c := range rows {
 		if _, ok := namesByServer[c.ServerID]; ok {
@@ -240,7 +260,15 @@ func (h *CollectionsHandler) renderList(w http.ResponseWriter, r *http.Request) 
 			continue
 		}
 		serverNames[c.ServerID] = server.ServerName
-		namesByServer[c.ServerID] = h.libraryNamesForUser(user, server)
+		libs, err := plexClient(h.PlexAuth.ClientID, user, server).GetLibraries()
+		names := map[string]string{}
+		if err == nil {
+			libsByServer[c.ServerID] = libs
+			for _, l := range libs {
+				names[l.ID] = l.Name
+			}
+		}
+		namesByServer[c.ServerID] = names
 	}
 
 	dbRowsByPlexID := map[string]bool{}
@@ -249,14 +277,14 @@ func (h *CollectionsHandler) renderList(w http.ResponseWriter, r *http.Request) 
 		if c.PlexCollectionID.Valid && c.PlexCollectionID.String != "" {
 			dbRowsByPlexID[c.PlexCollectionID.String] = true
 		}
-		views = append(views, h.buildView(c, serverNames[c.ServerID], namesByServer[c.ServerID], missingByCollection[c.ID], latestStatus))
+		views = append(views, h.buildView(c, serverNames[c.ServerID], namesByServer[c.ServerID], missingByCollection[c.ID], latestStatus, scheduleByCollection[c.ID]))
 	}
 
-	// Also show every real Plex collection this app didn't create -
-	// DESIGN.md §11.11: the list is meant to reflect what's actually on
+	// Also show every real Plex collection this app didn't create - the
+	// list is meant to reflect what's actually on
 	// the Plex server, not just this app's own tracked rows (e.g. a
 	// collection someone made by hand in Plex, or via Kometa itself).
-	unmanaged, ownedServers := h.unmanagedCollectionViews(user, dbRowsByPlexID)
+	unmanaged, ownedServers := h.unmanagedCollectionViews(user, dbRowsByPlexID, libsByServer)
 	views = append(views, unmanaged...)
 
 	// Distinct libraries across every row (managed + unmanaged), for the
@@ -285,7 +313,6 @@ func (h *CollectionsHandler) renderList(w http.ResponseWriter, r *http.Request) 
 
 	views = filterCollectionViews(views, filter)
 
-	q := r.URL.Query()
 	sortKey, dir := q.Get("sort"), q.Get("dir")
 	if sortKey == "" {
 		// Matches GetUserCollections' own default order (created_at DESC) -
@@ -298,7 +325,7 @@ func (h *CollectionsHandler) renderList(w http.ResponseWriter, r *http.Request) 
 	h.Tmpl.RenderPartial(w, "partials/collection_list.html", map[string]any{
 		"Collections": views,
 		"MultiServer": len(ownedServers) > 1,
-		"Query":       collectionsQueryState(r.URL.Query()),
+		"Query":       collectionsQueryState(q),
 		"Filter":      filter,
 		"Libraries":   libraryOptions,
 		"Servers":     serverOptions,
@@ -307,40 +334,30 @@ func (h *CollectionsHandler) renderList(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-// collectionFilter mirrors playlists.go's rowFilter for the Collections
-// table's column-header filter popovers (DESIGN.md §11.11) - same
-// query-string-round-trips-to-the-server mechanism, scoped to the handful
-// of columns that make sense to filter here.
-// collectionsQueryState is playlists.go's queryState adapted to the
-// Collections page's lazy-fragment architecture - it links back to GET
-// /collections/list (an htmx fragment target), not the "/" full page
-// queryState.With hardcodes, since /collections itself renders an empty
-// shell that loads its data separately.
+// collectionsQueryState carries the current filters between list requests.
 type collectionsQueryState url.Values
 
+func collectionsURL(rawQuery string) string {
+	return (&url.URL{Path: "/collections", RawQuery: rawQuery}).String()
+}
+
 func (q collectionsQueryState) With(key, val string) string {
-	v := url.Values{}
-	for k, vals := range q {
-		v[k] = append([]string(nil), vals...)
-	}
+	v := maps.Clone(url.Values(q))
 	if val == "" {
 		v.Del(key)
 	} else {
 		v.Set(key, val)
 	}
-	return "/collections/list?" + v.Encode()
+	return collectionsURL(v.Encode())
 }
 
 // Toggle is With's multi-select sibling: Server/Library can have more than
-// one active value at once (DESIGN.md §11.11 - a user with several servers/
+// one active value at once (a user with several servers/
 // libraries wants "show these two libraries together," not one at a time),
 // so a click adds val to that param's current list if absent, or removes it
 // if already present, rather than replacing the whole value.
 func (q collectionsQueryState) Toggle(key, val string) string {
-	v := url.Values{}
-	for k, vals := range q {
-		v[k] = append([]string(nil), vals...)
-	}
+	v := maps.Clone(url.Values(q))
 	current := v[key]
 	next := current[:0:0]
 	found := false
@@ -359,58 +376,48 @@ func (q collectionsQueryState) Toggle(key, val string) string {
 	} else {
 		v[key] = next
 	}
-	return "/collections/list?" + v.Encode()
+	return collectionsURL(v.Encode())
 }
 
 // SortHref mirrors playlists.go's queryState.SortHref (toggle asc/desc on
-// the active column, default to asc on a newly-clicked one), filter-
-// preserving and pointed at the fragment endpoint like With/Toggle above.
+// the active column, default to asc on a newly-clicked one), preserving
+// the other active filters.
 func (q collectionsQueryState) SortHref(key string) string {
 	dir := "asc"
 	if url.Values(q).Get("sort") == key && url.Values(q).Get("dir") == "asc" {
 		dir = "desc"
 	}
-	v := url.Values{}
-	for k, vals := range q {
-		v[k] = append([]string(nil), vals...)
-	}
+	v := maps.Clone(url.Values(q))
 	v.Set("sort", key)
 	v.Set("dir", dir)
-	return "/collections/list?" + v.Encode()
+	return collectionsURL(v.Encode())
 }
 
-// SetBuilder and SetProvider clear each other (DESIGN.md §11.11's Builder
-// filter): a Smart/Manual/External List/Chart choice and a specific
+// SetBuilder and SetProvider clear each other (Builder filter): a Smart/Manual/External List/Chart choice and a specific
 // provider (TMDb/IMDb/TVDb/Letterboxd) are two different ways of narrowing
 // the same column, and combining them (e.g. Smart AND IMDb) could never
 // match a real row - clicking one always resets the other rather than
 // letting them silently AND together into a dead end.
 func (q collectionsQueryState) SetBuilder(val string) string {
-	v := url.Values{}
-	for k, vals := range q {
-		v[k] = append([]string(nil), vals...)
-	}
+	v := maps.Clone(url.Values(q))
 	v.Del("fProvider")
 	if val == "" {
 		v.Del("fBuilder")
 	} else {
 		v.Set("fBuilder", val)
 	}
-	return "/collections/list?" + v.Encode()
+	return collectionsURL(v.Encode())
 }
 
 func (q collectionsQueryState) SetProvider(val string) string {
-	v := url.Values{}
-	for k, vals := range q {
-		v[k] = append([]string(nil), vals...)
-	}
+	v := maps.Clone(url.Values(q))
 	v.Del("fBuilder")
 	if val == "" {
 		v.Del("fProvider")
 	} else {
 		v.Set("fProvider", val)
 	}
-	return "/collections/list?" + v.Encode()
+	return collectionsURL(v.Encode())
 }
 
 type collectionFilter struct {
@@ -433,8 +440,7 @@ func (f collectionFilter) Active() bool {
 		f.Missing != "" || f.Schedule != "" || f.NextRun != "" || f.LastRun != "" || f.AddedAfter != "" || f.AddedBefore != ""
 }
 
-func parseCollectionFilter(r *http.Request) collectionFilter {
-	q := r.URL.Query()
+func parseCollectionFilter(q url.Values) collectionFilter {
 	return collectionFilter{
 		Search:      strings.TrimSpace(q.Get("q")),
 		Library:     q["fLibrary"],
@@ -540,7 +546,7 @@ func filterCollectionViews(views []CollectionView, f collectionFilter) []Collect
 	return out
 }
 
-// sortCollectionViews applies the table's column sort (DESIGN.md §11.11),
+// sortCollectionViews applies the table's column sort,
 // mirroring playlists.go's sortRows: server-side, one render per request,
 // rather than client-side table state. An unmanaged row has no local
 // schedule/timestamps (all zero), so it naturally sorts to whichever end
@@ -575,7 +581,7 @@ func sortCollectionViews(views []CollectionView, sortKey, dir string) {
 }
 
 // unmanagedCollectionViews sweeps every server the user owns for real Plex
-// collections with no matching Playlist Lab row (DESIGN.md §11.11) - these
+// collections with no matching Playlist Lab row - these
 // render read-only (no edit/refresh/schedule, since there's no local
 // definition to act on), just a "Remove from Plex" delete. Also returns
 // the owned-server list so renderList's MultiServer flag reflects every
@@ -583,7 +589,7 @@ func sortCollectionViews(views []CollectionView, sortKey, dir string) {
 // happens to already reference. Best-effort: an unreachable server is
 // skipped rather than failing the whole list, same tolerance newForm's
 // library picker already has.
-func (h *CollectionsHandler) unmanagedCollectionViews(user *db.User, dbRowsByPlexID map[string]bool) ([]CollectionView, []db.UserServer) {
+func (h *CollectionsHandler) unmanagedCollectionViews(user *db.User, dbRowsByPlexID map[string]bool, libsByServer map[int64][]plex.Library) ([]CollectionView, []db.UserServer) {
 	servers, err := db.GetUserServers(h.DB, user.ID)
 	if err != nil {
 		return nil, nil
@@ -595,10 +601,13 @@ func (h *CollectionsHandler) unmanagedCollectionViews(user *db.User, dbRowsByPle
 			continue
 		}
 		owned = append(owned, server)
-		client := h.client(user, &server)
-		libs, err := client.GetLibraries()
-		if err != nil {
-			continue
+		client := plexClient(h.PlexAuth.ClientID, user, &server)
+		libs, ok := libsByServer[server.ID]
+		if !ok {
+			libs, err = client.GetLibraries()
+			if err != nil {
+				continue
+			}
 		}
 		for _, lib := range libs {
 			plexColls, err := client.GetCollections(lib.ID)
@@ -633,15 +642,26 @@ func unmanagedCollectionView(server db.UserServer, lib plex.Library, pc plex.Col
 }
 
 func (h *CollectionsHandler) list(w http.ResponseWriter, r *http.Request) {
-	h.Tmpl.RenderPage(w, r, "collections", nil)
+	w.Header().Add("Vary", "HX-Request, HX-Target")
+	target := r.Header.Get("HX-Target")
+	if IsModalRequest(r) && (target == "div#collections-list" || target == "collections-list") {
+		h.renderList(w, r)
+		return
+	}
+	h.Tmpl.RenderPage(w, r, "collections", map[string]any{"CollectionsListURL": collectionsURL(r.URL.RawQuery)})
 }
 
 func (h *CollectionsHandler) listFragment(w http.ResponseWriter, r *http.Request) {
+	w.Header().Add("Vary", "HX-Request")
+	if !IsModalRequest(r) {
+		http.Redirect(w, r, collectionsURL(r.URL.RawQuery), http.StatusFound)
+		return
+	}
 	h.renderList(w, r)
 }
 
 // serverLibraryGroup is one <optgroup> of a server's libraries in the
-// "new collection" library picker (DESIGN.md §11.11) - a user with several
+// "new collection" library picker - a user with several
 // linked servers (e.g. one for movies/TV, one for music) picks a library
 // from any of them, grouped by server so it's clear which is which.
 type serverLibraryGroup struct {
@@ -698,7 +718,7 @@ func (h *CollectionsHandler) newForm(w http.ResponseWriter, r *http.Request) {
 		if !server.IsOwner {
 			continue
 		}
-		libs, err := h.client(user, &server).GetLibraries()
+		libs, err := plexClient(h.PlexAuth.ClientID, user, &server).GetLibraries()
 		if err != nil {
 			// Unreachable server - skip it rather than failing the whole
 			// form; the other server(s) may still be usable.
@@ -711,7 +731,7 @@ func (h *CollectionsHandler) newForm(w http.ResponseWriter, r *http.Request) {
 			// First matching library wins - good enough default for the
 			// common case of one movie/one show library; the picker is
 			// still a plain <select> a user can just change if they have
-			// several and want a different one (DESIGN.md §11.11).
+			// several and want a different one.
 			if recommended == "" && wantType != "" && l.Type == wantType {
 				recommended = value
 			}
@@ -765,7 +785,7 @@ func (h *CollectionsHandler) presetYearsForm(w http.ResponseWriter, r *http.Requ
 		if !server.IsOwner {
 			continue
 		}
-		libs, err := h.client(user, &server).GetLibraries()
+		libs, err := plexClient(h.PlexAuth.ClientID, user, &server).GetLibraries()
 		if err != nil {
 			continue
 		}
@@ -810,8 +830,8 @@ func (h *CollectionsHandler) createPresetYears(w http.ResponseWriter, r *http.Re
 		http.Error(w, "A library is required", http.StatusBadRequest)
 		return
 	}
-	server, err := db.GetUserServerByID(h.DB, lib.ServerID)
-	if err != nil || server == nil || server.UserID != user.ID || !server.IsOwner {
+	server := ownedServer(h.DB, user, lib.ServerID)
+	if server == nil {
 		http.Error(w, "Invalid server", http.StatusBadRequest)
 		return
 	}
@@ -993,8 +1013,8 @@ func (h *CollectionsHandler) create(w http.ResponseWriter, r *http.Request) {
 	// belongs to this user and is actually owned by them (same principle
 	// ownedCollection already applies to reads), rather than assuming the
 	// <select>'s value is honest.
-	server, err := db.GetUserServerByID(h.DB, lib.ServerID)
-	if err != nil || server == nil || server.UserID != user.ID || !server.IsOwner {
+	server := ownedServer(h.DB, user, lib.ServerID)
+	if server == nil {
 		http.Error(w, "Invalid server", http.StatusBadRequest)
 		return
 	}
@@ -1022,7 +1042,7 @@ func (h *CollectionsHandler) create(w http.ResponseWriter, r *http.Request) {
 		// existing in the target library, regardless of who created it,
 		// is treated as that same duplicate and blocked rather than
 		// silently creating a second one with an identical selection.
-		if dup, err := h.client(user, server).GetCollections(lib.ID); err == nil {
+		if dup, err := plexClient(h.PlexAuth.ClientID, user, server).GetCollections(lib.ID); err == nil {
 			for _, existing := range dup {
 				if strings.EqualFold(existing.Title, name) {
 					http.Error(w, "A collection named \""+name+"\" already exists in this library - rename it or remove the existing one first to avoid duplicate smart collections.", http.StatusConflict)
@@ -1086,7 +1106,7 @@ func (h *CollectionsHandler) edit(w http.ResponseWriter, r *http.Request) {
 
 	var manualItems []trackRow
 	if coll.BuilderType == "manual" && len(coll.ParsedManualItems()) > 0 {
-		client := h.client(user, server)
+		client := plexClient(h.PlexAuth.ClientID, user, server)
 		for _, key := range coll.ParsedManualItems() {
 			t, err := client.GetTrackDetails(key)
 			if err != nil || t == nil {
@@ -1096,8 +1116,9 @@ func (h *CollectionsHandler) edit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	sched, _ := db.GetScheduleByCollectionID(h.DB, coll.ID)
 	h.Tmpl.RenderPartial(w, "partials/collection_form.html", map[string]any{
-		"Collection":  h.buildView(*coll, server.ServerName, names, 0, nil),
+		"Collection":  h.buildView(*coll, server.ServerName, names, 0, nil, sched),
 		"ManualItems": manualItems,
 	})
 }
@@ -1134,7 +1155,7 @@ func (h *CollectionsHandler) update(w http.ResponseWriter, r *http.Request) {
 		sortTitle := strings.TrimSpace(r.FormValue("sortTitle"))
 		update.SortTitle = &sortTitle
 	}
-	if coll.BuilderType == "smart" && r.Form.Has("ruleField") {
+	if coll.BuilderType == "smart" && (r.Form.Has("ruleField") || r.Form.Has("rulesSubmitted")) {
 		rules := parseRuleRows(r)
 		if len(rules) == 0 {
 			http.Error(w, "At least one rule is required for a smart collection", http.StatusBadRequest)
@@ -1175,7 +1196,7 @@ func (h *CollectionsHandler) delete(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.FormValue("deleteInPlex") == "true" && coll.PlexCollectionID.Valid {
 		if server, err := db.GetUserServerByID(h.DB, coll.ServerID); err == nil && server != nil {
-			if err := h.client(user, server).DeleteCollection(coll.PlexCollectionID.String); err != nil {
+			if err := plexClient(h.PlexAuth.ClientID, user, server).DeleteCollection(coll.PlexCollectionID.String); err != nil {
 				slog.Error("failed to delete collection from Plex", "error", err, "collectionId", id)
 			}
 		}
@@ -1210,8 +1231,8 @@ func (h *CollectionsHandler) run(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	jobID, _ := h.Queue.Enqueue(user.ID, "Refreshing "+coll.Name, notifications.TypeSchedule, func(notificationID string) error {
-		client := h.client(user, server)
+	_, _ = h.Queue.Enqueue(user.ID, "Refreshing "+coll.Name, notifications.TypeSchedule, func(notificationID string) error {
+		client := plexClient(h.PlexAuth.ClientID, user, server)
 		_, _, err := scheduler.RefreshCollection(h.DB, client, coll, server)
 		status, detail := notifications.StatusSuccess, "Refreshed"
 		if err != nil {
@@ -1222,10 +1243,7 @@ func (h *CollectionsHandler) run(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 
-	h.Tmpl.RenderPartial(w, "partials/notifications.html", map[string]any{
-		"Notifications": h.Notifications.List(user.ID),
-		"JobID":         jobID,
-	})
+	renderNotifications(w, h.Tmpl, h.Notifications, user.ID, http.StatusOK)
 }
 
 // bulkDelete mirrors playlists.go's bulkDelete: delete every selected
@@ -1257,8 +1275,8 @@ func (h *CollectionsHandler) bulkDelete(w http.ResponseWriter, r *http.Request) 
 	// that applies to them is straight off the Plex server, same as their
 	// single-row "Delete from Plex" action (deleteUnmanaged, below). Clients
 	// are cached per server since a bulk Plex cleanup can easily select
-	// dozens/hundreds of rows on the same server (DESIGN.md §11.11 measured
-	// a real 921-collection account).
+	// dozens/hundreds of rows on the same server (a real account had 921
+	// collections).
 	clients := map[int64]*plex.Client{}
 	for _, raw := range r.Form["unmanaged"] {
 		serverIDStr, plexID, ok := strings.Cut(raw, "|")
@@ -1271,12 +1289,12 @@ func (h *CollectionsHandler) bulkDelete(w http.ResponseWriter, r *http.Request) 
 		}
 		client, ok := clients[serverID]
 		if !ok {
-			server, err := db.GetUserServerByID(h.DB, serverID)
-			if err != nil || server == nil || server.UserID != user.ID || !server.IsOwner {
+			server := ownedServer(h.DB, user, serverID)
+			if server == nil {
 				clients[serverID] = nil
 				continue
 			}
-			client = h.client(user, server)
+			client = plexClient(h.PlexAuth.ClientID, user, server)
 			clients[serverID] = client
 		}
 		if client == nil {
@@ -1299,6 +1317,11 @@ func (h *CollectionsHandler) bulkDelete(w http.ResponseWriter, r *http.Request) 
 func (h *CollectionsHandler) bulkRun(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	_ = r.ParseForm()
+	// Cached per server, same reasoning as bulkDelete above: a bulk refresh
+	// can easily select dozens/hundreds of collections on the same server,
+	// which used to mean one GetUserServerByID round trip per collection
+	// instead of per distinct server.
+	servers := map[int64]*db.UserServer{}
 	for _, raw := range r.Form["id"] {
 		id, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil {
@@ -1308,12 +1331,16 @@ func (h *CollectionsHandler) bulkRun(w http.ResponseWriter, r *http.Request) {
 		if err != nil || coll == nil {
 			continue
 		}
-		server, err := db.GetUserServerByID(h.DB, coll.ServerID)
-		if err != nil || server == nil {
+		server, ok := servers[coll.ServerID]
+		if !ok {
+			server, _ = db.GetUserServerByID(h.DB, coll.ServerID)
+			servers[coll.ServerID] = server
+		}
+		if server == nil {
 			continue
 		}
 		h.Queue.Enqueue(user.ID, "Refreshing "+coll.Name, notifications.TypeSchedule, func(notificationID string) error {
-			client := h.client(user, server)
+			client := plexClient(h.PlexAuth.ClientID, user, server)
 			_, _, err := scheduler.RefreshCollection(h.DB, client, coll, server)
 			status, detail := notifications.StatusSuccess, "Refreshed"
 			if err != nil {
@@ -1324,9 +1351,7 @@ func (h *CollectionsHandler) bulkRun(w http.ResponseWriter, r *http.Request) {
 			return err
 		})
 	}
-	h.Tmpl.RenderPartial(w, "partials/notifications.html", map[string]any{
-		"Notifications": h.Notifications.List(user.ID),
-	})
+	renderNotifications(w, h.Tmpl, h.Notifications, user.ID, http.StatusOK)
 }
 
 // setPoster sets a Collection's Plex-side poster from an image URL -
@@ -1359,7 +1384,7 @@ func (h *CollectionsHandler) setPoster(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	errMsg := ""
-	if err := h.client(user, server).UploadPlaylistPoster(coll.PlexCollectionID.String, imageURL); err != nil {
+	if err := plexClient(h.PlexAuth.ClientID, user, server).UploadPlaylistPoster(coll.PlexCollectionID.String, imageURL); err != nil {
 		slog.Error("failed to set collection poster", "error", err, "collectionId", id)
 		errMsg = err.Error()
 		h.Notifications.Add(user.ID, notifications.TypeAction, "Set collection poster", errMsg, notifications.StatusError, nil)
@@ -1385,7 +1410,7 @@ func (h *CollectionsHandler) searchItems(w http.ResponseWriter, r *http.Request)
 	if query != "" {
 		server, err := db.GetUserServerByID(h.DB, coll.ServerID)
 		if err == nil && server != nil {
-			items, err := h.client(user, server).SearchLibraryItemsByQuery(coll.LibrarySectionID, itemTypeForLibraryType(coll.LibraryType), query, 20)
+			items, err := plexClient(h.PlexAuth.ClientID, user, server).SearchLibraryItemsByQuery(coll.LibrarySectionID, itemTypeForLibraryType(coll.LibraryType), query, 20)
 			if err == nil {
 				rows := make([]trackRow, len(items))
 				for i, t := range items {
@@ -1487,7 +1512,7 @@ func (h *CollectionsHandler) renderManualItems(w http.ResponseWriter, user *db.U
 	server, err := db.GetUserServerByID(h.DB, coll.ServerID)
 	var rows []trackRow
 	if err == nil && server != nil {
-		client := h.client(user, server)
+		client := plexClient(h.PlexAuth.ClientID, user, server)
 		for _, key := range coll.ParsedManualItems() {
 			t, err := client.GetTrackDetails(key)
 			if err != nil || t == nil {
@@ -1532,7 +1557,7 @@ func externalItemLink(guidKey, mediaType string) (provider, link string) {
 }
 
 // missingListForCollection backs the Collections table's inline "Missing"
-// expando row (DESIGN.md §11.11) - same GET-on-expand, lazy-loaded,
+// expando row - same GET-on-expand, lazy-loaded,
 // scoped-to-one-row pattern as home.html's Missing Tracks column
 // (GET /missing/list?playlistId=), integrated directly into the main table
 // rather than as a separate page section.
@@ -1561,14 +1586,13 @@ func toCollectionItemRows(items []plex.Track) []collectionItemRow {
 }
 
 // itemsPreview backs the Collections table's row-click expando (mirrors
-// home.html's Playlists row-click track preview, DESIGN.md §11.1) - a
+// home.html's Playlists row-click track preview) - a
 // live GET /library/collections/{ratingKey}/items call against Plex, not
 // anything cached locally, so it always reflects what's actually in the
 // collection right now rather than this app's last-refreshed idea of it.
 // Only meaningful for a managed row that's been refreshed at least once
 // (PlexCollectionID set) - an unmanaged row's own item list isn't wired
-// up here (DESIGN.md §11.11 scopes its click/edit/refresh actions the
-// same way).
+// up here (unmanaged rows get no click/edit/refresh actions either).
 func (h *CollectionsHandler) itemsPreview(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
@@ -1586,7 +1610,7 @@ func (h *CollectionsHandler) itemsPreview(w http.ResponseWriter, r *http.Request
 		h.Tmpl.RenderPartial(w, "partials/collection_items_preview.html", map[string]any{"Error": true})
 		return
 	}
-	items, err := h.client(user, server).GetCollectionItems(coll.PlexCollectionID.String)
+	items, err := plexClient(h.PlexAuth.ClientID, user, server).GetCollectionItems(coll.PlexCollectionID.String)
 	if err != nil {
 		slog.Error("failed to fetch collection items for preview", "error", err, "collectionId", id)
 		h.Tmpl.RenderPartial(w, "partials/collection_items_preview.html", map[string]any{"Error": true})
@@ -1675,7 +1699,11 @@ func (h *CollectionsHandler) bulkRemoveMissingItems(w http.ResponseWriter, r *ht
 		owned[it.ID] = true
 	}
 	failed := 0
-	for _, raw := range r.Form["id"] {
+	ids := r.Form["missingId"]
+	if len(ids) == 0 {
+		ids = r.Form["id"]
+	}
+	for _, raw := range ids {
 		id, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || !owned[id] {
 			continue
@@ -1694,7 +1722,7 @@ func (h *CollectionsHandler) bulkRemoveMissingItems(w http.ResponseWriter, r *ht
 }
 
 // deleteUnmanaged removes a real Plex collection this app never created a
-// row for (DESIGN.md §11.11) - identified by serverId+plexId (a Plex
+// row for - identified by serverId+plexId (a Plex
 // ratingKey) rather than a Playlist Lab collection id, since there's no DB
 // row to look one up from. Verifies the server belongs to and is owned by
 // the current user before touching anything, same principle
@@ -1707,12 +1735,12 @@ func (h *CollectionsHandler) deleteUnmanaged(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "invalid request", http.StatusBadRequest)
 		return
 	}
-	server, err := db.GetUserServerByID(h.DB, serverID)
-	if err != nil || server == nil || server.UserID != user.ID || !server.IsOwner {
+	server := ownedServer(h.DB, user, serverID)
+	if server == nil {
 		http.Error(w, "Invalid server", http.StatusBadRequest)
 		return
 	}
-	if err := h.client(user, server).DeleteCollection(plexID); err != nil {
+	if err := plexClient(h.PlexAuth.ClientID, user, server).DeleteCollection(plexID); err != nil {
 		slog.Error("failed to delete unmanaged collection from Plex", "error", err, "serverId", serverID, "plexId", plexID)
 		h.Notifications.Add(user.ID, notifications.TypeAction, "Delete collection from Plex", err.Error(), notifications.StatusError, nil)
 		http.Error(w, "Failed to delete collection", http.StatusBadGateway)

@@ -97,3 +97,24 @@ func TestBulkDelete_UnmanagedRow_RejectsUnownedServer(t *testing.T) {
 		t.Fatalf("attacker's request reached Plex: %v", deletedPaths)
 	}
 }
+
+func TestOwnedServer_RejectsForeignOrSharedServer(t *testing.T) {
+	sqlDB := newTestDB(t)
+	user := newTestUser(t, sqlDB)
+	other, err := db.CreateUser(sqlDB, "plex-owned-other", "other", "tok", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owned, _ := db.AddUserServer(sqlDB, user.ID, "Mine", "c1", "http://a", "1", "Music", "", true)
+	shared, _ := db.AddUserServer(sqlDB, user.ID, "Shared", "c2", "http://b", "1", "Music", "", false)
+	foreign, _ := db.AddUserServer(sqlDB, other.ID, "Theirs", "c3", "http://c", "1", "Music", "", true)
+
+	if s := ownedServer(sqlDB, user, owned.ID); s == nil || s.ID != owned.ID {
+		t.Fatalf("owned server rejected: %+v", s)
+	}
+	for name, id := range map[string]int64{"shared": shared.ID, "foreign": foreign.ID, "missing": 9999} {
+		if s := ownedServer(sqlDB, user, id); s != nil {
+			t.Errorf("%s server accepted: %+v", name, s)
+		}
+	}
+}

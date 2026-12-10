@@ -8,7 +8,7 @@ func TestPlaylistShareAndIsolation(t *testing.T) {
 	recipient, _ := CreateUser(sqlDB, "plex2", "recipient", "tok2", "")
 	other, _ := CreateUser(sqlDB, "plex3", "other", "tok3", "")
 
-	pl, _ := CreatePlaylistRow(sqlDB, owner.ID, "pl1", "Shared Playlist", "spotify", "")
+	pl, _ := CreatePlaylistRowForServer(sqlDB, owner.ID, "", "pl1", "Shared Playlist", "spotify", "")
 
 	if err := RecordPlaylistShare(sqlDB, pl.ID, owner.ID, recipient.ID, "pl1", "Shared Playlist"); err != nil {
 		t.Fatalf("RecordPlaylistShare: %v", err)

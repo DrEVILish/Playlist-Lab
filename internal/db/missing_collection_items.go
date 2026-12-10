@@ -25,8 +25,8 @@ func dedupeMissingCollectionItems(items []NewMissingCollectionItem) []NewMissing
 }
 
 // MissingCollectionItem mirrors missing_tracks.go's MissingTrack, scoped to
-// an external-list-sourced Collection instead of an imported playlist
-// (DESIGN.md §11.11): one list/chart entry that didn't match anything in
+// an external-list-sourced Collection instead of an imported playlist:
+// one list/chart entry that didn't match anything in
 // the target Plex library on the collection's last refresh. GuidKey is the
 // provider-prefixed id (e.g. "tmdb://11974", "imdb://tt0096734") - see
 // internal/services/medialist.

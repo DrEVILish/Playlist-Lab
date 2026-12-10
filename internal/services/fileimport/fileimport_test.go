@@ -1,6 +1,9 @@
 package fileimport
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParse(t *testing.T) {
 	cases := []struct {
@@ -120,5 +123,33 @@ func TestIsAllowedExtension(t *testing.T) {
 		if IsAllowedExtension(bad) {
 			t.Errorf("expected %q to be rejected", bad)
 		}
+	}
+}
+
+func TestParseM3U_PathAndExtensionHygiene(t *testing.T) {
+	content := strings.Join([]string{
+		"#EXTM3U",
+		"file:///etc/passwd",
+		"ftp://example.com/artist - song.mp3",
+		"cover.jpg",
+		"../../secret/notes.txt",
+		"notes without extension",
+		"Radiohead - Creep.flac",
+		"#EXTINF:210,Queen - Don't Stop Me Now",
+		"https://stream.example.com/live/track",
+	}, "\n")
+
+	res, err := Parse(content, "hygiene.m3u")
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(res.Tracks) != 2 {
+		t.Fatalf("got %d tracks (%+v), want 2 valid tracks only", len(res.Tracks), res.Tracks)
+	}
+	if res.Tracks[0].Artist != "Radiohead" || res.Tracks[0].Title != "Creep" {
+		t.Fatalf("track[0] = %+v, want Radiohead - Creep", res.Tracks[0])
+	}
+	if res.Tracks[1].Artist != "Queen" || res.Tracks[1].Title != "Don't Stop Me Now" {
+		t.Fatalf("track[1] = %+v, want Queen - Don't Stop Me Now", res.Tracks[1])
 	}
 }

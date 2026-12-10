@@ -1,19 +1,18 @@
-// Package plex ports services/plex.ts's PlexClient/PlexService to Go: HTTP
-// access to a user's Plex Media Server for library, playlist, and track
-// operations. Only the subset used by Phase 1 (playlist CRUD) is ported so
-// far - the original file also covers search, history, sonic similarity,
-// sharing, etc., which land in later phases alongside the routes that use
-// them.
+// Package plex is HTTP access to a user's Plex Media Server for library,
+// playlist, and track operations.
 package plex
 
 import (
 	"bytes"
-	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -37,9 +36,8 @@ func (e *UnreachableError) Error() string { return e.Message }
 // ResolveToken picks the right token to authenticate directly against a
 // user's selected Plex Media Server: servers a user owns accept their
 // plex.tv account token, but servers merely shared with them require the
-// server-specific access token from /api/resources instead - see plex.ts's
-// resolvePlexToken for the full rationale (using the wrong one sends
-// shared-server users into an unbreakable re-login loop).
+// server-specific access token from /api/resources instead (using the
+// wrong one sends shared-server users into an unbreakable re-login loop).
 func ResolveToken(userToken string, serverAccessToken string) string {
 	if serverAccessToken != "" {
 		return serverAccessToken
@@ -95,6 +93,41 @@ func (t Track) FilePath() string {
 	return t.Media[0].Part[0].File
 }
 
+// MusicBrainzRecordingID extracts the MusicBrainz Recording UUID if Plex
+// attached an mbid:// GUID to this track.
+func (t Track) MusicBrainzRecordingID() string {
+	extract := func(raw string) string {
+		const prefix = "mbid://"
+		if !strings.HasPrefix(strings.ToLower(raw), prefix) {
+			return ""
+		}
+		rest := raw[len(prefix):]
+		if idx := strings.IndexAny(rest, "?#/"); idx != -1 {
+			rest = rest[:idx]
+		}
+		return strings.TrimSpace(rest)
+	}
+	if id := extract(t.PrimaryGuid); id != "" {
+		return id
+	}
+	for _, g := range t.Guid {
+		if id := extract(g.ID); id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
+// IsLossless reports whether the track's primary audio codec is lossless.
+func (t Track) IsLossless() bool {
+	switch strings.ToLower(t.Codec()) {
+	case "flac", "alac", "wav", "aiff", "pcm", "dsd", "ape", "wv":
+		return true
+	default:
+		return false
+	}
+}
+
 type Track struct {
 	RatingKey string `json:"ratingKey"`
 	// Plex returns this as a JSON number for a real playlist item, and omits
@@ -117,8 +150,7 @@ type Track struct {
 
 	// Fields used by the discovery/mix-seeding queries (getRecentTracks,
 	// getStalePlayedTracks, getTracksWithAdvancedFilters, etc. - see
-	// discovery.go) - not needed by the plain playlist CRUD paths above,
-	// which is why they weren't on this struct originally.
+	// discovery.go) - not needed by the plain playlist CRUD paths above.
 	LastViewedAt  int64          `json:"lastViewedAt"`
 	ViewCount     int            `json:"viewCount"`
 	SkipCount     int            `json:"skipCount"`
@@ -135,7 +167,7 @@ type Track struct {
 	MusicAnalysis *MusicAnalysis `json:"musicAnalysis,omitempty"`
 
 	// Movie/show fields, added for library-wide Collection filtering
-	// (librarysearch.go, DESIGN.md §11.11) - unused by the track-only paths
+	// (librarysearch.go) - unused by the track-only paths
 	// above, same as the discovery.go block below it.
 	Studio        string `json:"studio"` // movie studio, or show network (Plex has no separate network field)
 	ContentRating string `json:"contentRating"`
@@ -159,7 +191,7 @@ type Track struct {
 	// includeGuids=1 (see GetLibraryItemsWithGuids). Confirmed live that
 	// Plex's own guid= search filter only matches its internal
 	// plex://... guid, not these external ids, so Collections' external-
-	// list builder (DESIGN.md §11.11) matches against this field
+	// list builder matches against this field
 	// client-side instead.
 	Guid []ExternalGuid `json:"Guid,omitempty"`
 }
@@ -231,12 +263,11 @@ type Client struct {
 	Product   string
 	http      *http.Client
 
-	// Per-instance search caches, matching plex.ts's design: a PlexClient is
+	// Per-instance search caches: a PlexClient is
 	// constructed once per matching run (see matching.go) and reused across
 	// every track in that run, so an artist looked up for one track is
 	// already warm for the next track by the same artist. Not shared across
-	// requests/instances - a fresh matching run gets a fresh cache, same as
-	// the Node server.
+	// requests/instances - a fresh matching run gets a fresh cache.
 	cacheMu           sync.Mutex
 	searchCache       map[string]cacheEntry[[]Track]
 	artistLookupCache map[string]cacheEntry[[]Track]
@@ -256,8 +287,8 @@ type Client struct {
 // for browsers that could reach the Plex server themselves; it is gone
 // rather than deprecated so nothing reintroduces it.
 func (c *Client) FetchMedia(path string) (io.ReadCloser, string, error) {
-	if path == "" {
-		return nil, "", fmt.Errorf("empty media path")
+	if !IsImagePath(path) {
+		return nil, "", fmt.Errorf("invalid Plex image path")
 	}
 	req, err := http.NewRequest(http.MethodGet, c.ServerURL+path, nil)
 	if err != nil {
@@ -285,24 +316,47 @@ const (
 	maxArtistCatalog = 3000
 )
 
+// plexTransport is shared by every Client so keep-alive connections to a
+// Plex server survive across the per-request/per-schedule NewClient calls.
+// http.DefaultTransport keeps only 2 idle connections per host, fewer than
+// limiter.Plex lets run at once, so most requests re-dialed (and re-did TLS).
+var plexTransport = func() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.MaxIdleConns = 64
+	t.MaxIdleConnsPerHost = 16
+	t.IdleConnTimeout = 90 * time.Second
+	return t
+}()
+
 func NewClient(serverURL, token, clientID, product string) *Client {
 	serverURL = strings.TrimSuffix(serverURL, "/")
-	transport := http.DefaultTransport
-	if strings.HasPrefix(serverURL, "https://") {
-		// Relaxed TLS for direct-IP/self-signed Plex connections, matching
-		// the Node client's httpsAgent({ rejectUnauthorized: false }).
-		transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}} //nolint:gosec
-	}
 	return &Client{
-		ServerURL:         serverURL,
-		Token:             token,
-		ClientID:          clientID,
-		Product:           product,
-		http:              &http.Client{Timeout: 60 * time.Second, Transport: transport},
+		ServerURL: serverURL,
+		Token:     token,
+		ClientID:  clientID,
+		Product:   product,
+		http: &http.Client{Transport: plexTransport, Timeout: 60 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			origin := via[0].URL
+			if len(via) >= 10 || req.URL.Scheme != origin.Scheme || !strings.EqualFold(req.URL.Host, origin.Host) {
+				return fmt.Errorf("Plex redirect leaves the configured server or exceeds the redirect limit")
+			}
+			return nil
+		}},
 		searchCache:       map[string]cacheEntry[[]Track]{},
 		artistLookupCache: map[string]cacheEntry[[]Track]{},
 		artistTracksCache: map[string]cacheEntry[[]Track]{},
 	}
+}
+
+// connRetryDelay is how long do() waits before its one retry of a read.
+var connRetryDelay = 2 * time.Second
+
+func retryableConnError(req *http.Request, err error) bool {
+	if req.Method != http.MethodGet || req.Context().Err() != nil {
+		return false
+	}
+	var netErr net.Error
+	return !(errors.As(err, &netErr) && netErr.Timeout())
 }
 
 func (c *Client) do(req *http.Request) (*http.Response, error) {
@@ -311,9 +365,6 @@ func (c *Client) do(req *http.Request) (*http.Response, error) {
 	req.Header.Set("X-Plex-Product", c.Product)
 	req.Header.Set("X-Plex-Client-Identifier", c.ClientID)
 	req.Header.Set("X-Plex-Platform", "Node.js")
-	if req.Header.Get("X-Plex-Container-Size") == "" {
-		req.Header.Set("X-Plex-Container-Size", "50")
-	}
 
 	if down, msg := checkUnreachable(c.ServerURL); down {
 		return nil, &UnreachableError{Message: msg}
@@ -323,7 +374,16 @@ func (c *Client) do(req *http.Request) (*http.Response, error) {
 	defer limiter.Plex.Release()
 
 	resp, err := c.http.Do(req)
+	if err != nil && retryableConnError(req, err) {
+		// A refused/reset connection (Plex restarting, a network blip) used
+		// to fail a whole scheduled refresh on its first request. Reads are
+		// safe to repeat; timeouts aren't retried since they already cost
+		// the full client timeout.
+		time.Sleep(connRetryDelay)
+		resp, err = c.http.Do(req)
+	}
 	if err != nil {
+		slog.Warn("Plex request failed", "server", c.ServerURL, "path", req.URL.Path, "error", err)
 		markConnectionFailure(c.ServerURL, err)
 		return nil, fmt.Errorf("Plex server is unreachable")
 	}
@@ -333,6 +393,12 @@ func (c *Client) do(req *http.Request) (*http.Response, error) {
 	}
 	clearUnreachable(c.ServerURL)
 	return resp, nil
+}
+
+type readStatusError int
+
+func (err readStatusError) Error() string {
+	return fmt.Sprintf("Plex request failed: status %d", int(err))
 }
 
 func (c *Client) get(path string) (*mediaContainer, error) {
@@ -349,7 +415,7 @@ func (c *Client) get(path string) (*mediaContainer, error) {
 		return nil, fmt.Errorf("not found")
 	}
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("Plex request failed: status %d", resp.StatusCode)
+		return nil, readStatusError(resp.StatusCode)
 	}
 	var mc mediaContainer
 	if err := json.NewDecoder(resp.Body).Decode(&mc); err != nil {
@@ -359,10 +425,7 @@ func (c *Client) get(path string) (*mediaContainer, error) {
 }
 
 // getWithHeaders is get() plus caller-supplied header overrides (e.g.
-// X-Plex-Container-Size, which do() defaults to 50 - a header, not a query
-// param, wins over a param of the same name, so this is the only way to ask
-// for more than 50 results). do() only fills in a header if the request
-// doesn't already have one, so setting it here first makes it stick.
+// X-Plex-Container-Size / X-Plex-Container-Start for paged endpoints).
 func (c *Client) getWithHeaders(path string, headers map[string]string) (*mediaContainer, error) {
 	req, err := http.NewRequest(http.MethodGet, c.ServerURL+path, nil)
 	if err != nil {
@@ -377,7 +440,7 @@ func (c *Client) getWithHeaders(path string, headers map[string]string) (*mediaC
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("Plex request failed: status %d", resp.StatusCode)
+		return nil, readStatusError(resp.StatusCode)
 	}
 	var mc mediaContainer
 	if err := json.NewDecoder(resp.Body).Decode(&mc); err != nil {
@@ -460,6 +523,9 @@ func (c *Client) CreatePlaylist(name, libraryURI string, trackURIs []string) (*P
 	}
 	if len(trackURIs) > 0 {
 		if err := c.AddToPlaylist(playlists[0].RatingKey, trackURIs); err != nil {
+			if cleanupErr := c.DeletePlaylist(playlists[0].RatingKey); cleanupErr != nil {
+				return nil, errors.Join(err, fmt.Errorf("could not remove incomplete playlist: %w", cleanupErr))
+			}
 			return nil, err
 		}
 	}
@@ -467,17 +533,44 @@ func (c *Client) CreatePlaylist(name, libraryURI string, trackURIs []string) (*P
 }
 
 func (c *Client) GetPlaylistTracks(playlistID string) ([]Track, error) {
-	mc, err := c.get("/playlists/" + url.PathEscape(playlistID) + "/items")
-	if err != nil {
-		return nil, err
-	}
-	tracks := make([]Track, 0, len(mc.MediaContainer.Metadata))
-	for _, raw := range mc.MediaContainer.Metadata {
-		var t Track
-		if err := json.Unmarshal(raw, &t); err != nil {
-			return nil, err
+	return c.getTrackPages("/playlists/" + url.PathEscape(playlistID) + "/items")
+}
+
+func (c *Client) forEachTrackPage(path string, fn func([]Track) (bool, error)) error {
+	seen := 0
+	for {
+		mc, err := c.getWithHeaders(path, map[string]string{
+			"X-Plex-Container-Start": strconv.Itoa(seen),
+			"X-Plex-Container-Size":  "1000",
+		})
+		if err != nil {
+			return err
 		}
-		tracks = append(tracks, t)
+		page, err := DecodeTracks(mc.MediaContainer.Metadata)
+		if err != nil {
+			return err
+		}
+		seen += len(page)
+		cont, err := fn(page)
+		if err != nil {
+			return err
+		}
+		if !cont || seen >= mc.MediaContainer.TotalSize {
+			return nil
+		}
+		if len(page) == 0 {
+			return fmt.Errorf("Plex returned an incomplete list")
+		}
+	}
+}
+
+func (c *Client) getTrackPages(path string) ([]Track, error) {
+	var tracks []Track
+	if err := c.forEachTrackPage(path, func(page []Track) (bool, error) {
+		tracks = append(tracks, page...)
+		return true, nil
+	}); err != nil {
+		return nil, err
 	}
 	return tracks, nil
 }
@@ -549,7 +642,7 @@ func (c *Client) RemoveFromPlaylist(playlistID, playlistItemID string) error {
 // reassigns the remaining items' playlistItemID after each removal, so a
 // 404 partway through almost always just means Plex already shifted that
 // item out from under the ID collected up front - skipped rather than
-// treated as a real failure, matching plex.ts's removeMultipleFromPlaylist.
+// treated as a real failure.
 func (c *Client) RemoveMultipleFromPlaylist(playlistID string, playlistItemIDs []string) error {
 	for _, id := range playlistItemIDs {
 		if err := c.RemoveFromPlaylist(playlistID, id); err != nil {
@@ -571,34 +664,6 @@ func (c *Client) MovePlaylistItem(playlistID, playlistItemID, afterItemID string
 func (c *Client) DeletePlaylist(playlistID string) error {
 	_, _, err := c.mutate(http.MethodDelete, "/playlists/"+url.PathEscape(playlistID))
 	return err
-}
-
-// UploadPlaylistPoster downloads imageURL and uploads it as a playlist's
-// poster, ports plex.ts's uploadPlaylistPoster. Non-fatal by convention -
-// callers log and continue on error, the playlist still works without one.
-func (c *Client) UploadPlaylistPoster(playlistID, imageURL string) error {
-	imgReq, err := http.NewRequest(http.MethodGet, imageURL, nil)
-	if err != nil {
-		return err
-	}
-	imgReq.Header.Set("User-Agent", "Playlist Lab/1.0")
-	imgResp, err := c.http.Do(imgReq)
-	if err != nil {
-		return err
-	}
-	defer imgResp.Body.Close()
-	if imgResp.StatusCode >= 400 {
-		return fmt.Errorf("failed to download poster image: status %d", imgResp.StatusCode)
-	}
-	body, err := io.ReadAll(imgResp.Body)
-	if err != nil {
-		return err
-	}
-	contentType := imgResp.Header.Get("Content-Type")
-	if contentType == "" {
-		contentType = "image/jpeg"
-	}
-	return c.UploadPlaylistPosterBytes(playlistID, body, contentType)
 }
 
 // UploadPlaylistPosterBytes is UploadPlaylistPoster's shared upload half,

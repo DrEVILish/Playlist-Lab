@@ -1,4 +1,4 @@
-// Covers Settings > Sessions (DESIGN.md §11.4) end to end through the real
+// Covers Settings > Sessions end to end through the real
 // router/templates - GET /settings/sessions renders the current device,
 // and revoking a *different* session removes it while the authedRequest
 // helper's own session (used to issue every request in this test) survives.

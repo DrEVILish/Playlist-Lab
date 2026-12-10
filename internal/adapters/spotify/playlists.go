@@ -53,7 +53,7 @@ func getBearerJSON(ctx context.Context, rawURL, token string, out any) error {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := spotifyHTTPClient.Do(req)
 	if err != nil {
 		return err
 	}

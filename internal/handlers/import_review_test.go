@@ -91,10 +91,10 @@ func TestPreview_RendersReviewListFromMatchedAndUnmatched(t *testing.T) {
 	// fetch/match in a background goroutine (so the UI can poll live
 	// progress) - a session must exist right away for that poll to find,
 	// but the review list itself only appears once the goroutine finishes.
-	if h.Reviews.Count() != 1 {
-		t.Fatalf("want exactly one review session created, got %d", h.Reviews.Count())
-	}
 	sessionID := strings.SplitN(strings.SplitN(rec.Body.String(), "/import/preview/", 2)[1], "/status", 2)[0]
+	if _, ok := h.Reviews.Get(sessionID, user.ID); !ok {
+		t.Fatalf("want a review session created for %q", sessionID)
+	}
 
 	statusRouter := testRouter(sqlDB, http.MethodGet, "/import/preview/{sessionId}/status", h.previewStatus)
 	body := waitForReviewBody(t, func() string {
@@ -117,7 +117,7 @@ func waitForReviewBody(t *testing.T, fetch func() string) string {
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		body := fetch()
-		if !strings.Contains(body, "progress-title") {
+		if !strings.Contains(body, "data-import-progress") {
 			return body
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -300,5 +300,36 @@ func TestConfirmImport_OverwriteExistingDeletesOldPlaylist(t *testing.T) {
 	}
 	if createCount != 1 {
 		t.Errorf("created %d playlists, want 1", createCount)
+	}
+}
+
+func TestConfirmImport_OverwriteKeepsOriginalWhenCreationFails(t *testing.T) {
+	deleted := false
+	srv := newFakePlexServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/playlists" && r.Method == http.MethodGet:
+			w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"old-1","title":"My Mix","playlistType":"audio"}]}}`))
+		case r.URL.Path == "/playlists/old-1" && r.Method == http.MethodDelete:
+			deleted = true
+			w.WriteHeader(http.StatusOK)
+		case r.URL.Path == "/playlists" && r.Method == http.MethodPost:
+			w.WriteHeader(http.StatusBadGateway)
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	})
+	sqlDB := newTestDB(t)
+	user := newTestUser(t, sqlDB)
+	seedUserServer(t, sqlDB, user.ID, srv.URL)
+	store := importreview.NewStore()
+	sess := store.New("fake", "abc", "My Mix", "", user.ID)
+	sess.SetTracks([]importreview.Track{{Title: "A", Matched: true, PlexRatingKey: "t1"}})
+	h := &ImportHandler{DB: sqlDB, Tmpl: nopTemplates(), Reviews: store, Notifications: notifications.NewStore(), PlexAuth: auth.NewPlexClient("c", "Playlist Lab")}
+	router := testRouter(sqlDB, http.MethodPost, "/import/confirm/{sessionId}", h.confirmImport)
+	rec := authedRequest(t, sqlDB, router, user, http.MethodPost, "/import/confirm/"+sess.ID,
+		"playlistName=My+Mix&overwriteExisting=true", "application/x-www-form-urlencoded")
+	if rec.Code != http.StatusBadGateway || deleted {
+		t.Fatalf("status %d, original deleted %v", rec.Code, deleted)
 	}
 }

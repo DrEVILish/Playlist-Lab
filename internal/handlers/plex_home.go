@@ -1,19 +1,14 @@
-// Plex Home users, ported from routes/plex-home.ts: browse the other
-// managed/Home users on the admin's Plex account and copy one of their
-// playlists into the current user's own account. Surfaced as an "Import"
-// source, matching where the React app moved this to
-// (components/ImportFromPlexHome.tsx's own doc comment: the old standalone
-// Plex Home Users page's per-user playlist *management* - reordering, cover
-// upload, add/replace tracks - never made the move, only this copy-to-self
-// action did, since that's playlist import rather than playlist
-// management).
+// Plex Home users: browse the other managed/Home users on the admin's Plex
+// account and copy one of their playlists into the current user's own
+// account. Surfaced as an "Import" source, since that's playlist import
+// rather than playlist management; there is no per-user playlist
+// management (reordering, cover upload, add/replace tracks) for Home users.
 package handlers
 
 import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/url"
 
 	"github.com/go-chi/chi/v5"
 
@@ -34,8 +29,7 @@ func RegisterPlexHome(r chi.Router, mw *auth.Middleware, h *ImportHandler) {
 
 func (h *ImportHandler) plexHomeUsers(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	dbUser, err := db.GetUserByID(h.DB, user.ID)
-	if err != nil || dbUser.PlexToken == "" {
+	if user.PlexToken == "" {
 		// http.Error's plain-text 4xx body is dropped on the floor by
 		// layout.html's htmx.config.noSwap ('4xx' is in the skip list, app-
 		// wide, so raw error text never dumps into a swap target) - which
@@ -46,9 +40,9 @@ func (h *ImportHandler) plexHomeUsers(w http.ResponseWriter, r *http.Request) {
 		h.Tmpl.RenderPartial(w, "partials/plex_home_users.html", map[string]any{"Error": "No Plex token found."})
 		return
 	}
-	users, err := h.PlexAuth.GetHomeUsersDetailed(dbUser.PlexToken)
+	users, err := h.PlexAuth.GetHomeUsersDetailed(user.PlexToken)
 	if err != nil {
-		h.Tmpl.RenderPartial(w, "partials/plex_home_users.html", map[string]any{"Error": "Failed to fetch Plex Home users."})
+		h.Tmpl.RenderPartial(w, "partials/plex_home_users.html", map[string]any{"Error": "Couldn't list Plex Home users. This needs a Plex Home on plex.tv; try again later if you have one."})
 		return
 	}
 	h.Tmpl.RenderPartial(w, "partials/plex_home_users.html", map[string]any{"Users": users})
@@ -58,8 +52,7 @@ func (h *ImportHandler) plexHomeUserPlaylists(w http.ResponseWriter, r *http.Req
 	user := auth.CurrentUser(r)
 	homeUserID := chi.URLParam(r, "homeUserId")
 
-	dbUser, err := db.GetUserByID(h.DB, user.ID)
-	if err != nil || dbUser.PlexToken == "" {
+	if user.PlexToken == "" {
 		http.Error(w, "No Plex token found", http.StatusBadRequest)
 		return
 	}
@@ -71,14 +64,12 @@ func (h *ImportHandler) plexHomeUserPlaylists(w http.ResponseWriter, r *http.Req
 
 	// Prefer the home user's own token so only playlists they created show
 	// up; fall back to the admin token (showing every playlist on the
-	// server, unfiltered) if the switch fails - same fallback
-	// routes/plex-home.ts's GET /users/:id/playlists uses, and for the same
-	// reason: a managed (non-guest) user's token doesn't always carry
+	// server, unfiltered) if the switch fails, because a managed (non-guest) user's token doesn't always carry
 	// separate library permissions worth failing the whole request over.
-	token, err := h.PlexAuth.SwitchToManagedUser(dbUser.PlexToken, homeUserID)
+	token, err := h.PlexAuth.SwitchToManagedUser(user.PlexToken, homeUserID)
 	usedAdminToken := false
 	if err != nil {
-		token = plex.ResolveToken(dbUser.PlexToken, userServer.AccessToken.String)
+		token = plex.ResolveToken(user.PlexToken, userServer.AccessToken.String)
 		usedAdminToken = true
 	}
 
@@ -103,17 +94,12 @@ func (h *ImportHandler) plexHomeUserPlaylists(w http.ResponseWriter, r *http.Req
 	}
 
 	h.Tmpl.RenderPartial(w, "partials/plex_home_playlists.html", map[string]any{
-		"Playlists": rows, "UsedAdminToken": usedAdminToken, "HomeUserID": homeUserID,
+		"Playlists": rows, "UsedAdminToken": usedAdminToken,
 	})
 }
 
-// plexHomeCopyPlaylist ports POST /api/plex-home/playlists/:playlistId/copy,
-// scoped to this app's only real caller of it (ImportFromPlexHome.tsx):
-// always copying into the current user's own account, never to a third
-// home user. The TS route's targetHomeUserId branch existed for a
-// standalone Plex Home management page that itself was never carried over
-// to this rewrite (per this file's own package doc), so there is no
-// caller left that ever sets it to anything but "current".
+// plexHomeCopyPlaylist copies a home user's playlist, always into the
+// current user's own account, never to a third home user.
 func (h *ImportHandler) plexHomeCopyPlaylist(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	playlistID := chi.URLParam(r, "playlistId")
@@ -125,8 +111,7 @@ func (h *ImportHandler) plexHomeCopyPlaylist(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	dbUser, err := db.GetUserByID(h.DB, user.ID)
-	if err != nil || dbUser.PlexToken == "" {
+	if user.PlexToken == "" {
 		http.Error(w, "No Plex token found", http.StatusBadRequest)
 		return
 	}
@@ -136,7 +121,7 @@ func (h *ImportHandler) plexHomeCopyPlaylist(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	sourceToken, err := h.PlexAuth.SwitchToManagedUser(dbUser.PlexToken, sourceHomeUserID)
+	sourceToken, err := h.PlexAuth.SwitchToManagedUser(user.PlexToken, sourceHomeUserID)
 	if err != nil {
 		http.Error(w, "Failed to access source user", http.StatusBadGateway)
 		return
@@ -176,7 +161,7 @@ func (h *ImportHandler) plexHomeCopyPlaylist(w http.ResponseWriter, r *http.Requ
 		}
 	}
 
-	targetToken := plex.ResolveToken(dbUser.PlexToken, userServer.AccessToken.String)
+	targetToken := plex.ResolveToken(user.PlexToken, userServer.AccessToken.String)
 	targetClient := plex.NewClient(userServer.ServerURL, targetToken, h.PlexAuth.ClientID, "Playlist Lab")
 	libraryURI := targetClient.BuildLibraryURI(userServer.LibraryID.String, machineID)
 	newPlaylist, err := targetClient.CreatePlaylist(newName, libraryURI, trackURIs)
@@ -186,18 +171,13 @@ func (h *ImportHandler) plexHomeCopyPlaylist(w http.ResponseWriter, r *http.Requ
 	}
 
 	if sourceComposite != "" {
-		// The download request authenticates via the token embedded in the
-		// URL itself (UploadPlaylistPoster attaches no header of its own),
-		// same as plex-home.ts's own `${serverUrl}${composite}?X-Plex-Token=...`.
-		coverURL := userServer.ServerURL + sourceComposite + "?X-Plex-Token=" + url.QueryEscape(sourceToken)
-		if err := targetClient.UploadPlaylistPoster(newPlaylist.RatingKey, coverURL); err != nil {
-			// Non-fatal, matching plex-home.ts's own try/catch around cover
-			// copying: the playlist itself already exists with its tracks.
+		if err := sourceClient.CopyPlaylistPosterTo(targetClient, newPlaylist.RatingKey, sourceComposite); err != nil {
+			// Non-fatal: the playlist itself already exists with its tracks.
 			slog.Warn("plex-home copy: failed to copy cover art", "error", err, "playlistId", playlistID)
 		}
 	}
 
 	progress := 100
 	h.Notifications.Add(user.ID, notifications.TypeImport, fmt.Sprintf("Imported from Plex Home: %s", newName), "Added", notifications.StatusSuccess, &progress)
-	h.Tmpl.RenderPartial(w, "partials/notifications.html", map[string]any{"Notifications": h.Notifications.List(user.ID)})
+	renderNotifications(w, h.Tmpl, h.Notifications, user.ID, http.StatusOK)
 }

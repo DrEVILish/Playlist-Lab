@@ -1,5 +1,5 @@
-// Covers GET /missing/export (DESIGN.md §8.6/§11.6, follow-up to the
-// Playlists export in playlists_export_preview_test.go) - the "one runnable
+// Covers GET /missing/export (like the Playlists export in
+// playlists_export_preview_test.go) - the "one runnable
 // check" that the CSV header/grouping logic actually matches what
 // GetUserMissingTracks returns, not just that it compiles.
 package handlers
@@ -17,7 +17,7 @@ func TestMissingExportCSV_WritesGroupedRows(t *testing.T) {
 	sqlDB := newTestDB(t)
 	user := newTestUser(t, sqlDB)
 
-	playlist, err := db.CreatePlaylistRow(sqlDB, user.ID, "rk-1", "Road Trip", "spotify", "")
+	playlist, err := db.CreatePlaylistRowForServer(sqlDB, user.ID, "", "rk-1", "Road Trip", "spotify", "")
 	if err != nil {
 		t.Fatalf("CreatePlaylistRow: %v", err)
 	}

@@ -6,13 +6,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"time"
 
 	"github.com/drevilish/playlist-lab/internal/adapters"
 )
 
-// Source ports adapters/spotify-source.ts's fetchTracks in full: the user's
+// Source reads Spotify playlists: the user's
 // own OAuth token first (same GetToken every other Spotify call uses),
 // falling back to the Client Credentials grant (GetClientCredentialsToken,
 // already used by the charts feature) when there's no token or Spotify
@@ -38,7 +39,7 @@ func NewSource(sqlDB *sql.DB, secret, appClientID, appClientSecret string) *Sour
 }
 
 func (s *Source) Meta() adapters.ServiceMeta {
-	return adapters.ServiceMeta{ID: "spotify", Name: "Spotify", Icon: "spotify"}
+	return adapters.ServiceMeta{ID: "spotify", Name: "Spotify"}
 }
 
 var spotifyPlaylistIDPattern = regexp.MustCompile(`playlist[/:]([A-Za-z0-9]+)`)
@@ -106,9 +107,10 @@ func (s *Source) getJSON(ctx context.Context, url, token string, out any) (statu
 // client-credentials paths in FetchTracks below, which differ only in how
 // they got that token.
 func (s *Source) fetchWithToken(ctx context.Context, playlistID, token string) (adapters.PlaylistInfo, []adapters.TrackInfo, int, error) {
+	escapedID := url.PathEscape(playlistID)
 	var meta spotifyPlaylistMeta
 	status, err := s.getJSON(ctx,
-		"https://api.spotify.com/v1/playlists/"+playlistID+"?fields=id,name,tracks(total),images", token, &meta)
+		"https://api.spotify.com/v1/playlists/"+escapedID+"?fields=id,name,tracks(total),images", token, &meta)
 	if err != nil {
 		return adapters.PlaylistInfo{}, nil, status, err
 	}
@@ -118,7 +120,7 @@ func (s *Source) fetchWithToken(ctx context.Context, playlistID, token string) (
 		var page spotifyTracksPage
 		pageURL := fmt.Sprintf(
 			"https://api.spotify.com/v1/playlists/%s/tracks?limit=100&offset=%d&fields=items(track(name,artists,album))",
-			playlistID, offset)
+			escapedID, offset)
 		if status, err := s.getJSON(ctx, pageURL, token, &page); err != nil {
 			return adapters.PlaylistInfo{}, nil, status, err
 		}
@@ -153,8 +155,7 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 		if status != http.StatusUnauthorized && status != http.StatusForbidden {
 			return adapters.PlaylistInfo{}, nil, err
 		}
-		// Falls through to the client-credentials attempt below, same as
-		// fetchTracks()'s 401/403 handling in spotify-source.ts.
+		// Falls through to the client-credentials attempt below.
 	}
 
 	token, err := GetClientCredentialsToken(ctx, s.DB, s.Secret, userID, s.AppClientID, s.AppClientSecret)

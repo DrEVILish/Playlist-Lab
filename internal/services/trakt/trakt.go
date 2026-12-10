@@ -1,6 +1,6 @@
 // Package trakt is a minimal client for Trakt's public list API, added
-// specifically for Collections' external list/chart builder (DESIGN.md
-// §11.11): a review of real-world Kometa community configs
+// specifically for Collections' external list/chart builder: a review of real-
+// world Kometa community configs
 // (github.com/Kometa-Team/Community-Configs) turned up Trakt public lists
 // as by far the single most common collection source for anything that
 // isn't a plain library facet - award-show-by-year collections in

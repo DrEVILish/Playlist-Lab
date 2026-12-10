@@ -26,8 +26,8 @@ func TestFirstArtistName(t *testing.T) {
 func TestGroupMissingTracks(t *testing.T) {
 	sqlDB := newTestDB(t)
 	user := newTestUser(t, sqlDB)
-	p1, _ := db.CreatePlaylistRow(sqlDB, user.ID, "rk-1", "Playlist One", "spotify", "")
-	p2, _ := db.CreatePlaylistRow(sqlDB, user.ID, "rk-2", "Playlist Two", "deezer", "")
+	p1, _ := db.CreatePlaylistRowForServer(sqlDB, user.ID, "", "rk-1", "Playlist One", "spotify", "")
+	p2, _ := db.CreatePlaylistRowForServer(sqlDB, user.ID, "", "rk-2", "Playlist Two", "deezer", "")
 
 	tracks := []db.MissingTrack{
 		{ID: 1, PlaylistID: p1.ID, Title: "Song A", Source: "spotify"},
@@ -70,7 +70,7 @@ func TestDeleteTrack_ScopedToOwningUser(t *testing.T) {
 	owner := newTestUser(t, sqlDB)
 	other, _ := db.CreateUser(sqlDB, "plex-other", "other", "tok", "")
 
-	playlist, _ := db.CreatePlaylistRow(sqlDB, owner.ID, "rk-1", "Owner Playlist", "spotify", "")
+	playlist, _ := db.CreatePlaylistRowForServer(sqlDB, owner.ID, "", "rk-1", "Owner Playlist", "spotify", "")
 	trackID := addMissingTrack(t, sqlDB, owner.ID, playlist.ID, "Missing Song")
 
 	h := &MissingHandler{DB: sqlDB, Tmpl: nopTemplates()}
@@ -103,7 +103,7 @@ func TestClearPlaylist_ForbiddenForNonOwningUser(t *testing.T) {
 	owner := newTestUser(t, sqlDB)
 	other, _ := db.CreateUser(sqlDB, "plex-other2", "other2", "tok", "")
 
-	playlist, _ := db.CreatePlaylistRow(sqlDB, owner.ID, "rk-1", "Owner Playlist", "spotify", "")
+	playlist, _ := db.CreatePlaylistRowForServer(sqlDB, owner.ID, "", "rk-1", "Owner Playlist", "spotify", "")
 	addMissingTrack(t, sqlDB, owner.ID, playlist.ID, "Missing Song")
 
 	h := &MissingHandler{DB: sqlDB, Tmpl: nopTemplates()}

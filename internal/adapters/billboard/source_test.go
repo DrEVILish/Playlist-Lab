@@ -10,9 +10,7 @@ import (
 
 // FetchTracks hits a hardcoded GitHub raw URL, so these tests swap
 // httpClient's Transport to redirect at the fixture server instead of doing
-// a live network call, matching billboard-scraper.test.ts's invariants
-// without its network dependency (which is exactly why that Node suite is
-// skipped in this port - see the task brief).
+// a live network call.
 func withFixture(t *testing.T, body string, status int) {
 	t.Helper()
 	orig := httpClient

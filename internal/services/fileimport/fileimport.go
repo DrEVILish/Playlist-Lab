@@ -1,15 +1,12 @@
-// Package fileimport ports the file-format parsers import.ts's POST
-// /api/import/file route dispatches to (parseM3UFile/parseCSVFile/
-// parsePLSFile/parseXSPFFile in services/scrapers.ts): turn an uploaded
-// playlist file's raw content into a name + track list, dispatched by file
-// extension exactly as the Node original does (case '.csv'/'.pls'/'.xspf',
-// default M3U/M3U8/TXT).
+// Package fileimport parses uploaded playlist files: turn a file's raw
+// content into a name + track list, dispatched by file extension (.csv,
+// .pls, .xspf, default M3U/M3U8/TXT).
 package fileimport
 
 import (
-	"bufio"
 	"encoding/csv"
 	"fmt"
+	"html"
 	"regexp"
 	"sort"
 	"strings"
@@ -17,17 +14,17 @@ import (
 	"github.com/drevilish/playlist-lab/internal/adapters"
 )
 
-// Track mirrors ExternalTrack for these parsers' purposes.
+// Track is one parsed track.
 type Track = adapters.TrackInfo
 
-// Result mirrors ExternalPlaylist's fields as produced by each parseXFile().
+// Result is a parsed playlist file: its name and tracks.
 type Result struct {
 	Name   string
 	Tracks []Track
 }
 
-// AllowedExtensions ports the multer fileFilter's allowedExtensions list
-// (routes/import.ts) - every format this app can also export a playlist to,
+// AllowedExtensions lists the accepted upload extensions - every format
+// this app can also export a playlist to,
 // plus .txt for playlists exported as plain text by other tools.
 var AllowedExtensions = []string{".m3u", ".m3u8", ".pls", ".xspf", ".csv", ".txt"}
 
@@ -56,8 +53,7 @@ func nameWithoutExt(filename string) string {
 	return filename
 }
 
-// Parse dispatches on filename's extension, matching the switch in
-// import.ts's scrapePlaylist() 'file' case.
+// Parse dispatches on filename's extension.
 func Parse(content, filename string) (Result, error) {
 	switch extOf(filename) {
 	case ".csv":
@@ -76,10 +72,28 @@ func splitLines(content string) []string {
 }
 
 // extinfPattern extracts the comma-separated info after #EXTINF:duration,.
+var audioExtensions = map[string]bool{
+	".mp3": true, ".flac": true, ".wav": true, ".m4a": true, ".aac": true,
+	".ogg": true, ".opus": true, ".wma": true, ".alac": true, ".aiff": true,
+	".aif": true, ".ape": true, ".wv": true, ".mp4": true, ".m4b": true,
+}
+
+func isValidM3UPathEntry(trimmed string) bool {
+	if strings.Contains(trimmed, "://") || strings.ContainsRune(trimmed, '\x00') {
+		return false
+	}
+	for _, seg := range strings.FieldsFunc(trimmed, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return false
+		}
+	}
+	return audioExtensions[extOf(trimmed)]
+}
+
 var extinfPattern = regexp.MustCompile(`^#EXTINF:[^,]*,(.+)$`)
 
-// splitPair splits "A - B" on the LAST " - ", same as info.lastIndexOf(' - ')
-// in the original (so a dash inside the title itself doesn't split early).
+// splitPair splits "A - B" on the LAST " - " (so a dash inside the title
+// itself doesn't split early).
 func splitPair(s string) (before, after string, ok bool) {
 	idx := strings.LastIndex(s, " - ")
 	if idx <= 0 {
@@ -90,7 +104,7 @@ func splitPair(s string) (before, after string, ok bool) {
 
 var bracketPattern = regexp.MustCompile(`[(\[{]`)
 
-// detectPairFormat ports the detectPairFormat() closure in parseM3UFile:
+// detectPairFormat guesses one EXTINF pair's order:
 // true = Apple format (Title - Artist), false = standard (Artist - Title),
 // nil (ok=false) = ambiguous, caller falls back to the file-level default.
 func detectPairFormat(before, after string) (appleFormat bool, ok bool) {
@@ -105,7 +119,7 @@ func detectPairFormat(before, after string) (appleFormat bool, ok bool) {
 	return false, false
 }
 
-// parseM3U ports parseM3UFile (scrapers.ts:1141): #EXTINF lines carry
+// parseM3U parses M3U/M3U8/TXT: #EXTINF lines carry
 // "Artist - Title" or "Title - Artist" (auto-detected per-file, with a
 // per-pair override), non-comment lines are file paths that close out the
 // preceding EXTINF entry or, lacking one, get their own artist/title guessed
@@ -114,7 +128,7 @@ func parseM3U(content, filename string) (Result, error) {
 	lines := splitLines(content)
 
 	// Sample the first 30 lines' EXTINF entries to pick a file-level
-	// default format, same as the original's two-pass approach.
+	// default format (two passes).
 	var appleVotes, standardVotes int
 	sampled := 0
 	for _, line := range lines {
@@ -123,11 +137,8 @@ func parseM3U(content, filename string) (Result, error) {
 			continue
 		}
 		sampled++
-		if sampled > 30 {
-			break
-		}
 		if sampled > 10 {
-			continue
+			break
 		}
 		m := extinfPattern.FindStringSubmatch(trimmed)
 		if m == nil {
@@ -186,12 +197,15 @@ func parseM3U(content, filename string) (Result, error) {
 			curTitle, curArtist = "", ""
 			continue
 		}
+		if !isValidM3UPathEntry(trimmed) {
+			continue
+		}
 		base := trimmed
 		if i := strings.LastIndexAny(base, `/\`); i >= 0 {
 			base = base[i+1:]
 		}
 		stem := nameWithoutExt(base)
-		if len(stem) < 3 || strings.HasPrefix(trimmed, "http://") || strings.HasPrefix(trimmed, "https://") {
+		if len(stem) < 3 {
 			continue
 		}
 		if before, after, ok := splitPair(stem); ok {
@@ -215,11 +229,12 @@ func orUnknown(s string) string {
 	return s
 }
 
-// parseCSV ports parseCSVFile (scrapers.ts:1324): a header row naming
+// parseCSV parses CSV: a header row naming
 // Track/Title, Artist, and (optionally) Album columns - matching this app's
 // own CSV export - falling back to column position 0/1 for a headerless or
 // unrecognized-header file.
 func parseCSV(content, filename string) (Result, error) {
+	content = strings.TrimPrefix(content, "\xef\xbb\xbf")
 	r := csv.NewReader(strings.NewReader(content))
 	r.FieldsPerRecord = -1
 	rows, err := r.ReadAll()
@@ -261,7 +276,11 @@ func parseCSV(content, filename string) (Result, error) {
 		}
 		artist := cell(row, artistIdx)
 		if artistIdx < 0 {
-			artist = cell(row, 1)
+			fallbackIdx := 1
+			if titleIdx == 1 {
+				fallbackIdx = 0
+			}
+			artist = cell(row, fallbackIdx)
 		}
 		album := cell(row, albumIdx)
 		if title != "" {
@@ -277,7 +296,7 @@ func parseCSV(content, filename string) (Result, error) {
 
 var plsTitlePattern = regexp.MustCompile(`(?i)^Title(\d+)=(.+)$`)
 
-// parsePLS ports parsePLSFile (scrapers.ts:1394): "TitleN=Artist - Title"
+// parsePLS parses PLS: "TitleN=Artist - Title"
 // INI-style entries, ordered by N.
 func parsePLS(content, filename string) (Result, error) {
 	type numbered struct {
@@ -285,9 +304,8 @@ func parsePLS(content, filename string) (Result, error) {
 		info string
 	}
 	var entries []numbered
-	scanner := bufio.NewScanner(strings.NewReader(content))
-	for scanner.Scan() {
-		if m := plsTitlePattern.FindStringSubmatch(strings.TrimRight(scanner.Text(), "\r")); m != nil {
+	for _, line := range strings.Split(content, "\n") {
+		if m := plsTitlePattern.FindStringSubmatch(strings.TrimRight(line, "\r")); m != nil {
 			var n int
 			fmt.Sscanf(m[1], "%d", &n)
 			entries = append(entries, numbered{n: n, info: strings.TrimSpace(m[2])})
@@ -312,12 +330,15 @@ func parsePLS(content, filename string) (Result, error) {
 }
 
 var (
-	xspfTrackPattern = regexp.MustCompile(`(?is)<track>.*?</track>`)
-	xspfTitlePattern = regexp.MustCompile(`(?is)<title>(.*?)</title>`)
+	xspfTrackListPattern = regexp.MustCompile(`(?is)<trackList>.*?</trackList>`)
+	xspfTrackPattern     = regexp.MustCompile(`(?is)<track>.*?</track>`)
+	xspfTitlePattern     = regexp.MustCompile(`(?is)<title>(.*?)</title>`)
+	xspfCreatorPattern   = regexp.MustCompile(`(?is)<creator>(.*?)</creator>`)
+	xspfAlbumPattern     = regexp.MustCompile(`(?is)<album>(.*?)</album>`)
 )
 
-func xspfTag(block, tag string) string {
-	m := regexp.MustCompile(`(?is)<` + tag + `>(.*?)</` + tag + `>`).FindStringSubmatch(block)
+func xspfMatch(block string, pattern *regexp.Regexp) string {
+	m := pattern.FindStringSubmatch(block)
 	if m == nil {
 		return ""
 	}
@@ -325,24 +346,23 @@ func xspfTag(block, tag string) string {
 }
 
 func unescapeXML(s string) string {
-	r := strings.NewReplacer("&lt;", "<", "&gt;", ">", "&quot;", `"`, "&apos;", "'", "&amp;", "&")
-	return r.Replace(s)
+	return html.UnescapeString(s)
 }
 
-// parseXSPF ports parseXSPFFile (scrapers.ts:1437): one <track> block per
+// parseXSPF parses XSPF: one <track> block per
 // entry, with <title>/<creator>/<album> children.
 func parseXSPF(content, filename string) (Result, error) {
 	blocks := xspfTrackPattern.FindAllString(content, -1)
 	var tracks []Track
 	for _, block := range blocks {
-		title := xspfTag(block, "title")
+		title := xspfMatch(block, xspfTitlePattern)
 		if title == "" {
 			continue
 		}
 		tracks = append(tracks, Track{
 			Title:  title,
-			Artist: orUnknown(xspfTag(block, "creator")),
-			Album:  xspfTag(block, "album"),
+			Artist: orUnknown(xspfMatch(block, xspfCreatorPattern)),
+			Album:  xspfMatch(block, xspfAlbumPattern),
 		})
 	}
 
@@ -351,7 +371,8 @@ func parseXSPF(content, filename string) (Result, error) {
 	}
 
 	name := nameWithoutExt(filename)
-	if m := xspfTitlePattern.FindStringSubmatch(content); m != nil {
+	headerOnly := xspfTrackListPattern.ReplaceAllString(content, "")
+	if m := xspfTitlePattern.FindStringSubmatch(headerOnly); m != nil {
 		if t := unescapeXML(strings.TrimSpace(m[1])); t != "" {
 			name = t
 		}

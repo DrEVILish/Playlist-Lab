@@ -1,5 +1,5 @@
 // Package imdb reads a public IMDb list's items for Collections' external
-// list/chart builder (DESIGN.md §11.11). IMDb has no public API and its
+// list/chart builder. IMDb has no public API and its
 // list CSV-export endpoint is behind an anonymous-request WAF challenge
 // (confirmed live: a plain HTTP GET gets an AWS WAF "challenge" response,
 // not the CSV), so this reuses the app's existing headless-browser scraper
@@ -19,8 +19,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-
-	"github.com/chromedp/chromedp"
 
 	"github.com/drevilish/playlist-lab/internal/services/browser"
 	"github.com/drevilish/playlist-lab/internal/services/medialist"
@@ -61,11 +59,13 @@ func GetTop250(ctx context.Context) ([]medialist.Item, error) {
 // against the collection's own library type happens by GuidKey alone.
 func scrapeItemList(ctx context.Context, label, url string) ([]medialist.Item, error) {
 	var raw string
-	err := browser.Scrape(ctx, label, browser.DefaultTimeout,
-		browser.AcceptLanguage("en-US,en;q=0.9"),
-		chromedp.Navigate(url),
-		chromedp.Sleep(3*time.Second),
-		chromedp.Evaluate(extractJS, &raw),
+	err := browser.Scrape(ctx, label, browser.DefaultTimeout, url, []string{"imdb.com", "media-amazon.com", "awswaf.com"},
+		func(ctx context.Context, p *browser.Page) error {
+			if err := p.Sleep(ctx, 3*time.Second); err != nil {
+				return err
+			}
+			return p.Eval(ctx, extractJS, &raw)
+		},
 	)
 	if err != nil {
 		return nil, fmt.Errorf("%s scrape failed: %w", label, err)

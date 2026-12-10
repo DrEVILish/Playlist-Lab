@@ -1,8 +1,7 @@
-// Package billboard ports scrapeBillboardChart (browser-scrapers.ts:1083,
-// despite the file it lives in - it's plain HTTP, not a browser scrape:
-// Billboard.com itself blocks automation, so the original reads a
-// community-maintained GitHub mirror of the Hot 100 instead). Backs the
-// "billboard" chart-URL import (import.ts's handleImport 'billboard' case).
+// Package billboard reads the Billboard Hot 100 over plain HTTP, not a
+// browser scrape: Billboard.com itself blocks automation, so this reads a
+// community-maintained GitHub mirror of the Hot 100 instead. Backs the
+// "billboard" chart-URL import.
 package billboard
 
 import (
@@ -25,7 +24,7 @@ type Source struct{}
 func NewSource() *Source { return &Source{} }
 
 func (s *Source) Meta() adapters.ServiceMeta {
-	return adapters.ServiceMeta{ID: serviceName, Name: "Billboard", Icon: "billboard"}
+	return adapters.ServiceMeta{ID: serviceName, Name: "Billboard"}
 }
 
 var (
@@ -33,7 +32,7 @@ var (
 	datePattern      = regexp.MustCompile(`/(\d{4}-\d{2}-\d{2})/?$`)
 )
 
-// FetchTracks ports scrapeBillboardChart: only the Hot 100 chart is
+// FetchTracks reads the chart: only the Hot 100 chart is
 // available (that's all the GitHub data source publishes), optionally for a
 // specific Saturday date embedded in the URL.
 func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID int64) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {

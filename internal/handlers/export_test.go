@@ -55,8 +55,8 @@ func TestGeneratePLS_UsesPlainUnknownFallback(t *testing.T) {
 	if !strings.Contains(got, "NumberOfEntries=2\n") {
 		t.Errorf("missing NumberOfEntries line, got:\n%s", got)
 	}
-	// PLS's title fallback is bare "Unknown", not "Unknown Track" - matches
-	// export.ts's own inconsistency between formats, ported deliberately.
+	// PLS's title fallback is bare "Unknown", not "Unknown Track" - a
+	// deliberate inconsistency between formats.
 	if !strings.Contains(got, "Title2=Unknown Artist Inc - Unknown\n") {
 		t.Errorf("want PLS's own Unknown fallback (not \"Unknown Track\"), got:\n%s", got)
 	}

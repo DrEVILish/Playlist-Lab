@@ -1,37 +1,34 @@
 // import_file.go: the "Import from File" modal's two-step flow (pick a
 // file -> auto-upload and detect its playlist name -> edit the name and
-// confirm), separate from startFileImport/runFile (import.go) - that
-// older one-shot fire-and-forget endpoint is left exactly as it was
-// (still registered, still tested, just no longer linked from the UI),
-// same precedent the plain-URL preview/review flow already set alongside
-// startImport.
+// confirm).
 package handlers
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/google/uuid"
 
 	"github.com/drevilish/playlist-lab/internal/adapters"
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
 	"github.com/drevilish/playlist-lab/internal/services/fileimport"
+	"github.com/drevilish/playlist-lab/internal/services/importreview"
 	"github.com/drevilish/playlist-lab/internal/services/importsvc"
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
-	"github.com/drevilish/playlist-lab/internal/services/plex"
 )
 
 // maxFileImportPreviewSize caps the modal's auto-upload at 100KB - playlist
 // export files are plain text and always tiny, so this is a deliberately
 // tight guard against picking the wrong file, well under
-// maxImportFileSize (10MB, the older /import/file endpoint's own limit).
+// maxImportFileSize (10MB).
 const maxFileImportPreviewSize = 100 << 10
 
 // pendingFileImport holds one upload's already-parsed name+tracks between
@@ -40,10 +37,11 @@ const maxFileImportPreviewSize = 100 << 10
 // importreview.Session, just without per-track review since this flow only
 // ever lets the user edit the playlist name before confirming.
 type pendingFileImport struct {
-	UserID   int64
-	Filename string
-	Name     string
-	Tracks   []adapters.TrackInfo
+	UserID    int64
+	Filename  string
+	Name      string
+	Tracks    []adapters.TrackInfo
+	CreatedAt time.Time
 }
 
 type pendingFileStore struct {
@@ -55,11 +53,30 @@ func newPendingFileStore() *pendingFileStore {
 	return &pendingFileStore{items: map[string]*pendingFileImport{}}
 }
 
+const maxPendingFilesPerUser = 5
+
 func (s *pendingFileStore) New(userID int64, filename, name string, tracks []adapters.TrackInfo) string {
-	id := uuid.NewString()
+	id := rand.Text()
 	s.mu.Lock()
-	s.items[id] = &pendingFileImport{UserID: userID, Filename: filename, Name: name, Tracks: tracks}
+	var userCount int
+	var oldestID string
+	var oldestAt time.Time
+	for existingID, p := range s.items {
+		if p.UserID != userID {
+			continue
+		}
+		userCount++
+		if oldestID == "" || p.CreatedAt.Before(oldestAt) {
+			oldestID = existingID
+			oldestAt = p.CreatedAt
+		}
+	}
+	if userCount >= maxPendingFilesPerUser && oldestID != "" {
+		delete(s.items, oldestID)
+	}
+	s.items[id] = &pendingFileImport{UserID: userID, Filename: filename, Name: name, Tracks: tracks, CreatedAt: time.Now()}
 	s.mu.Unlock()
+	time.AfterFunc(importreview.SessionLifetime, func() { s.Delete(id) })
 	return id
 }
 
@@ -70,6 +87,17 @@ func (s *pendingFileStore) Get(id string, userID int64) (*pendingFileImport, boo
 	if !ok || p.UserID != userID {
 		return nil, false
 	}
+	return p, true
+}
+
+func (s *pendingFileStore) Take(id string, userID int64) (*pendingFileImport, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.items[id]
+	if !ok || p.UserID != userID {
+		return nil, false
+	}
+	delete(s.items, id)
 	return p, true
 }
 
@@ -89,6 +117,12 @@ func RegisterImportFile(r chi.Router, mw *auth.Middleware, h *ImportHandler) {
 	})
 }
 
+// Leave space for multipart headers and ordinary companion form fields.
+func parseLimitedMultipart(w http.ResponseWriter, r *http.Request, fileLimit int64) error {
+	r.Body = http.MaxBytesReader(w, r.Body, fileLimit+(64<<10))
+	return r.ParseMultipartForm(fileLimit)
+}
+
 func (h *ImportHandler) fileImportForm(w http.ResponseWriter, r *http.Request) {
 	h.Tmpl.RenderPartial(w, "partials/import_file_modal.html", nil)
 }
@@ -102,9 +136,12 @@ func (h *ImportHandler) fileImportForm(w http.ResponseWriter, r *http.Request) {
 // immediately try a different file without reopening the modal.
 func (h *ImportHandler) previewFileImport(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	if err := r.ParseMultipartForm(maxFileImportPreviewSize + 4096); err != nil {
+	if err := parseLimitedMultipart(w, r, maxFileImportPreviewSize); err != nil {
 		h.Tmpl.RenderPartial(w, "partials/import_file_error.html", map[string]any{"Error": "File is too large - the limit is 100KB."})
 		return
+	}
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
 	}
 	file, header, err := r.FormFile("file")
 	if err != nil {
@@ -150,9 +187,8 @@ func (h *ImportHandler) previewFileImport(w http.ResponseWriter, r *http.Request
 }
 
 // confirmFileImport is the detected-name step's "Import" button: create the
-// playlist from the pending upload's already-parsed tracks (same
-// match+create job runFile does, just fed pre-parsed tracks instead of
-// re-parsing raw content) using whatever name the user confirmed or edited.
+// playlist from the pending upload's already-parsed tracks using whatever
+// name the user confirmed or edited.
 func (h *ImportHandler) confirmFileImport(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	sessionID := chi.URLParam(r, "sessionId")
@@ -173,25 +209,26 @@ func (h *ImportHandler) confirmFileImport(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	h.PendingFiles.Delete(sessionID)
-	jobID, _ := h.Queue.Enqueue(user.ID, "Importing "+pending.Filename, notifications.TypeImport, func(notificationID string) error {
+	pending, ok = h.PendingFiles.Take(sessionID, user.ID)
+	if !ok {
+		http.Error(w, "upload expired or already submitted", http.StatusConflict)
+		return
+	}
+	_, _ = h.Queue.Enqueue(user.ID, "Importing "+pending.Filename, notifications.TypeImport, func(notificationID string) error {
 		return h.runPendingFile(context.Background(), user.ID, userServer, pending, playlistName, notificationID)
 	})
 
-	h.Tmpl.RenderPartial(w, "partials/notifications.html", map[string]any{
-		"Notifications": h.Notifications.List(user.ID), "JobID": jobID,
-	})
+	renderNotifications(w, h.Tmpl, h.Notifications, user.ID, http.StatusOK)
 }
 
-// runPendingFile is confirmFileImport's background job body - the same
-// match+create-playlist tail runFile (import.go) uses, minus the
-// fileimport.Parse step that already happened in previewFileImport.
+// runPendingFile is confirmFileImport's background job body: match and
+// create the playlist from the tracks previewFileImport already parsed.
 func (h *ImportHandler) runPendingFile(ctx context.Context, userID int64, userServer *db.UserServer, pending *pendingFileImport, playlistName, notificationID string) error {
 	dbUser, err := db.GetUserByID(h.DB, userID)
 	if err != nil {
 		return err
 	}
-	client := plex.NewClient(userServer.ServerURL, plex.ResolveToken(dbUser.PlexToken, userServer.AccessToken.String), h.PlexAuth.ClientID, "Playlist Lab")
+	client := plexClient(h.PlexAuth.ClientID, dbUser, userServer)
 
 	progress := func(phase string, current, total int) {
 		detail := phase

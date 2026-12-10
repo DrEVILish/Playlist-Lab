@@ -3,9 +3,11 @@ package auth
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/drevilish/playlist-lab/internal/db"
 	"github.com/drevilish/playlist-lab/internal/session"
@@ -32,8 +34,7 @@ func SessionID(r *http.Request) string {
 	return sid
 }
 
-// Middleware bundles the dependencies auth checks need, replacing the
-// per-request req.dbService/req.session Express relied on.
+// Middleware bundles the dependencies auth checks need.
 type Middleware struct {
 	DB      *sql.DB
 	Store   *session.Store
@@ -70,17 +71,20 @@ func (m *Middleware) currentSessionData(r *http.Request) *session.Data {
 	if data.UserID != 0 {
 		// Throttled internally (session.touchLastSeenInterval) - safe to
 		// call on every request. Powers Settings > Sessions' "last active"
-		// column (DESIGN.md §11.4).
+		// column.
 		m.Store.TouchLastSeen(sid, data)
 	}
 	return data
 }
 
-// RequireAuth rejects unauthenticated requests, mirroring
-// middleware/auth.ts's requireAuth (including its dev-only auto-login
+// RequireAuth rejects unauthenticated requests (with a dev-only auto-login
 // bypass gated on DEV_NO_AUTH + non-production).
 func (m *Middleware) RequireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if CurrentUser(r) != nil {
+			next.ServeHTTP(w, r)
+			return
+		}
 		data := m.currentSessionData(r)
 
 		if (data == nil || data.UserID == 0) && m.DevAuto && m.DevMode {
@@ -97,14 +101,18 @@ func (m *Middleware) RequireAuth(next http.Handler) http.Handler {
 
 		user, err := db.GetUserByID(m.DB, data.UserID)
 		if err != nil {
-			slog.Warn("session references a user that no longer exists, destroying it", "userId", data.UserID)
-			_ = m.Store.Destroy(SessionID(r))
-			redirectToLoginOrJSONError(w, r, "AUTH_INVALID", "Invalid session")
+			if errors.Is(err, db.ErrUserNotFound) {
+				slog.Warn("session references a user that no longer exists, destroying it", "userId", data.UserID)
+				_ = m.Store.Destroy(SessionID(r))
+				redirectToLoginOrJSONError(w, r, "AUTH_INVALID", "Invalid session")
+				return
+			}
+			slog.Error("failed to load user for session", "userId", data.UserID, "error", err)
+			writeJSONError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Internal server error")
 			return
 		}
 
-		isAdmin, _ := db.IsAdmin(m.DB, user.ID)
-		if !isAdmin && !user.IsEnabled {
+		if !m.canAccess(user) {
 			slog.Warn("rejected disabled user", "userId", user.ID)
 			writeJSONError(w, http.StatusForbidden, "USER_DISABLED", "Your account has been disabled. Contact the server admin.")
 			return
@@ -113,6 +121,14 @@ func (m *Middleware) RequireAuth(next http.Handler) http.Handler {
 		ctx := context.WithValue(r.Context(), userContextKey, user)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+func (m *Middleware) canAccess(user *db.User) bool {
+	if user.IsEnabled {
+		return true
+	}
+	isAdmin, _ := db.IsAdmin(m.DB, user.ID)
+	return isAdmin
 }
 
 // RequireAdmin must run after RequireAuth.
@@ -132,7 +148,7 @@ func (m *Middleware) RequireAdmin(next http.Handler) http.Handler {
 	})
 }
 
-// RequirePlexOwner gates the Collections page (DESIGN.md §11.11) to users
+// RequirePlexOwner gates the Collections page to users
 // whose linked Plex server they actually own - Plex's own "owned" flag on
 // the account/server pairing, not this app's separate db.IsAdmin instance
 // flag (which gates unrelated things like Settings' admin tabs). Must run
@@ -164,12 +180,16 @@ func (m *Middleware) RequirePlexOwner(next http.Handler) http.Handler {
 // rejecting the request otherwise.
 func (m *Middleware) OptionalAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/static/") {
+			next.ServeHTTP(w, r)
+			return
+		}
 		data := m.currentSessionData(r)
 		if data == nil || data.UserID == 0 {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if user, err := db.GetUserByID(m.DB, data.UserID); err == nil {
+		if user, err := db.GetUserByID(m.DB, data.UserID); err == nil && m.canAccess(user) {
 			ctx := context.WithValue(r.Context(), userContextKey, user)
 			r = r.WithContext(ctx)
 		}
@@ -185,11 +205,8 @@ func writeJSONError(w http.ResponseWriter, status int, code, message string) {
 
 // redirectToLoginOrJSONError sends a browser tab loading a page straight to
 // the login screen instead of the raw JSON body every other 401 in this app
-// returns. The React app never needed this distinction: its catch-all route
-// always served the same SPA shell regardless of auth state, and the shell's
-// own client-side router decided whether to show LoginPage - so the "no
-// session" response body was never rendered directly. Server-rendered pages
-// have no such shell to fall back on, so a plain top-level navigation
+// returns. Server-rendered pages have no client-side shell to fall back
+// on, so a plain top-level navigation
 // (GET, no HX-Request header - the header htmx adds to every request it
 // makes, so its absence means this wasn't triggered by an in-app htmx call)
 // gets a 302 to /login. htmx-driven requests and non-GET requests keep the

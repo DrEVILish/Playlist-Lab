@@ -1,6 +1,5 @@
-// Package auth ports the Node server's Plex PIN-based OAuth flow
-// (services/auth.ts, routes/auth.ts) and its session middleware
-// (middleware/auth.ts) to Go.
+// Package auth implements the Plex PIN-based OAuth flow and the session
+// middleware.
 package auth
 
 import (
@@ -63,9 +62,8 @@ type PlexUser struct {
 	Thumb    string `json:"thumb"`
 }
 
-// DisplayName picks a name for a Plex account the same way plexDisplayName()
-// in routes/auth.ts does: managed (restricted) Home users have no username,
-// only a title.
+// DisplayName picks a name for a Plex account: managed (restricted) Home
+// users have no username, only a title.
 func (u PlexUser) DisplayName() string {
 	switch {
 	case u.Username != "":
@@ -200,6 +198,9 @@ func (c *PlexClient) GetHomeUsers(adminToken string) ([]int, error) {
 	if resp.StatusCode == http.StatusUnauthorized {
 		return nil, fmt.Errorf("invalid or expired Plex token")
 	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("failed to get Plex Home membership: status %d", resp.StatusCode)
+	}
 
 	// plex.tv answers either a bare array or {"users": [...]}.
 	body, err := decodeUsersArrayOrWrapped(resp)
@@ -217,7 +218,7 @@ func decodeUsersArrayOrWrapped(resp *http.Response) ([]int, error) {
 	var arr []struct {
 		ID int `json:"id"`
 	}
-	if err := json.Unmarshal(raw, &arr); err == nil {
+	if err := json.Unmarshal(raw, &arr); err == nil && arr != nil {
 		ids := make([]int, len(arr))
 		for i, u := range arr {
 			ids[i] = u.ID
@@ -228,6 +229,9 @@ func decodeUsersArrayOrWrapped(resp *http.Response) ([]int, error) {
 	if err := json.Unmarshal(raw, &wrapped); err != nil {
 		return nil, err
 	}
+	if wrapped.Users == nil {
+		return nil, fmt.Errorf("Plex Home response is missing the user list")
+	}
 	ids := make([]int, len(wrapped.Users))
 	for i, u := range wrapped.Users {
 		ids[i] = u.ID
@@ -235,10 +239,9 @@ func decodeUsersArrayOrWrapped(resp *http.Response) ([]int, error) {
 	return ids, nil
 }
 
-// HomeUser is the display shape routes/plex-home.ts's GET /users mapped
-// each raw plex.tv home-user record to - id (uuid preferred over the
-// numeric account id, matching the TS route's own fallback), display name,
-// and thumbnail.
+// HomeUser is the display shape of a raw plex.tv home-user record - id
+// (uuid preferred over the numeric account id), display name, and
+// thumbnail.
 type HomeUser struct {
 	ID       string
 	Title    string
@@ -264,6 +267,9 @@ func (c *PlexClient) GetHomeUsersDetailed(adminToken string) ([]HomeUser, error)
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {
 		return nil, fmt.Errorf("invalid or expired Plex token")
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("failed to get home users: status %d", resp.StatusCode)
 	}
 
 	var raw json.RawMessage
@@ -294,7 +300,7 @@ func (c *PlexClient) GetHomeUsersDetailed(adminToken string) ([]HomeUser, error)
 	}
 
 	var arr []rawUser
-	if err := json.Unmarshal(raw, &arr); err == nil {
+	if err := json.Unmarshal(raw, &arr); err == nil && arr != nil {
 		return toHomeUsers(arr), nil
 	}
 	var wrapped2 struct {
@@ -302,6 +308,9 @@ func (c *PlexClient) GetHomeUsersDetailed(adminToken string) ([]HomeUser, error)
 	}
 	if err := json.Unmarshal(raw, &wrapped2); err != nil {
 		return nil, err
+	}
+	if wrapped2.Users == nil {
+		return nil, fmt.Errorf("unexpected home users response shape")
 	}
 	return toHomeUsers(wrapped2.Users), nil
 }
@@ -322,8 +331,7 @@ type PlexServer struct {
 	Connections      []PlexConnection `json:"connections"`
 }
 
-// BestURL prefers a local connection over remote, and remote over relay -
-// same preference order as services/auth.ts's getBestServerUrl.
+// BestURL prefers a local connection over remote, and remote over relay.
 func (s PlexServer) BestURL() string {
 	for _, c := range s.Connections {
 		if c.Local && !c.Relay {
@@ -377,7 +385,7 @@ func (c *PlexClient) GetServers(authToken string) ([]PlexServer, error) {
 }
 
 // GetFriends returns the account IDs of the admin's Plex friends. plex.tv's
-// v2 /friends endpoint answers 410 Gone, so - same as the Node server - this
+// v2 /friends endpoint answers 410 Gone, so this
 // reads the still-supported XML list at /api/users and regexes the id
 // attribute out rather than pulling in an XML-parsing dependency for one
 // field.
@@ -397,39 +405,67 @@ func (c *PlexClient) GetFriends(authToken string) ([]int, error) {
 	if resp.StatusCode == http.StatusUnauthorized {
 		return nil, fmt.Errorf("invalid or expired Plex token")
 	}
-
-	return parseFriendIDs(resp.Body), nil
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("failed to get Plex friends: status %d", resp.StatusCode)
+	}
+	return parseFriendIDs(resp.Body)
 }
 
 // parseFriendIDs pulls each <User id="..."> attribute out of plex.tv's XML
 // user list, split out of GetFriends so the parsing itself can be tested
 // without a real HTTP round trip.
-func parseFriendIDs(body io.Reader) []int {
+func parseFriendIDs(body io.Reader) ([]int, error) {
 	dec := xml.NewDecoder(body)
 	var ids []int
+	var container bool
 	for {
 		tok, err := dec.Token()
-		if err != nil {
+		if err == io.EOF {
 			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("decoding Plex friends: %w", err)
+		}
+		if start, ok := tok.(xml.StartElement); ok && start.Name.Local == "MediaContainer" {
+			container = true
 		}
 		if start, ok := tok.(xml.StartElement); ok && start.Name.Local == "User" {
 			for _, attr := range start.Attr {
 				if attr.Name.Local == "id" {
-					var id int
-					fmt.Sscanf(attr.Value, "%d", &id)
-					ids = append(ids, id)
+					if id, err := strconv.Atoi(attr.Value); err == nil {
+						ids = append(ids, id)
+					}
 				}
 			}
 		}
 	}
-	return ids
+	if !container {
+		return nil, fmt.Errorf("Plex friends response is missing the user list")
+	}
+	return ids, nil
 }
 
 // SwitchToManagedUser obtains a Plex Home managed user's own auth token via
 // the account-level switch endpoint - requires the Plex Home owner's
 // (admin's) token.
+func validPlexHomeUserID(id string) bool {
+	if id == "" || len(id) > 128 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		ch := id[i]
+		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '-' || ch == '_') {
+			return false
+		}
+	}
+	return true
+}
+
 func (c *PlexClient) SwitchToManagedUser(adminToken, plexHomeUserID string) (string, error) {
-	req, err := http.NewRequest(http.MethodPost, plexAPIBase+"/home/users/"+plexHomeUserID+"/switch", nil)
+	if !validPlexHomeUserID(plexHomeUserID) {
+		return "", fmt.Errorf("invalid Plex Home user ID")
+	}
+	req, err := http.NewRequest(http.MethodPost, plexAPIBase+"/home/users/"+url.PathEscape(plexHomeUserID)+"/switch", nil)
 	if err != nil {
 		return "", err
 	}

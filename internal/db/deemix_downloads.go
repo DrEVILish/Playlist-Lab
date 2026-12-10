@@ -5,10 +5,9 @@ import (
 	"time"
 )
 
-// DeemixDownload is one in-flight deemix-server queue item this server is
-// tracking, so its progress poller can be resumed after a restart (see
-// services/deemix.ts's resumeDeemixDownloads / schema.sql's comment on this
-// table for why it exists at all).
+// DeemixDownload is one in-flight download this server is tracking, so a
+// download interrupted by a restart can be reported to its user (see
+// Service.ResumeDownloads in internal/services/deemix).
 type DeemixDownload struct {
 	ID             int64
 	UserID         int64
@@ -60,4 +59,14 @@ func GetActiveDeemixDownloads(sqlDB *sql.DB, maxAge time.Duration) ([]DeemixDown
 func DeleteDeemixDownload(sqlDB *sql.DB, id int64) error {
 	_, err := sqlDB.Exec("DELETE FROM deemix_downloads WHERE id = ?", id)
 	return err
+}
+
+// DeleteOldDeemixDownloads removes stale tracking rows older than maxAgeDays.
+func DeleteOldDeemixDownloads(sqlDB *sql.DB, maxAgeDays int) (int64, error) {
+	cutoff := time.Now().AddDate(0, 0, -maxAgeDays).UnixMilli()
+	res, err := sqlDB.Exec("DELETE FROM deemix_downloads WHERE created_at < ?", cutoff)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }

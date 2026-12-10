@@ -1,14 +1,11 @@
-// Package youtubeplain ports adapters/youtube-plain-source.ts (registry id
-// "youtube", registered and active - not to be confused with
-// youtube-source.ts's "youtube-music" id, which is browser-scraping based
-// and belongs to Phase 5). FetchTracks parses the public playlist page's
+// Package youtubeplain is the "youtube" source adapter (it also reads
+// music.youtube.com links). FetchTracks parses the public playlist page's
 // embedded ytInitialData JSON blob - plain HTTP + regex + encoding/json, no
 // browser needed. ListPlaylists/SearchPlaylists call YouTube's internal
-// (undocumented) API directly, same as youtubemusic's target adapter.
+// (undocumented) API directly.
 package youtubeplain
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -16,12 +13,12 @@ import (
 	"io"
 	"net/http"
 	"regexp"
-	"strconv"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/drevilish/playlist-lab/internal/adapters"
-	"github.com/drevilish/playlist-lab/internal/crypto"
-	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/adapters/shared"
 )
 
 const serviceName = "youtube"
@@ -37,7 +34,7 @@ func NewSource(sqlDB *sql.DB, secret string) *Source {
 }
 
 func (s *Source) Meta() adapters.ServiceMeta {
-	return adapters.ServiceMeta{ID: serviceName, Name: "YouTube", Icon: "youtube"}
+	return adapters.ServiceMeta{ID: serviceName, Name: "YouTube"}
 }
 
 var playlistIDPattern = regexp.MustCompile(`[?&]list=([a-zA-Z0-9_-]+)`)
@@ -46,6 +43,9 @@ var playlistIDPattern = regexp.MustCompile(`[?&]list=([a-zA-Z0-9_-]+)`)
 // - no auth, no browser, matching scrapeYouTubePlaylist()'s approach
 // exactly.
 func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID int64) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return adapters.PlaylistInfo{}, nil, err
+	}
 	m := playlistIDPattern.FindStringSubmatch(playlistURLOrID)
 	if m == nil {
 		return adapters.PlaylistInfo{}, nil, fmt.Errorf("invalid YouTube playlist URL. Please provide a URL containing ?list=...")
@@ -60,9 +60,7 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
 	// Without a consent cookie, YouTube 302s this request to a
 	// consent.youtube.com interstitial for any request originating from an
-	// EU/UK-geolocated IP - confirmed live during verification (the original
-	// TS scraper this was ported from has the same gap and would fail
-	// identically if deployed in such a region). CONSENT/SOCS are the
+	// EU/UK-geolocated IP (confirmed live). CONSENT/SOCS are the
 	// standard values a browser gets after clicking through that page once.
 	req.Header.Set("Cookie", "CONSENT=YES+cb; SOCS=CAI")
 	resp, err := s.httpClient.Do(req)
@@ -70,8 +68,12 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 		return adapters.PlaylistInfo{}, nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return adapters.PlaylistInfo{}, nil, fmt.Errorf("failed to fetch YouTube playlist: status %d", resp.StatusCode)
+	}
 
-	body, err := io.ReadAll(resp.Body)
+	const maxYouTubePageBytes = 10 << 20
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxYouTubePageBytes))
 	if err != nil {
 		return adapters.PlaylistInfo{}, nil, err
 	}
@@ -81,7 +83,7 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 		return adapters.PlaylistInfo{}, nil, fmt.Errorf("could not parse YouTube playlist page")
 	}
 
-	itemSection := digArray(data, "contents", "twoColumnBrowseResultsRenderer", "tabs", 0,
+	itemSection := shared.DigArray(data, "contents", "twoColumnBrowseResultsRenderer", "tabs", 0,
 		"tabRenderer", "content", "sectionListRenderer", "contents", 0, "itemSectionRenderer", "contents")
 
 	// Classic pages wrap the actual video items one level deeper inside a
@@ -89,23 +91,22 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 	// serving playlist pages where itemSection's entries (lockupViewModel
 	// items, see extractVideoTrack) sit directly at this level with no such
 	// wrapper - try the classic wrapper first, fall back to the flat shape.
-	contents := digArray(itemSection, 0, "playlistVideoListRenderer", "contents")
+	contents := shared.DigArray(itemSection, 0, "playlistVideoListRenderer", "contents")
 	if len(contents) == 0 {
 		contents = itemSection
 	}
 
 	// microformatDataRenderer.title is a bare string; playlistHeaderRenderer's
 	// is the usual {simpleText}/{runs} shape - current YouTube pages were
-	// found live to use neither of the two header renderers this was
-	// originally ported against (a "pageHeaderRenderer" instead, not handled
-	// here), so the microformat fallback carries the actual name in
+	// found live to use neither of those header renderers (a
+	// "pageHeaderRenderer" instead, not handled here), so the microformat fallback carries the actual name in
 	// practice.
-	name, _ := digString(data, "microformat", "microformatDataRenderer", "title")
+	name, _ := shared.DigString(data, "microformat", "microformatDataRenderer", "title")
 	if name == "" {
-		header, _ := digMap(data, "header", "playlistHeaderRenderer")
-		name, _ = digString(header, "title", "simpleText")
+		header, _ := shared.DigMap(data, "header", "playlistHeaderRenderer")
+		name, _ = shared.DigString(header, "title", "simpleText")
 		if name == "" {
-			name, _ = digStringFrom(digArray(header, "title", "runs"), 0, "text")
+			name, _ = shared.DigStringFrom(shared.DigArray(header, "title", "runs"), 0, "text")
 		}
 	}
 	if name == "" {
@@ -118,43 +119,88 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 			tracks = append(tracks, track)
 		}
 	}
+	if len(contents) > 0 && len(tracks) == 0 {
+		return adapters.PlaylistInfo{}, nil, fmt.Errorf("could not extract any tracks from YouTube playlist")
+	}
 
 	playlist := adapters.PlaylistInfo{ID: "youtube-" + playlistID, Name: name, TrackCount: len(tracks)}
 	return playlist, tracks, nil
 }
 
-// extractVideoTrack reads a single playlist-page item, checked against the
-// real current page format live (not just the TS source it was ported
-// from): YouTube has migrated at least some playlists to a newer
-// "lockupViewModel" item shape that the original scrapeYouTubePlaylist()
-// never handled (it only knew the classic playlistVideoRenderer) - fetching
-// a real playlist during verification hit exactly this and returned zero
-// tracks, so this adds the new shape rather than reproducing that
-// staleness. The nearby extractPlaylist() in the real TS file already
-// handles lockupViewModel for playlist *listings*, just never for a
-// playlist's own video items.
+// extractVideoTrack reads a single playlist-page item. YouTube has migrated
+// at least some playlists from the classic playlistVideoRenderer to a newer
+// "lockupViewModel" item shape (a real playlist returned zero tracks without
+// it), so both shapes are handled.
 func extractVideoTrack(item any) (adapters.TrackInfo, bool) {
-	if video, ok := digMap(item, "playlistVideoRenderer"); ok {
-		title, _ := digStringFrom(digArray(video, "title", "runs"), 0, "text")
+	if video, ok := shared.DigMap(item, "playlistVideoRenderer"); ok {
+		title, _ := shared.DigStringFrom(shared.DigArray(video, "title", "runs"), 0, "text")
 		if title == "" {
-			title, _ = digString(video, "title", "simpleText")
+			title, _ = shared.DigString(video, "title", "simpleText")
 		}
-		artist, _ := digStringFrom(digArray(video, "shortBylineText", "runs"), 0, "text")
+		artist, _ := shared.DigStringFrom(shared.DigArray(video, "shortBylineText", "runs"), 0, "text")
+		title, artist = splitVideoTitle(title, artist)
 		return adapters.TrackInfo{Title: orUnknown(title), Artist: orUnknown(artist)}, true
 	}
 
-	if lvm, ok := digMap(item, "lockupViewModel"); ok {
-		title, _ := digString(lvm, "metadata", "lockupMetadataViewModel", "title", "content")
-		artist, _ := digStringFrom(
-			digArray(lvm, "metadata", "lockupMetadataViewModel", "metadata", "contentMetadataViewModel", "metadataRows", 0, "metadataParts"),
+	if lvm, ok := shared.DigMap(item, "lockupViewModel"); ok {
+		title, _ := shared.DigString(lvm, "metadata", "lockupMetadataViewModel", "title", "content")
+		artist, _ := shared.DigStringFrom(
+			shared.DigArray(lvm, "metadata", "lockupMetadataViewModel", "metadata", "contentMetadataViewModel", "metadataRows", 0, "metadataParts"),
 			0, "text", "content")
 		if title == "" {
 			return adapters.TrackInfo{}, false
 		}
+		title, artist = splitVideoTitle(title, artist)
 		return adapters.TrackInfo{Title: orUnknown(title), Artist: orUnknown(artist)}, true
 	}
 
 	return adapters.TrackInfo{}, false
+}
+
+var (
+	// "Artist - Title", with a spaced hyphen, en dash or em dash.
+	videoTitleSeparator = regexp.MustCompile(`\s+[-–—]\s+`)
+	// Upload noise that is never part of the song title: "(Official Music
+	// Video)", "[HD Remaster]", "(Lyrics)", a trailing "HD".
+	videoTitleNoise = regexp.MustCompile(`(?i)\s*[(\[][^)\]]*\b(official|video|audio|lyrics?|visuali[sz]er|hd|hq|4k|remaster(ed)?)\b[^)\]]*[)\]]|\s+(hd|hq)$`)
+	channelSuffix   = regexp.MustCompile(`(?i)\s*(vevo|official)$`)
+)
+
+// splitVideoTitle turns a music video's title and uploading channel into a
+// track title and artist. Plain YouTube playlists carry no track metadata,
+// so the channel was being used as the artist ("OceanColourSceneVEVO",
+// a fan's upload account) and the title kept the "Artist - " prefix, so no
+// Plex track could ever match. Auto-generated "Artist - Topic" channels
+// already have the bare song title.
+func splitVideoTitle(title, channel string) (string, string) {
+	if name, ok := strings.CutSuffix(channel, " - Topic"); ok {
+		return title, name
+	}
+	cleaned := strings.TrimSpace(videoTitleNoise.ReplaceAllString(title, ""))
+	parts := videoTitleSeparator.Split(cleaned, 2)
+	if len(parts) == 2 && parts[0] != "" && parts[1] != "" {
+		// "Title - Artist" from the artist's own channel.
+		if looseEqual(parts[1], channel) && !looseEqual(parts[0], channel) {
+			return parts[0], parts[1]
+		}
+		return parts[1], parts[0]
+	}
+	return title, strings.TrimSpace(channelSuffix.ReplaceAllString(channel, ""))
+}
+
+func looseEqual(a, b string) bool {
+	norm := func(s string) string {
+		s = channelSuffix.ReplaceAllString(s, "")
+		var out strings.Builder
+		for _, r := range strings.ToLower(s) {
+			if unicode.IsLetter(r) || unicode.IsNumber(r) {
+				out.WriteRune(r)
+			}
+		}
+		return out.String()
+	}
+	na := norm(a)
+	return na != "" && na == norm(b)
 }
 
 func orUnknown(s string) string {
@@ -178,177 +224,4 @@ func extractYtInitialData(html []byte) (map[string]any, error) {
 		return nil, err
 	}
 	return data, nil
-}
-
-func (s *Source) getStoredCookie(userID int64) (string, error) {
-	conn, err := db.GetOAuthConnection(s.DB, userID, serviceName)
-	if err != nil || conn == nil {
-		return "", err
-	}
-	cookie, err := crypto.Decrypt(conn.AccessToken, s.Secret)
-	if err != nil {
-		return "", nil
-	}
-	return cookie, nil
-}
-
-// SearchPlaylists calls YouTube's internal search endpoint, authenticated
-// if the user has a stored cookie (from the youtubemusic/youtube target's
-// cookie flow, which shares the "youtube" oauth_connections row) or
-// unauthenticated otherwise - matching searchPlaylists()'s fallback.
-func (s *Source) SearchPlaylists(ctx context.Context, query string, userID int64) ([]adapters.PlaylistInfo, error) {
-	cookie, err := s.getStoredCookie(userID)
-	if err != nil {
-		return nil, err
-	}
-
-	data, err := s.ytAPI(ctx, "search", map[string]any{"query": query, "params": "EgIQAw%3D%3D"}, cookie)
-	if err != nil {
-		return nil, err
-	}
-
-	items := digArray(data, "contents", "twoColumnSearchResultsRenderer", "primaryContents",
-		"sectionListRenderer", "contents", 0, "itemSectionRenderer", "contents")
-
-	var playlists []adapters.PlaylistInfo
-	for _, item := range items {
-		r, ok := digMap(item, "playlistRenderer")
-		if !ok {
-			continue
-		}
-		id, _ := digString(r, "playlistId")
-		title, _ := digString(r, "title", "simpleText")
-		if title == "" {
-			title, _ = digStringFrom(digArray(r, "title", "runs"), 0, "text")
-		}
-		if id == "" || title == "" {
-			continue
-		}
-		countText, _ := digStringFrom(digArray(r, "videoCountText", "runs"), 0, "text")
-		trackCount := parseDigits(countText)
-		playlists = append(playlists, adapters.PlaylistInfo{ID: id, Name: title, TrackCount: trackCount})
-	}
-	return playlists, nil
-}
-
-var nonDigitPattern = regexp.MustCompile(`\D`)
-
-func parseDigits(s string) int {
-	n, _ := strconv.Atoi(nonDigitPattern.ReplaceAllString(s, ""))
-	return n
-}
-
-func (s *Source) ytAPI(ctx context.Context, endpoint string, body map[string]any, cookie string) (map[string]any, error) {
-	fullBody := map[string]any{"context": map[string]any{"client": map[string]string{
-		"clientName": "WEB", "clientVersion": "2.20250101.00.00",
-	}}}
-	for k, v := range body {
-		fullBody[k] = v
-	}
-	payload, err := json.Marshal(fullBody)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://www.youtube.com/youtubei/v1/"+endpoint+"?prettyPrint=false", bytes.NewReader(payload))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-	req.Header.Set("X-YouTube-Client-Name", "1")
-	req.Header.Set("X-YouTube-Client-Version", "2.20250101.00.00")
-	if cookie != "" {
-		req.Header.Set("Cookie", cookie)
-		req.Header.Set("X-Origin", "https://www.youtube.com")
-		req.Header.Set("Origin", "https://www.youtube.com")
-		req.Header.Set("Referer", "https://www.youtube.com/")
-		req.Header.Set("X-Goog-AuthUser", "0")
-	}
-
-	resp, err := s.httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("YouTube API error: %d", resp.StatusCode)
-	}
-	var data map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
-		return nil, fmt.Errorf("YouTube API: invalid JSON")
-	}
-	if errObj, ok := digMap(data, "error"); ok {
-		if code, ok := errObj["code"]; ok {
-			return nil, fmt.Errorf("YouTube API error: %v", code)
-		}
-	}
-	return data, nil
-}
-
-// --- tiny untyped-JSON navigation helpers (same pattern as youtubemusic's) ---
-
-func digMap(v any, path ...any) (map[string]any, bool) {
-	cur := v
-	for _, p := range path {
-		cur = index(cur, p)
-		if cur == nil {
-			return nil, false
-		}
-	}
-	m, ok := cur.(map[string]any)
-	return m, ok
-}
-
-func digArray(v any, path ...any) []any {
-	cur := v
-	for _, p := range path {
-		cur = index(cur, p)
-		if cur == nil {
-			return nil
-		}
-	}
-	arr, _ := cur.([]any)
-	return arr
-}
-
-func digString(v any, path ...any) (string, bool) {
-	cur := v
-	for _, p := range path {
-		cur = index(cur, p)
-		if cur == nil {
-			return "", false
-		}
-	}
-	s, ok := cur.(string)
-	return s, ok
-}
-
-func digStringFrom(arr []any, idx int, path ...any) (string, bool) {
-	if idx < 0 || idx >= len(arr) {
-		return "", false
-	}
-	return digString(arr[idx], path...)
-}
-
-func index(v any, key any) any {
-	if v == nil {
-		return nil
-	}
-	switch k := key.(type) {
-	case string:
-		m, ok := v.(map[string]any)
-		if !ok {
-			return nil
-		}
-		return m[k]
-	case int:
-		arr, ok := v.([]any)
-		if !ok || k < 0 || k >= len(arr) {
-			return nil
-		}
-		return arr[k]
-	default:
-		return nil
-	}
 }

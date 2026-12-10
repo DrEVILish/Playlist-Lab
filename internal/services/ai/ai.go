@@ -1,5 +1,4 @@
-// Package ai ports the plain-REST Gemini/Grok clients from routes/ai.ts
-// (apps/server/src/routes/ai.ts:14-20,293-343,348-383,432-521) - no SDK for
+// Package ai is plain-REST Gemini/Grok clients - no SDK for
 // either provider, just net/http + encoding/json. Both providers do two
 // things: turn a free-text playlist prompt into a handful of Plex search
 // queries, and turn the same prompt into a short playlist name. Per-user API
@@ -12,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,8 +22,8 @@ import (
 )
 
 const (
-	geminiModel = "gemini-2.0-flash-exp"
-	grokModel   = "grok-beta"
+	geminiModel = "gemini-2.5-flash"
+	grokModel   = "grok-3-mini"
 )
 
 // geminiAPIBase/grokAPIBase are vars, not consts, purely so tests can point
@@ -31,7 +31,7 @@ const (
 // and reasoning as auth.SetPlexAPIBaseForTest. Never reassigned outside
 // tests.
 var (
-	geminiAPIBase = "https://generativelanguage.googleapis.com/v1"
+	geminiAPIBase = "https://generativelanguage.googleapis.com/v1beta"
 	grokAPIBase   = "https://api.x.ai/v1"
 )
 
@@ -43,8 +43,8 @@ func SetAPIBasesForTest(gemini, grok string) (restore func()) {
 	return func() { geminiAPIBase, grokAPIBase = prevGemini, prevGrok }
 }
 
-// AuthError mirrors the TS code's "re-throw auth errors instead of falling
-// back to keyword extraction" behavior for 400/401/403 responses.
+// AuthError marks a 400/401/403 response, which callers surface instead of
+// falling back to keyword extraction.
 type AuthError struct {
 	Status int
 	Body   string
@@ -68,9 +68,13 @@ type geminiContent struct {
 type geminiPart struct {
 	Text string `json:"text"`
 }
+type geminiThinkingCfg struct {
+	ThinkingBudget int `json:"thinkingBudget"`
+}
 type geminiGenCfg struct {
-	Temperature     float64 `json:"temperature"`
-	MaxOutputTokens int     `json:"maxOutputTokens"`
+	Temperature     float64            `json:"temperature,omitempty"`
+	MaxOutputTokens int                `json:"maxOutputTokens,omitempty"`
+	ThinkingConfig  *geminiThinkingCfg `json:"thinkingConfig,omitempty"`
 }
 type geminiResponse struct {
 	Candidates []struct {
@@ -84,24 +88,30 @@ type geminiResponse struct {
 
 func geminiGenerate(ctx context.Context, apiKey, prompt string, temperature float64, maxTokens int) (string, error) {
 	body, _ := json.Marshal(geminiRequest{
-		Contents:         []geminiContent{{Parts: []geminiPart{{Text: prompt}}}},
-		GenerationConfig: &geminiGenCfg{Temperature: temperature, MaxOutputTokens: maxTokens},
+		Contents: []geminiContent{{Parts: []geminiPart{{Text: prompt}}}},
+		GenerationConfig: &geminiGenCfg{
+			Temperature:     temperature,
+			MaxOutputTokens: maxTokens,
+			ThinkingConfig:  &geminiThinkingCfg{ThinkingBudget: 0},
+		},
 	})
-	url := fmt.Sprintf("%s/models/%s:generateContent?key=%s", geminiAPIBase, geminiModel, apiKey)
+	url := fmt.Sprintf("%s/models/%s:generateContent", geminiAPIBase, geminiModel)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-goog-api-key", apiKey)
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
+	const maxAIResponseBytes = 2 << 20
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxAIResponseBytes))
 
-	if resp.StatusCode == 400 || resp.StatusCode == 401 || resp.StatusCode == 403 {
+	if resp.StatusCode == 401 || resp.StatusCode == 403 {
 		return "", &AuthError{Status: resp.StatusCode, Body: string(respBody)}
 	}
 	if resp.StatusCode >= 400 {
@@ -116,42 +126,6 @@ func geminiGenerate(ctx context.Context, apiKey, prompt string, temperature floa
 		return "", nil
 	}
 	return parsed.Candidates[0].Content.Parts[0].Text, nil
-}
-
-// GetSearchQueriesFromGemini ports getSearchQueriesFromGemini (ai.ts:293-343).
-// Auth errors are returned as *AuthError so callers can re-throw them instead
-// of falling back, matching the TS behavior.
-func GetSearchQueriesFromGemini(ctx context.Context, prompt, apiKey string) ([]string, error) {
-	text, err := geminiGenerate(ctx, apiKey, searchQueryPrompt(prompt), 0.7, 200)
-	if err != nil {
-		var authErr *AuthError
-		if isAuthError(err, &authErr) {
-			return nil, err
-		}
-		return extractKeywords(prompt), nil
-	}
-	if queries := parseStringArray(text); len(queries) > 0 {
-		return queries, nil
-	}
-	return extractKeywords(prompt), nil
-}
-
-// GeneratePlaylistNameWithGemini ports generatePlaylistNameWithGemini (ai.ts:348-383).
-func GeneratePlaylistNameWithGemini(ctx context.Context, prompt, apiKey string) (string, error) {
-	text, err := geminiGenerate(ctx, apiKey, namePrompt(prompt), 0.8, 50)
-	if err != nil {
-		// TS: logs a warning and falls back, never propagates.
-		return generatePlaylistName(prompt), nil
-	}
-	if name := cleanName(text); name != "" {
-		return name, nil
-	}
-	return generatePlaylistName(prompt), nil
-}
-
-// TestGemini ports the Gemini branch of POST /api/import/ai/test (ai.ts:233-252).
-func TestGemini(ctx context.Context, apiKey string) (string, error) {
-	return geminiGenerate(ctx, apiKey, `Say "OK" if you can read this.`, 0, 0)
 }
 
 // ---- Grok ----
@@ -193,9 +167,10 @@ func grokChat(ctx context.Context, apiKey, content string, temperature float64, 
 		return "", err
 	}
 	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(resp.Body)
+	const maxAIResponseBytes = 2 << 20
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxAIResponseBytes))
 
-	if resp.StatusCode == 400 || resp.StatusCode == 401 || resp.StatusCode == 403 {
+	if resp.StatusCode == 401 || resp.StatusCode == 403 {
 		return "", &AuthError{Status: resp.StatusCode, Body: string(respBody)}
 	}
 	if resp.StatusCode >= 400 {
@@ -212,12 +187,24 @@ func grokChat(ctx context.Context, apiKey, content string, temperature float64, 
 	return parsed.Choices[0].Message.Content, nil
 }
 
-// GetSearchQueriesFromGrok ports getSearchQueriesFromGrok (ai.ts:432-481).
-func GetSearchQueriesFromGrok(ctx context.Context, prompt, apiKey string) ([]string, error) {
-	text, err := grokChat(ctx, apiKey, searchQueryPrompt(prompt), 0.7, 200)
+// provider picks the API call for "grok" or, for anything else, Gemini, plus
+// the max tokens its connection test asks for.
+func provider(name string) (generate func(ctx context.Context, apiKey, prompt string, temperature float64, maxTokens int) (string, error), testTokens int) {
+	if name == "grok" {
+		return grokChat, 10
+	}
+	return geminiGenerate, 16
+}
+
+// GetSearchQueries turns a playlist prompt into Plex search queries,
+// falling back to keyword extraction. Auth errors are returned as
+// *AuthError so callers can surface them instead of falling back.
+func GetSearchQueries(ctx context.Context, providerName, prompt, apiKey string) ([]string, error) {
+	generate, _ := provider(providerName)
+	text, err := generate(ctx, apiKey, searchQueryPrompt(prompt), 0.7, 200)
 	if err != nil {
 		var authErr *AuthError
-		if isAuthError(err, &authErr) {
+		if errors.As(err, &authErr) {
 			return nil, err
 		}
 		return extractKeywords(prompt), nil
@@ -228,10 +215,13 @@ func GetSearchQueriesFromGrok(ctx context.Context, prompt, apiKey string) ([]str
 	return extractKeywords(prompt), nil
 }
 
-// GeneratePlaylistNameWithGrok ports generatePlaylistNameWithGrok (ai.ts:486-520).
-func GeneratePlaylistNameWithGrok(ctx context.Context, prompt, apiKey string) (string, error) {
-	text, err := grokChat(ctx, apiKey, namePrompt(prompt), 0.8, 50)
+// GeneratePlaylistName asks the provider for a short playlist name, falling
+// back to one derived from the prompt.
+func GeneratePlaylistName(ctx context.Context, providerName, prompt, apiKey string) (string, error) {
+	generate, _ := provider(providerName)
+	text, err := generate(ctx, apiKey, namePrompt(prompt), 0.8, 50)
 	if err != nil {
+		// Falls back, never propagates.
 		return generatePlaylistName(prompt), nil
 	}
 	if name := cleanName(text); name != "" {
@@ -240,19 +230,10 @@ func GeneratePlaylistNameWithGrok(ctx context.Context, prompt, apiKey string) (s
 	return generatePlaylistName(prompt), nil
 }
 
-// TestGrok ports the Grok branch of POST /api/import/ai/test (ai.ts:212-232).
-func TestGrok(ctx context.Context, apiKey string) (string, error) {
-	return grokChat(ctx, apiKey, `Say "OK" if you can read this.`, 0, 10)
-}
-
-// ---- shared helpers ----
-
-func isAuthError(err error, target **AuthError) bool {
-	if ae, ok := err.(*AuthError); ok {
-		*target = ae
-		return true
-	}
-	return false
+// Test checks the API key works with a tiny prompt.
+func Test(ctx context.Context, providerName, apiKey string) (string, error) {
+	generate, maxTokens := provider(providerName)
+	return generate(ctx, apiKey, `Say "OK" if you can read this.`, 0, maxTokens)
 }
 
 func searchQueryPrompt(prompt string) string {
@@ -278,12 +259,15 @@ func cleanName(text string) string {
 	return quoteTrim.ReplaceAllString(name, "")
 }
 
-// parseStringArray mirrors the TS "JSON.parse then filter to non-empty
-// strings" step; any parse failure or non-array result yields nil so the
-// caller falls back to keyword extraction, same as the TS catch block.
 func parseStringArray(text string) []string {
+	cleaned := strings.TrimSpace(text)
+	if start := strings.IndexByte(cleaned, '['); start != -1 {
+		if end := strings.LastIndexByte(cleaned[start:], ']'); end != -1 {
+			cleaned = cleaned[start : start+end+1]
+		}
+	}
 	var raw []interface{}
-	if err := json.Unmarshal([]byte(text), &raw); err != nil {
+	if err := json.Unmarshal([]byte(cleaned), &raw); err != nil {
 		return nil
 	}
 	out := make([]string, 0, len(raw))
@@ -304,9 +288,9 @@ var stopWords = map[string]bool{
 	"should": true,
 }
 
-var nonWord = regexp.MustCompile(`[^\w\s]`)
+var nonWord = regexp.MustCompile(`[^\p{L}\p{N}\s]`)
 
-// extractKeywords ports the fallback keyword extractor (ai.ts:388-406).
+// extractKeywords is the fallback when the provider gives no queries.
 func extractKeywords(prompt string) []string {
 	cleaned := nonWord.ReplaceAllString(strings.ToLower(prompt), " ")
 	seen := map[string]bool{}
@@ -323,7 +307,7 @@ func extractKeywords(prompt string) []string {
 
 var leadingPhrase = regexp.MustCompile(`(?i)^(create|make|generate|build)\s+(a|an)?\s*(playlist\s+(of|with|for)?)?`)
 
-// generatePlaylistName ports the fallback name generator (ai.ts:411-424).
+// generatePlaylistName is the fallback when the provider gives no name.
 func generatePlaylistName(prompt string) string {
 	cleaned := strings.TrimSpace(leadingPhrase.ReplaceAllString(prompt, ""))
 	if len(cleaned) > 0 && len(cleaned) < 100 {

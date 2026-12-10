@@ -1,10 +1,7 @@
-// Package handlers: status.go ports StatusReportsModal.tsx to a full page
-// (the header no longer opens it as a modal - see templates/layout.html's
-// header nav and its doc comment) built entirely from data other handlers
+// Package handlers: status.go is the status-reports page, built entirely from data other handlers
 // already load: Plex playlists (for the per-source/track/duration tallies),
 // db.GetUserMissingTracks (missing count) and db.GetUserRecentExecutions
-// (schedule run history), all summed server-side instead of shipped to the
-// client as JSON for a useMemo to reduce.
+// (schedule run history), all summed server-side.
 package handlers
 
 import (
@@ -18,7 +15,6 @@ import (
 
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
-	"github.com/drevilish/playlist-lab/internal/services/plex"
 )
 
 type StatusHandler struct {
@@ -44,7 +40,7 @@ type freqCount struct {
 	Count int
 }
 
-// formatDurationHM mirrors StatusReportsModal.tsx's formatDuration: total
+// formatDurationHM formats total
 // playlist duration in ms as "Nd Nh" (days omitted once under 24h).
 func formatDurationHM(ms int) string {
 	totalHours := ms / 3600000
@@ -58,10 +54,11 @@ func formatDurationHM(ms int) string {
 
 func (h *StatusHandler) page(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	data := map[string]any{"User": user}
+	isAdmin, _ := db.IsAdmin(h.DB, user.ID)
+	data := map[string]any{"User": user, "IsAdmin": isAdmin}
 	render := func() {
 		if IsModalRequest(r) {
-			h.Tmpl.RenderModal(w, r, "status", "Status", data)
+			h.Tmpl.RenderModal(w, r, "status", "Status and reports", data)
 			return
 		}
 		h.Tmpl.RenderPage(w, r, "status", data)
@@ -73,7 +70,8 @@ func (h *StatusHandler) page(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	client := plex.NewClient(userServer.ServerURL, plex.ResolveToken(user.PlexToken, userServer.AccessToken.String), h.PlexAuth.ClientID, "Playlist Lab")
+	data["HasPlexServer"] = true
+	client := plexClient(h.PlexAuth.ClientID, user, userServer)
 	plexPlaylists, err := client.GetPlaylists()
 	if err != nil {
 		data["PlexError"] = true
@@ -95,9 +93,12 @@ func (h *StatusHandler) page(w http.ResponseWriter, r *http.Request) {
 		if p.Smart {
 			smartCount++
 		}
-		label := "Plex"
+		label := "Made in Plex"
 		if s, ok := sourceByPlexID[p.RatingKey]; ok && s != "plex" {
 			label = strings.ToUpper(s[:1]) + s[1:]
+			if l, ok := sourceLabels[s]; ok {
+				label = l
+			}
 		}
 		bySource[label]++
 	}
@@ -105,7 +106,12 @@ func (h *StatusHandler) page(w http.ResponseWriter, r *http.Request) {
 	for label, count := range bySource {
 		sourceList = append(sourceList, sourceCount{label, count})
 	}
-	sort.Slice(sourceList, func(i, j int) bool { return sourceList[i].Count > sourceList[j].Count })
+	sort.Slice(sourceList, func(i, j int) bool {
+		if sourceList[i].Count != sourceList[j].Count {
+			return sourceList[i].Count > sourceList[j].Count
+		}
+		return sourceList[i].Label < sourceList[j].Label // stable across reloads
+	})
 
 	missingTracks, _ := db.GetUserMissingTracks(h.DB, user.ID)
 
@@ -118,7 +124,12 @@ func (h *StatusHandler) page(w http.ResponseWriter, r *http.Request) {
 	for freq, count := range byFreq {
 		freqList = append(freqList, freqCount{freq, count})
 	}
-	sort.Slice(freqList, func(i, j int) bool { return freqList[i].Count > freqList[j].Count })
+	sort.Slice(freqList, func(i, j int) bool {
+		if freqList[i].Count != freqList[j].Count {
+			return freqList[i].Count > freqList[j].Count
+		}
+		return freqList[i].Freq < freqList[j].Freq
+	})
 
 	executions, _ := db.GetUserRecentExecutions(h.DB, user.ID, 100)
 	var succeeded, failed int

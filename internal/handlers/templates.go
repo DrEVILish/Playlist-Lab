@@ -5,15 +5,16 @@ import (
 	"fmt"
 	"html/template"
 	"io/fs"
-	"log/slog"
 	"net/http"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/version"
 )
 
 // tmplFuncs are available to every page/partial template. "now" backs the
@@ -30,18 +31,12 @@ var notificationTypeLabels = map[string]string{
 	"mix":            "Mix generation",
 }
 
-// serviceLogos maps a ServiceMeta.Icon value to the static/service-logos/
-// file (without extension) that backs it - originally a 1:1 map.Icon==
-// filename, now also handling two icons sharing one file: youtube-music
-// uses the plain YouTube mark rather than a separate one, since they're the
-// same service to a user picking an import source. CSS filters (see
-// .source-tab-icon/.playlist-source-logo) theme every mark to the app's
-// SciFi palette rather than rendering each one's fixed brand colors.
-var serviceLogos = map[string]string{
-	"amazon": "amazon", "apple": "apple", "aria": "aria", "billboard": "billboard",
-	"deezer": "deezer", "lastfm": "lastfm", "listenbrainz": "listenbrainz",
-	"plex": "plex", "qobuz": "qobuz", "spotify": "spotify", "tidal": "tidal",
-	"youtube": "youtube", "youtube-music": "youtube",
+var sourceLabels = map[string]string{
+	"amazon": "Amazon Music", "apple": "Apple Music", "aria": "ARIA Charts",
+	"billboard": "Billboard", "deezer": "Deezer", "lastfm": "Last.fm",
+	"listenbrainz": "ListenBrainz", "plex": "Plex", "qobuz": "Qobuz",
+	"spotify": "Spotify", "tidal": "Tidal", "youtube": "YouTube",
+	"youtube-music": "YouTube Music", "ai": "AI", "file": "File",
 }
 
 // facetExampleWords backs the "facetExample" template func above - one
@@ -69,14 +64,7 @@ var tmplFuncs = template.FuncMap{
 	// filter popovers (a checkbox-style option is "checked" when its value
 	// is anywhere in the active filter's slice, not just an exact single
 	// match) - html/template has no built-in slice-membership test.
-	"hasString": func(list []string, val string) bool {
-		for _, v := range list {
-			if v == val {
-				return true
-			}
-		}
-		return false
-	},
+	"hasString": slices.Contains[[]string, string],
 	// replace backs the Dynamic Collections title format field's live
 	// example preview (a real "<<key_name>>" substitution shown server-side
 	// on first render, kept in sync client-side by dynamic-collection-
@@ -94,17 +82,31 @@ var tmplFuncs = template.FuncMap{
 		}
 		return "Action"
 	},
-	// notificationTypeLabel backs the bell's per-item title line, matching
-	// NotificationCenter.tsx's TYPE_LABEL map (plus "mix", which this Go
-	// port added and the React map never had a type for).
+	// notificationTypeLabel backs the bell's per-item title line.
 	"notificationTypeLabel": func(t string) string {
 		if label, ok := notificationTypeLabels[t]; ok {
 			return label
 		}
 		return t
 	},
-	// relativeTime backs the bell's per-item timestamp, matching
-	// NotificationCenter.tsx's relativeTime().
+	// lampState maps a "success"/"failed"/"running"/"" status string (the
+	// shape playlists.go/collections.go's LastRunStatus and admin
+	// enabled/disabled flags already use) onto ftl-themes' .lamp modifier
+	// class - "" (never run) deliberately maps to "", since a bare .lamp
+	// with no is-* class is already the lamp's off/unlit state.
+	"lampState": func(status string) string {
+		switch status {
+		case "success":
+			return "is-on"
+		case "failed":
+			return "is-error"
+		case "running":
+			return "is-active"
+		default:
+			return ""
+		}
+	},
+	// relativeTime backs the bell's per-item timestamp.
 	"relativeTime": func(t time.Time) string {
 		seconds := int(time.Since(t).Seconds())
 		if seconds < 0 {
@@ -131,19 +133,23 @@ var tmplFuncs = template.FuncMap{
 	// add backs 1-based row numbers in list partials (e.g. cross-import's
 	// playlist list falling back to a plain index when there's no cover art).
 	"add": func(a, b int) int { return a + b },
-	// serviceLogo backs the import-page source picker (ServiceMeta.Icon is
-	// an internal id like "deezer"/"youtube-music", not literal display
-	// text - it used to render as the id string itself before this
-	// existed). A source with no entry in serviceLogos gets "" so the
-	// template falls back to a plain initials badge.
-	"serviceLogo": func(icon string) string {
-		if file, ok := serviceLogos[icon]; ok {
-			return "/static/service-logos/" + file + ".svg"
+	// appVersion exposes the running build version to pages and partials for
+	// cache-busting static JS and manifest URLs (?v={{appVersion}}).
+	"appVersion": version.String,
+	// sourceLabel is a playlist source id as people say it ("apple" ->
+	// "Apple Music"): text stays readable in every theme, where brand
+	// wordmarks drawn for light or dark backgrounds don't.
+	"sourceLabel": func(id string) string {
+		if l, ok := sourceLabels[id]; ok {
+			return l
 		}
-		return ""
+		if id == "" {
+			return ""
+		}
+		return strings.ToUpper(id[:1]) + id[1:]
 	},
 	// initials backs that same fallback badge - first two letters of the
-	// service name, upper-cased, matching ServiceIcon.tsx's FallbackIcon.
+	// service name, upper-cased.
 	"initials": func(name string) string {
 		r := []rune(strings.ToUpper(name))
 		if len(r) > 2 {
@@ -157,40 +163,25 @@ var tmplFuncs = template.FuncMap{
 	"join": func(items []string) string { return strings.Join(items, ", ") },
 	// dateFromUnix backs "Date Added" on the home page - unix seconds (0 for
 	// playlists never tracked through Playlist Lab) to a short date string.
-	"dateFromUnix": func(sec int64) string {
-		if sec == 0 {
-			return ""
-		}
-		return time.Unix(sec, 0).Format("Jan 2, 2006")
-	},
+	"dateFromUnix": dateFromUnix,
 	// dateFromUnixMilli is dateFromUnix for the columns stored in
-	// milliseconds (e.g. playlist_shares.shared_at), matching
-	// database.ts's Date.now()-based timestamps.
+	// milliseconds (e.g. playlist_shares.shared_at).
 	"dateFromUnixMilli": func(ms int64) string {
 		if ms == 0 {
 			return ""
 		}
 		return time.UnixMilli(ms).Format("Jan 2, 2006")
 	},
-	// formatDuration backs the Duration column - ms to "1h 23m"/"45m",
-	// matching PlaylistsPage.tsx's formatDuration. Playlist/sync *total*
-	// duration per DESIGN.md §7 - never used for a single track.
-	"formatDuration": func(ms int64) string {
-		totalMinutes := ms / 60000
-		hours := totalMinutes / 60
-		minutes := totalMinutes % 60
-		if hours > 0 {
-			return fmt.Sprintf("%dh %dm", hours, minutes)
-		}
-		return fmt.Sprintf("%dm", minutes)
-	},
-	// formatTrackDuration backs a single track's duration (m:ss, DESIGN.md
-	// §7) - distinct from formatDuration's h:mm playlist-total form.
+	// formatDuration backs the Duration column - ms to "1h 23m"/"45m".
+	// Playlist/sync *total* duration - never used for a single track.
+	"formatDuration": formatPlaylistDuration,
+	// formatTrackDuration backs a single track's duration (m:ss) -
+	// distinct from formatDuration's h:mm playlist-total form.
 	"formatTrackDuration": func(ms int64) string {
 		seconds := ms / 1000
 		return fmt.Sprintf("%d:%02d", seconds/60, seconds%60)
 	},
-	// relativeUnix backs "Date Added"/"Last Run" (DESIGN.md §7): a coarse
+	// relativeUnix backs "Date Added"/"Last Run": a coarse
 	// relative string ("2 days ago"), with the exact timestamp left for the
 	// caller to put in a title="" tooltip via dateFromUnix. Day/month/year
 	// buckets are approximate (30/365-day months/years) - fine for a UI
@@ -230,28 +221,18 @@ var tmplFuncs = template.FuncMap{
 			return fmt.Sprintf("%d years ago", years)
 		}
 	},
-	// sortArrow shows the active sort column's direction, mirroring
-	// SortableHeader's ▲/▼ in PlaylistsPage.tsx.
-	"sortArrow": func(key, curSort, curDir string) string {
+	// ariaSort is a sortable <th>'s aria-sort value: "ascending"/
+	// "descending" on the active sort column, "none" (sortable, not sorted)
+	// elsewhere. ftl-themes draws the arrow and the clickable look from the
+	// attribute (CONTRACT.md "Tables"), and it's what a screen reader reads.
+	"ariaSort": func(key, curSort, curDir string) string {
 		if curSort != key {
-			return ""
+			return "none"
 		}
 		if curDir == "desc" {
-			return "▼"
+			return "descending"
 		}
-		return "▲"
-	},
-	// toggleDir backs the mobile playlists sortbar's standalone direction
-	// button (PlaylistsPage.tsx's setSortDir toggle) - unlike sortArrow/
-	// SortHref, it flips the direction regardless of which column is
-	// active, since the mobile sort key (a <select>) and direction (this
-	// button) are independent controls, not one combined toggle-on-click
-	// per column like the desktop table's headers.
-	"toggleDir": func(curDir string) string {
-		if curDir == "desc" {
-			return "asc"
-		}
-		return "desc"
+		return "ascending"
 	},
 	"joinFloats": func(items []float64) string {
 		parts := make([]string, len(items))
@@ -260,6 +241,23 @@ var tmplFuncs = template.FuncMap{
 		}
 		return strings.Join(parts, ", ")
 	},
+}
+
+func dateFromUnix(sec int64) string {
+	if sec == 0 {
+		return ""
+	}
+	return time.Unix(sec, 0).Format("Jan 2, 2006")
+}
+
+func formatPlaylistDuration(ms int64) string {
+	totalMinutes := ms / 60000
+	hours := totalMinutes / 60
+	minutes := totalMinutes % 60
+	if hours > 0 {
+		return fmt.Sprintf("%dh %dm", hours, minutes)
+	}
+	return fmt.Sprintf("%dm", minutes)
 }
 
 // Templates loads the layout + per-page templates (each combined with the
@@ -315,18 +313,6 @@ func LoadTemplates(fsys fs.FS) (*Templates, error) {
 	return &Templates{pages: pages, partials: partials}, nil
 }
 
-// RenderPage renders name inside the shared "base" layout, which reads
-// .User from data to decide whether to show the header/footer chrome at
-// all (see layout.html) - so every caller needs it there. Rather than
-// leaving that as an easy-to-forget convention (found the hard way: editor
-// and setup's RenderPage calls never set it, silently losing their header
-// and footer entirely once layout.html started gating on it), RenderPage
-// fills it in here from the request's own session if the caller's data
-// didn't already set it, the same value every caller that does set it
-// explicitly already computes via auth.CurrentUser(r). A caller passing
-// nil (login's RenderPage(w, r, "login", nil) - genuinely no user) still
-// gets a real, possibly-nil User key rather than a template lookup on a
-// bare nil interface.
 // pageTitles names each RenderPage template for the <title> tag - every
 // page rendered "Playlist Lab" with no per-page distinction, so every
 // browser tab/history entry looked identical no matter which page was
@@ -339,13 +325,25 @@ var pageTitles = map[string]string{
 	"home":                "Playlists",
 	"import":              "Import a Playlist",
 	"missing":             "Missing Tracks",
-	"mixes":               "Generate Mixes",
-	"mix_templates":       "Mix Templates",
+	"mixes":               "Mixes",
+	"mix_templates":       "Saved Mixes",
 	"settings":            "Settings",
 	"setup":               "Plex Server",
 	"status":              "Status & Reports",
 }
 
+// RenderPage renders name inside the shared "base" layout, which reads
+// .User from data to decide whether to show the header/footer chrome at
+// all (see layout.html) - so every caller needs it there. Rather than
+// leaving that as an easy-to-forget convention (found the hard way: editor
+// and setup's RenderPage calls never set it, silently losing their header
+// and footer entirely once layout.html started gating on it), RenderPage
+// fills it in here from the request's own session if the caller's data
+// didn't already set it, the same value every caller that does set it
+// explicitly already computes via auth.CurrentUser(r). A caller passing
+// nil (login's RenderPage(w, r, "login", nil) - genuinely no user) still
+// gets a real, possibly-nil User key rather than a template lookup on a
+// bare nil interface.
 func (t *Templates) RenderPage(w http.ResponseWriter, r *http.Request, name string, data any) {
 	tmpl, ok := t.pages[name]
 	if !ok {
@@ -379,7 +377,9 @@ func (t *Templates) RenderModal(w http.ResponseWriter, r *http.Request, name, ti
 		return
 	}
 	var buf strings.Builder
-	if err := tmpl.ExecuteTemplate(&buf, "content", t.pageData(r, data)); err != nil {
+	m := t.pageData(r, data)
+	m["InModal"] = true // the modal header carries the title; pages skip their own
+	if err := tmpl.ExecuteTemplate(&buf, "content", m); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -401,7 +401,7 @@ func IsModalRequest(r *http.Request) bool {
 // textScaleMultiplier maps a Settings > Appearance choice to the CSS
 // multiplier templates/layout.html's <html> sets --text-scale to. Kept next
 // to pageData rather than in JS, now that the value is rendered server-side
-// (DESIGN.md §14) instead of read from localStorage on every page load.
+// instead of read from localStorage on every page load.
 var textScaleMultiplier = map[string]string{
 	"small":  "0.9",
 	"medium": "1",
@@ -409,24 +409,25 @@ var textScaleMultiplier = map[string]string{
 }
 
 // pageData ensures data (RenderPage/RenderModal's map[string]any, or nil)
-// has "User", "TextScale", and "IsPlexOwner" keys, filling them in from the
-// request's session/DB if the caller didn't already set one - see
+// has "User", "TextScale", "Theme", and "IsPlexOwner" keys, filling them in
+// from the request's session/DB if the caller didn't already set one - see
 // RenderPage's original doc comment for why this can't just be left to each
-// caller. IsPlexOwner drives the Collections nav link (DESIGN.md §11.11)
+// caller. IsPlexOwner drives the Collections nav link
 // across every page via the shared layout.html base, so it's centralized
 // here rather than requiring each handler to set it individually.
 func (t *Templates) pageData(r *http.Request, data any) map[string]any {
+	user := auth.CurrentUser(r)
 	m, ok := data.(map[string]any)
 	if !ok {
 		m = map[string]any{}
 	}
 	if _, exists := m["User"]; !exists {
-		m["User"] = auth.CurrentUser(r)
+		m["User"] = user
 	}
 	if _, exists := m["TextScale"]; !exists {
 		m["TextScale"] = "1"
 		if t.DB != nil {
-			if user := auth.CurrentUser(r); user != nil {
+			if user != nil {
 				if scale, err := db.GetTextScale(t.DB, user.ID); err == nil {
 					if mult, ok := textScaleMultiplier[scale]; ok {
 						m["TextScale"] = mult
@@ -435,30 +436,119 @@ func (t *Templates) pageData(r *http.Request, data any) map[string]any {
 			}
 		}
 	}
-	if _, exists := m["IsPlexOwner"]; !exists {
-		m["IsPlexOwner"] = false
+	// Theme: the ftl-themes slug for <html data-theme="..."> and the one
+	// bundle layout.html links. The app has no CSS of its own, so a user
+	// who never picked one ("" in user_settings) gets defaultTheme rather
+	// than no theme. Server-rendered like TextScale above, for the same
+	// reason - set before first paint, no flash of the wrong theme.
+	if _, exists := m["Theme"]; !exists {
+		m["Theme"] = defaultTheme
 		if t.DB != nil {
-			if user := auth.CurrentUser(r); user != nil {
-				if servers, err := db.GetUserServers(t.DB, user.ID); err == nil {
-					for _, s := range servers {
-						if s.IsOwner {
-							m["IsPlexOwner"] = true
-							break
-						}
-					}
+			if user != nil {
+				// findTheme: a slug upstream has since removed would link a
+				// stylesheet that no longer exists - an unstyled page.
+				if theme, err := db.GetTheme(t.DB, user.ID); err == nil && findTheme(theme) != nil {
+					m["Theme"] = theme
 				}
 			}
+		}
+	}
+	// The theme's palette variant (<html data-variant>) and, for a theme
+	// that declares a tint, the user's saved colour for it (rendered as the
+	// tint token inline on <html>, CONTRACT.md "Theme tint"). Both are
+	// dropped when they don't belong to the theme being rendered.
+	if _, exists := m["ThemeVariant"]; !exists {
+		m["ThemeVariant"] = ""
+		m["ThemeTint"] = nil
+		if user != nil && t.DB != nil {
+			slug, _ := m["Theme"].(string)
+			if v, err := db.GetThemeVariant(t.DB, user.ID); err == nil && isValidVariant(slug, v) {
+				m["ThemeVariant"] = v
+			}
+			if th := findTheme(slug); th != nil && th.Tint != nil {
+				if tints, err := db.GetThemeTints(t.DB, user.ID); err == nil && hexColor.MatchString(tints[slug]) && cssToken.MatchString(th.Tint.Token) {
+					// html/template won't interpolate a custom-property
+					// *name* into a style attribute, so the declaration is
+					// built here - safe: both parts are regex-validated.
+					m["ThemeTint"] = template.CSS("; " + th.Tint.Token + ": " + tints[slug])
+				}
+			}
+		}
+	}
+	m["ThemeVersion"] = themeVersion
+	m["AppVersion"] = version.String()
+	m["Path"] = r.URL.Path
+	m["Section"] = navSection(r.URL.Path) // marks the current .nav-item in layout.html
+	// IsPlexOwner gates Collections; the status footer names the server
+	// and library every music feature works against.
+	if t.DB != nil {
+		if user != nil {
+			if servers, err := db.GetUserServers(t.DB, user.ID); err == nil {
+				owner := false
+				for _, s := range servers {
+					owner = owner || s.IsOwner
+					if s.IsDefault || len(servers) == 1 {
+						m["DefaultServer"] = s
+					}
+				}
+				if _, exists := m["IsPlexOwner"]; !exists {
+					m["IsPlexOwner"] = owner
+				}
+			}
+		}
+	}
+	if _, exists := m["IsPlexOwner"]; !exists {
+		m["IsPlexOwner"] = false
+	}
+	// The nav's Missing tracks count, so unresolved tracks are visible
+	// from every page rather than only on the Playlists stats row.
+	if _, exists := m["NavMissingCount"]; !exists && t.DB != nil {
+		if user != nil {
+			m["NavMissingCount"], _ = db.CountUserMissingTracks(t.DB, user.ID)
 		}
 	}
 	return m
 }
 
+// navSection maps a request path to the main-nav entry it belongs under,
+// so sub-pages (an editor, Mix templates, Dynamic collections) keep their
+// section highlighted.
+func navSection(path string) string {
+	switch {
+	case path == "/" || strings.HasPrefix(path, "/playlists"):
+		return "playlists"
+	case strings.HasPrefix(path, "/missing"):
+		return "missing"
+	case strings.HasPrefix(path, "/import"):
+		return "import"
+	case strings.HasPrefix(path, "/mix"):
+		return "mixes"
+	case strings.HasPrefix(path, "/collections"), strings.HasPrefix(path, "/dynamic-collections"):
+		return "collections"
+	case strings.HasPrefix(path, "/cross-import"):
+		return "export"
+	}
+	return ""
+}
+
 func (t *Templates) RenderPartial(w http.ResponseWriter, name string, data any) {
-	execute(w, t.partials, name, data)
+	t.RenderPartialStatus(w, http.StatusOK, name, data)
+}
+
+func (t *Templates) RenderPartialStatus(w http.ResponseWriter, status int, name string, data any) {
+	if t == nil || t.partials == nil {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		if status > 0 {
+			w.WriteHeader(status)
+		}
+		return
+	}
+	executeStatus(w, status, t.partials, name, data)
 }
 
 // RenderErrorPage renders templates/error.html inside the shared "base"
-// layout (DESIGN.md §10: 404/500 keep the app's shell instead of a plain
+// layout (404/500 keep the app's shell instead of a plain
 // http.Error() body) at the given HTTP status. Not routed through RenderPage
 // since that always writes an implicit 200 - the status has to be set before
 // the body is written, so this sets it directly rather than layering on top.
@@ -474,9 +564,5 @@ func (t *Templates) RenderErrorPage(w http.ResponseWriter, r *http.Request, code
 		"ErrorTitle":   title,
 		"ErrorMessage": message,
 	})
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(code)
-	if err := tmpl.ExecuteTemplate(w, "base", m); err != nil {
-		slog.Error("error page render failed", "code", code, "error", err)
-	}
+	executeStatus(w, code, tmpl, "base", m)
 }

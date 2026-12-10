@@ -1,15 +1,17 @@
-// Command server is the Go+HTMX replacement for the Node/Express backend,
-// built out phase by phase per /root/.claude/plans/think-about-how-we-valiant-island.md.
-// Phase 0 (auth) and Phase 1 (Plex server setup + playlist CRUD) so far -
-// matching, adapters, scheduling, scraping, and AI/mixes land in later
-// phases.
+// Command server runs the Playlist Lab web app and background jobs.
 package main
 
 import (
+	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -27,7 +29,6 @@ import (
 	"github.com/drevilish/playlist-lab/internal/adapters/spotify"
 	"github.com/drevilish/playlist-lab/internal/adapters/tidal"
 	"github.com/drevilish/playlist-lab/internal/adapters/youtube"
-	"github.com/drevilish/playlist-lab/internal/adapters/youtubemusic"
 	"github.com/drevilish/playlist-lab/internal/adapters/youtubeplain"
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/config"
@@ -36,15 +37,20 @@ import (
 	"github.com/drevilish/playlist-lab/internal/handlers"
 	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/actionqueue"
+	"github.com/drevilish/playlist-lab/internal/services/browser"
 	"github.com/drevilish/playlist-lab/internal/services/crossimport"
 	"github.com/drevilish/playlist-lab/internal/services/deemix"
 	"github.com/drevilish/playlist-lab/internal/services/importreview"
 	"github.com/drevilish/playlist-lab/internal/services/jobs"
+	"github.com/drevilish/playlist-lab/internal/services/lastfm"
 	"github.com/drevilish/playlist-lab/internal/services/lidarr"
+	"github.com/drevilish/playlist-lab/internal/services/matching"
 	"github.com/drevilish/playlist-lab/internal/services/mixes"
+	"github.com/drevilish/playlist-lab/internal/services/musicbrainz"
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
 	schedulerjob "github.com/drevilish/playlist-lab/internal/services/scheduler"
 	"github.com/drevilish/playlist-lab/internal/session"
+	"github.com/drevilish/playlist-lab/internal/version"
 	"github.com/drevilish/playlist-lab/static"
 	"github.com/drevilish/playlist-lab/templates"
 )
@@ -56,11 +62,9 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Mirrors utils/logger.ts: stdout (for the systemd journal, unchanged)
-	// plus size-rotated ./logs/combined.log and ./logs/error.log, so any
-	// ops tooling built around those file paths keeps working post-cutover.
-	// The admin in-app log-viewer tab remains deferred (handlers/admin.go's
-	// header comment) - this only restores the files themselves.
+	// stdout (for the systemd journal) plus size-rotated ./logs/combined.log
+	// and ./logs/error.log, so ops tooling built around those file paths
+	// keeps working. The admin log viewer (handlers/admin_logs.go) reads them.
 	closeLogs, err := logging.Setup(cfg.LogDir, cfg.LogLevel)
 	if err != nil {
 		slog.Error("failed to set up logging", "error", err)
@@ -68,6 +72,9 @@ func main() {
 	}
 	defer closeLogs()
 
+	db.SetEncryptionKey(cfg.SessionSecret)
+	lastfm.SetAPIKey(cfg.LastFMAPIKey)
+	browser.SetBinaryPath(cfg.ObscuraBin)
 	sqlDB, err := db.Open(cfg.DatabasePath)
 	if err != nil {
 		slog.Error("failed to open database", "error", err)
@@ -76,6 +83,12 @@ func main() {
 	defer sqlDB.Close()
 
 	reencryptLegacySpotifyCredentials(sqlDB, cfg.SessionSecret)
+
+	if n, err := db.FailInterruptedScheduleExecutions(sqlDB); err != nil {
+		slog.Warn("failed to close out interrupted schedule executions", "error", err)
+	} else if n > 0 {
+		slog.Info("marked interrupted schedule executions as failed", "count", n)
+	}
 
 	// A level set from the admin Logs tab outranks LOG_LEVEL, and has to be
 	// reapplied here because logging.Setup ran before the database was open.
@@ -97,7 +110,7 @@ func main() {
 		os.Exit(1)
 	}
 	// Lets pageData (templates.go) look up the current user's saved
-	// text-size preference server-side (DESIGN.md §14) instead of every
+	// text-size preference server-side instead of every
 	// page reading it from localStorage after load.
 	tmpl.DB = sqlDB
 
@@ -112,18 +125,24 @@ func main() {
 	plexClient := auth.NewPlexClient(cfg.PlexClientID, "Playlist Lab")
 
 	r := chi.NewRouter()
-	r.Use(middleware.Logger)
+	// Gzip HTML/CSS/JS/JSON/SVG (~10x smaller on large playlist tables).
+	// chi's Compress skips text/event-stream by default so SSE still flushes.
+	r.Use(middleware.Compress(5))
 	// handlers.Recoverer replaces chi's default: same recover+log-stack
-	// behavior, but answers with the themed error page (DESIGN.md §10)
+	// behavior, but answers with the themed error page
 	// instead of chi's plain "500 Internal Server Error" text body.
 	r.Use(handlers.Recoverer(tmpl))
+	handlers.SetTrustProxy(cfg.TrustProxy)
 	if cfg.TrustProxy {
 		r.Use(middleware.RealIP)
 	}
 	r.Use(mw.WithSession)
 	r.Use(mw.OptionalAuth)
+	// After OptionalAuth so a logged failure carries the user id.
+	r.Use(handlers.LogFailures)
+	handlers.RegisterClientErrors(r, mw)
 
-	// Themed 404/405 (DESIGN.md §10) - both run through the same top-level
+	// Themed 404/405 - both run through the same top-level
 	// middleware stack above (WithSession/OptionalAuth included), so .User
 	// still renders the real header for a logged-in user who hits a bad URL.
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
@@ -133,21 +152,31 @@ func main() {
 		tmpl.RenderErrorPage(w, r, http.StatusMethodNotAllowed, "Method not allowed", "That action isn't supported on this page.")
 	})
 
-	// go:embed files carry a zero mtime, so http.FileServerFS never emits a
-	// Last-Modified/ETag validator for them - with no Cache-Control either,
-	// browsers are left to their own heuristics for how long to keep an old
-	// build's JS/CSS around after a deploy, which is exactly the kind of
-	// "works in a clean session, breaks after a normal refresh" staleness
-	// this app hit right after each of today's live redeploys. Forcing
-	// revalidation on every load keeps every reload on the current build.
-	staticHandler := http.StripPrefix("/static/", http.FileServerFS(static.FS))
-	r.Handle("/static/*", http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	r.Handle("/static/*", handlers.StaticHandler(static.FS))
+	// Browsers ask for /favicon.ico on pages with no <link rel="icon">
+	// (a plain-text error, a download).
+	r.Get("/favicon.ico", func(w http.ResponseWriter, req *http.Request) {
+		http.Redirect(w, req, "/static/favicon.ico", http.StatusMovedPermanently)
+	})
+	// Older builds registered a Service Worker at /sw.js. Returning 404 leaves
+	// stale workers polling on every navigation and potentially serving cached
+	// pre-update responses. Serving a self-unregistering worker cleanly clears
+	// old caches and removes the registration on the next browser check.
+	r.Get("/sw.js", func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
-		staticHandler.ServeHTTP(w, req)
-	}))
+		_, _ = w.Write([]byte("self.addEventListener('install',function(){self.skipWaiting();});" +
+			"self.addEventListener('activate',function(e){e.waitUntil(" +
+			"caches.keys().then(function(k){return Promise.all(k.map(function(n){return caches.delete(n);}));})" +
+			".then(function(){return self.registration.unregister();}));});\n"))
+	})
+	r.Get("/healthz", func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok", "version": version.String()})
+	})
 
 	handlers.RegisterAuth(r, &handlers.AuthHandler{
-		DB: sqlDB, Plex: plexClient, Auth: mw, Store: store,
+		DB: sqlDB, Plex: plexClient, Store: store,
 		Secure: secure, Tmpl: tmpl,
 	})
 	notificationStore := notifications.NewStore()
@@ -174,16 +203,9 @@ func main() {
 		DB: sqlDB, PlexAuth: plexClient, Tmpl: tmpl, Notifications: notificationStore, Queue: actionQueue, Mixes: mixService,
 	})
 
-	// Cross-import (Phase 6c) only ever exposes Plex as a source and
-	// YouTube as a target (see cross-import.ts's FILTER comments, ported
-	// verbatim rather than re-opened), and plain import (Phase 6e) has a
-	// Go SourceAdapter for deezer/listenbrainz/youtube (public playlist
-	// scraping) plus, as of Phase 5/5b, apple/tidal/amazon/qobuz (chromedp
-	// browser scrape - see adapters/{apple,tidal,amazon,qobuz}/source.go),
-	// and now spotify (per-user token or client-credentials Web API,
-	// internal/adapters/spotify/source.go) and youtube-music (unauthenticated
-	// innertube browse, internal/adapters/youtubemusic/target.go's
-	// FetchTracks). Both handlers share one registry.
+	// One registry serves both cross-import (Plex as the source) and plain
+	// import. apple/tidal/amazon/qobuz scrape with a headless browser;
+	// spotify uses a per-user token or client-credentials Web API.
 	registry := adapters.NewRegistry()
 	registry.RegisterSource(plex.NewSource(sqlDB, plexClient))
 	registry.RegisterSource(deezer.NewSource())
@@ -200,18 +222,14 @@ func main() {
 	// Spotify's Web API 403s a client-credentials token on most playlist
 	// reads unless the app is in Extended Quota Mode (a Spotify-side
 	// approval, not something this app can route around) - the source
-	// above worked for nothing until the user's own OAuth token is used
-	// instead. spotify.Target already implements the full OAuthCapable
-	// flow (GetOAuthURL/HandleOAuthCallback/HasValidConnection); it just
-	// sat unregistered, so "Connect Spotify" never appeared next to
-	// YouTube's under Connected Services. Registering it as a target is
-	// what makes cross_import.go's existing generic OAuth routes
-	// (/cross-import/oauth/spotify/...) available for it.
+	// above needs the user's own OAuth token. Registering spotify.Target
+	// (which implements OAuthCapable) is what puts "Connect Spotify" under
+	// Connected Services and enables cross_import.go's generic OAuth routes
+	// (/cross-import/oauth/spotify/...) for it.
 	registry.RegisterTarget(spotify.NewTarget(sqlDB, cfg.SessionSecret, cfg.SpotifyRedirectURI))
-	registry.RegisterSource(youtubemusic.NewTarget(sqlDB, cfg.SessionSecret))
 	// Same admin_config-overrides-env pattern as deemix_arl/lidarr below -
 	// lets an admin paste Google OAuth credentials into /admin instead of
-	// editing .env and restarting (routes/youtube-config.ts's approach).
+	// editing .env and restarting.
 	youtubeClientID, youtubeClientSecret, youtubeRedirectURI := cfg.YouTubeClientID, cfg.YouTubeClientSecret, cfg.YouTubeRedirectURI
 	if v, ok, _ := db.GetAdminConfig(sqlDB, "youtube_client_id"); ok {
 		youtubeClientID = v
@@ -224,13 +242,15 @@ func main() {
 	}
 	youtubeTarget := youtube.NewTarget(sqlDB, cfg.SessionSecret, youtubeClientID, youtubeClientSecret, youtubeRedirectURI)
 	registry.RegisterTarget(youtubeTarget)
+	crossImportSessions := crossimport.NewStore()
 	handlers.RegisterCrossImport(r, mw, &handlers.CrossImportHandler{
 		DB: sqlDB, Tmpl: tmpl, Notifications: notificationStore, Queue: actionQueue,
-		Registry: registry, Sessions: crossimport.NewStore(), Store: store,
+		Registry: registry, Sessions: crossImportSessions, Store: store,
 	})
+	reviewSessions := importreview.NewStore()
 	importHandler := &handlers.ImportHandler{
 		DB: sqlDB, PlexAuth: plexClient, Tmpl: tmpl, Notifications: notificationStore, Queue: actionQueue,
-		Registry: registry, Reviews: importreview.NewStore(),
+		Registry: registry, Reviews: reviewSessions,
 	}
 	handlers.RegisterImport(r, mw, importHandler)
 	handlers.RegisterImportReview(r, mw, importHandler)
@@ -242,7 +262,7 @@ func main() {
 		Notifications: notificationStore,
 	})
 
-	// Missing tracks + acquisition (Phase 6d): deemix (our local Deezer
+	// Missing tracks + acquisition: deemix (our local Deezer
 	// downloader) and Lidarr are both plain REST clients, wired the same way
 	// as every other plex-direct handler (playlists.go, mixes.go) rather
 	// than through the cross-import adapter registry, since neither is a
@@ -258,7 +278,14 @@ func main() {
 	if v, ok, _ := db.GetAdminConfig(sqlDB, "lidarr_api_key"); ok {
 		lidarrAPIKey = v
 	}
+	mbClient := musicbrainz.New(sqlDB, version.String())
+	matching.SetLiveChecker(func(mbid string) bool {
+		live, _ := mbClient.IsLiveByMBID(context.Background(), mbid)
+		return live
+	})
 	deemixService := deemix.New(deemix.Config{ARL: deemixArl}, sqlDB, notificationStore)
+	deemixService.SetMusicBrainz(mbClient)
+	playlistsHandler.Deemix = deemixService
 	lidarrService := lidarr.New(lidarr.Config{URL: lidarrURL, APIKey: lidarrAPIKey}, sqlDB, notificationStore)
 	handlers.RegisterMissing(r, mw, &handlers.MissingHandler{
 		DB: sqlDB, PlexAuth: plexClient, Tmpl: tmpl, Notifications: notificationStore, Queue: actionQueue,
@@ -276,39 +303,33 @@ func main() {
 	// itself needs no Deemix/Lidarr/YouTube handles of its own.
 	handlers.RegisterSettings(r, mw, &handlers.SettingsHandler{DB: sqlDB, PlexAuth: plexClient, Tmpl: tmpl, Store: store, Notifications: notificationStore})
 
-	// Scheduling (Phase 6f): playlist-refresh + mix-generation schedules,
-	// closing out the schedule-checker job deferred through Phase 4/5 (see
-	// scheduler.Deps below and jobs.RunScheduleChecker's registration).
+	// Scheduling: playlist-refresh + mix-generation schedules, run by the
+	// schedule-checker job registered below.
 	schedulerDeps := schedulerjob.Deps{DB: sqlDB, Registry: registry, Mixes: mixService, ClientID: cfg.PlexClientID}
 	handlers.RegisterSchedules(r, mw, &handlers.SchedulesHandler{
 		DB: sqlDB, Tmpl: tmpl, Deps: schedulerDeps, Notifications: notificationStore,
 	})
 
-	// Collections (DESIGN.md §11.11): Kometa-style Plex Collection
-	// management, gated to the real Plex server owner (RequirePlexOwner),
-	// reusing the same scheduler.Deps built above for its refresh engine.
+	// Collections: Kometa-style Plex Collection
+	// management, gated to the real Plex server owner (RequirePlexOwner).
 	handlers.RegisterCollections(r, mw, &handlers.CollectionsHandler{
 		DB: sqlDB, PlexAuth: plexClient, Tmpl: tmpl, Notifications: notificationStore,
-		Queue: actionQueue, SchedulerDeps: schedulerDeps,
+		Queue: actionQueue,
 	})
 
-	// Dynamic Collections (DESIGN.md §11.11 / Kometa's "dynamic_collections"
+	// Dynamic Collections (Kometa's "dynamic_collections"
 	// feature): expands one set definition into many Collections rows -
 	// same gate, same background queue as Collections itself.
 	handlers.RegisterDynamicCollections(r, mw, &handlers.DynamicCollectionsHandler{
 		DB: sqlDB, PlexAuth: plexClient, Tmpl: tmpl, Notifications: notificationStore, Queue: actionQueue,
 	})
 
-	// deemix keeps downloading across a restart of this server, but the
-	// pollers watching those downloads - and the link back to the missing
-	// track each one was for - only lived in memory, so a restart left the
-	// arriving files with nothing to reconcile them. Pick them back up, and
-	// re-test the ARL now rather than waiting for the daily job, so an admin
-	// checking right after a restart sees a real answer immediately.
 	deemixService.ResumeDownloads()
-	go deemixService.CheckArlAndNotifyAdmins()
+	if cfg.EnableDeemixArlCheck && (cfg.IsProduction() || cfg.EnableJobs) {
+		go deemixService.CheckArlAndNotifyAdmins()
+	}
 
-	// Background jobs (Phase 4/5/6f).
+	// Background jobs.
 	scheduler := jobs.NewScheduler()
 	jobConfigs := []jobs.Config{
 		{
@@ -316,20 +337,10 @@ func main() {
 			Handler: func() error { return jobs.RunCacheCleanup(sqlDB) },
 			Enabled: cfg.EnableCacheCleanup,
 		},
-		// Deezer charts + ARIA charts, cached for fast popular-playlist
-		// import - see jobs.RunDailyScraper's doc for which platforms this
-		// does NOT cover (and why).
-		{
-			Name: "daily-scraper", Spec: cfg.ScraperSchedule,
-			Handler: func() error { return jobs.RunDailyScraper(sqlDB) },
-			Enabled: cfg.EnableScraperJob,
-		},
 		// The Deezer ARL deemix logs in with expires every few months;
 		// checking it on a schedule (and notifying admins on failure) turns
 		// that from "downloads have been silently failing for a week" into
-		// something someone is actually told about. Deferred until now
-		// (Phase 4 left this job body unwritten) since it needed the Deemix
-		// integration this phase ports.
+		// something someone is actually told about.
 		{
 			Name: "deemix-arl-check", Spec: cfg.DeemixArlCheckSchedule,
 			Handler: func() error { deemixService.CheckArlAndNotifyAdmins(); return nil },
@@ -337,8 +348,21 @@ func main() {
 		},
 		{
 			Name: "schedule-checker", Spec: cfg.ScheduleCheckerSchedule,
-			Handler: func() error { return jobs.RunScheduleChecker(schedulerDeps) },
+			Handler: func() error { schedulerjob.RunDue(schedulerDeps); return nil },
 			Enabled: cfg.EnableScheduleChecker,
+		},
+		// Cross-import review sessions have no other expiry - one an
+		// abandoned browser tab never confirms/cancels sits in memory for
+		// the life of the process otherwise. maxAge is well past how long
+		// the interactive flow plausibly takes. (Plain-import review and
+		// "Import from File" previews expire on their own after an hour.)
+		{
+			Name: "session-cleanup", Spec: "0 * * * *", // hourly
+			Handler: func() error {
+				crossImportSessions.Sweep(6 * time.Hour)
+				return nil
+			},
+			Enabled: true,
 		},
 	}
 	// Fed straight to the admin Schedules tab (handlers.BackgroundJob), so
@@ -353,17 +377,64 @@ func main() {
 	handlers.RegisterAdminSchedules(r, mw, &handlers.AdminSchedulesHandler{DB: sqlDB, Tmpl: tmpl, Jobs: backgroundJobs})
 	if cfg.IsProduction() || cfg.EnableJobs {
 		scheduler.Start()
-		defer scheduler.Stop()
 		slog.Info("background jobs started")
 	} else {
 		slog.Info("background jobs disabled in development mode")
 	}
 
-	addr := cfg.Host + ":" + cfg.Port
-	slog.Info("playlist-lab (go) listening", "addr", addr)
-	if err := http.ListenAndServe(addr, r); err != nil {
-		slog.Error("server exited", "error", err)
-		os.Exit(1)
+	server := &http.Server{
+		Addr:              cfg.Host + ":" + cfg.Port,
+		Handler:           http.NewCrossOriginProtection().Handler(r),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+	shutdownSignal, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+	defer browser.Close()
+
+	served := make(chan error, 1)
+	go func() { served <- server.ListenAndServe() }()
+	slog.Info("playlist-lab listening",
+		"component", "server",
+		"addr", server.Addr,
+		"version", version.String(),
+		"logLevel", logging.CurrentLevel(),
+	)
+	select {
+	case err := <-served:
+		if !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("server exited", "component", "server", "error", err)
+			os.Exit(1)
+		}
+	case <-shutdownSignal.Done():
+		shutdownStart := time.Now()
+		slog.Info("shutting down", "component", "server")
+		stopSignals()
+		workersDone := scheduler.Stop()
+		httpDeadline, cancelHTTP := context.WithTimeout(context.Background(), 8*time.Second)
+		if err := server.Shutdown(httpDeadline); err != nil {
+			slog.Warn("HTTP shutdown reached deadline", "component", "server", "error", err)
+			_ = server.Close()
+		}
+		cancelHTTP()
+		workDeadline, cancelWork := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancelWork()
+		if err := actionQueue.Wait(workDeadline); err != nil {
+			slog.Warn("shutdown interrupted queued actions", "component", "server", "error", err)
+		}
+		if err := deemixService.WaitDownloads(workDeadline); err != nil {
+			slog.Warn("shutdown interrupted Deemix downloads", "component", "server", "error", err)
+		}
+		if err := handlers.WaitBackground(workDeadline); err != nil {
+			slog.Warn("shutdown interrupted background handler jobs", "component", "server", "error", err)
+		}
+		select {
+		case <-workersDone.Done():
+		case <-workDeadline.Done():
+			slog.Warn("shutdown interrupted scheduled jobs", "component", "server")
+		}
+		slog.Info("shutdown complete", "component", "server", "durationMs", time.Since(shutdownStart).Milliseconds())
 	}
 }
 

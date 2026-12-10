@@ -3,6 +3,8 @@ package matching
 import (
 	"fmt"
 	"log/slog"
+	"sort"
+	"sync"
 
 	"github.com/drevilish/playlist-lab/internal/services/limiter"
 	"github.com/drevilish/playlist-lab/internal/services/plex"
@@ -21,58 +23,14 @@ func PickEffectiveVariant(variants []Track, result plex.Track, settings Settings
 		candidateGate := EvaluateMatchGate(variant, result, settings)
 		better := (!effectiveGate.Passes && candidateGate.Passes) ||
 			(effectiveGate.Passes == candidateGate.Passes &&
-				ScorePlexCandidate(variant.Title, variant.Artist, result, settings).Score >
-					ScorePlexCandidate(effectiveTrack.Title, effectiveTrack.Artist, result, settings).Score)
+				ScorePlexCandidate(variant.Title, variant.Artist, result, settings).RankScore >
+					ScorePlexCandidate(effectiveTrack.Title, effectiveTrack.Artist, result, settings).RankScore)
 		if better {
 			effectiveTrack = variant
 			effectiveGate = candidateGate
 		}
 	}
 	return effectiveTrack, effectiveGate
-}
-
-// RejectedCandidate is the highest-scoring candidate the artist gate turned
-// away, if any - reported so ExplainNoMatch can say exactly why.
-type RejectedCandidate struct {
-	RatingKey   string
-	PlexTitle   string
-	AlbumArtist string
-	TrackArtist string
-	Album       string
-	Score       float64
-	Reason      string
-}
-
-// MatchAttempt records why a track ended up unmatched, captured while the
-// decision is being made so it can be reported afterwards instead of
-// having to be reproduced by re-running the import with debug logging on.
-type MatchAttempt struct {
-	Tiers          []string
-	CandidateCount int
-	TitleRejected  int
-	ArtistRejected int
-	BestRejected   *RejectedCandidate
-}
-
-func describeArtistGateFailure(track Track, result plex.Track, gate MatchGateResult) string {
-	albumArtist := result.GrandparentTitle
-	if albumArtist == "" {
-		albumArtist = "(none)"
-	}
-	trackArtist := result.OriginalTitle
-	if trackArtist == "" {
-		trackArtist = "(none)"
-	}
-	trusted := fmt.Sprintf("no distinct track artist, so album artist (%q) is the track's artist", albumArtist)
-	if gate.HasDistinctTrackArtist {
-		trusted = fmt.Sprintf("Plex has a distinct track artist (%q), so its album artist (%q) is not trusted for this track", trackArtist, albumArtist)
-	}
-	reason := fmt.Sprintf("source artist %q matched neither (albumArtist=%v, trackArtist=%v, anyCredit=%v); %s",
-		track.Artist, gate.AlbumArtistMatches, gate.TrackArtistMatches, gate.AnyArtistMatches, trusted)
-	if gate.IsCompilation {
-		reason += "; treated as a compilation but the title was not an exact match, so title-only matching did not apply"
-	}
-	return reason
 }
 
 // Match is a resolved candidate: the Plex track findBestMatch picked, and
@@ -90,23 +48,20 @@ type Match struct {
 // FindBestMatch runs the tiered Plex search (across kana-romanized variants,
 // and - once those fail - kuromoji-style kanji variants, see kana.go) and
 // picks the highest-scoring gate-passing candidate.
-func FindBestMatch(track Track, client *plex.Client, libraryID string, settings Settings) (*Match, MatchAttempt, error) {
-	var tiers []string
-	attempt := MatchAttempt{Tiers: tiers}
-
+func FindBestMatch(track Track, client *plex.Client, libraryID string, settings Settings) (*Match, error) {
 	variants := buildKanaVariants(track)
-	allResults, err := FindPlexCandidates(variants[0], client, libraryID, settings, &attempt.Tiers)
+	allResults, err := FindPlexCandidates(variants[0], client, libraryID, settings)
 	if err != nil {
-		return nil, attempt, err
+		return nil, err
 	}
 	seen := map[string]bool{}
 	for _, r := range allResults {
 		seen[r.RatingKey] = true
 	}
 	for _, variant := range variants[1:] {
-		variantResults, err := FindPlexCandidates(variant, client, libraryID, settings, &attempt.Tiers)
+		variantResults, err := FindPlexCandidates(variant, client, libraryID, settings)
 		if err != nil {
-			return nil, attempt, err
+			return nil, err
 		}
 		for _, r := range variantResults {
 			if !seen[r.RatingKey] {
@@ -130,9 +85,9 @@ func FindBestMatch(track Track, client *plex.Client, libraryID string, settings 
 	}
 	if !alreadyPassing {
 		for _, variant := range buildKanjiVariants(track) {
-			variantResults, err := FindPlexCandidates(variant, client, libraryID, settings, &attempt.Tiers)
+			variantResults, err := FindPlexCandidates(variant, client, libraryID, settings)
 			if err != nil {
-				return nil, attempt, err
+				return nil, err
 			}
 			for _, r := range variantResults {
 				if !seen[r.RatingKey] {
@@ -144,74 +99,77 @@ func FindBestMatch(track Track, client *plex.Client, libraryID string, settings 
 		}
 	}
 
-	attempt.CandidateCount = len(allResults)
 	if len(allResults) == 0 {
-		return nil, attempt, nil
+		return nil, nil
 	}
 
-	var best *Match
-	var bestResult plex.Track
-	var bestScored ScoredCandidate
+	minScore := settings.MinMatchScore
+	if minScore <= 1 {
+		minScore *= 100
+	}
+
+	type passingCandidate struct {
+		result         plex.Track
+		scored         ScoredCandidate
+		effectiveTrack Track
+	}
+	var passing []passingCandidate
 
 	for _, result := range allResults {
 		effectiveTrack, effectiveGate := PickEffectiveVariant(variants, result, settings)
 
-		if !effectiveGate.TitleMatches {
-			attempt.TitleRejected++
-			continue
-		}
 		if !effectiveGate.Passes {
-			attempt.ArtistRejected++
-			scored := ScorePlexCandidate(effectiveTrack.Title, effectiveTrack.Artist, result, settings)
-			if attempt.BestRejected == nil || scored.Score > attempt.BestRejected.Score {
-				attempt.BestRejected = &RejectedCandidate{
-					RatingKey: result.RatingKey, PlexTitle: result.Title,
-					AlbumArtist: result.GrandparentTitle, TrackArtist: result.OriginalTitle,
-					Album: result.ParentTitle, Score: scored.Score,
-					Reason: describeArtistGateFailure(effectiveTrack, result, effectiveGate),
-				}
-			}
 			continue
 		}
 
 		scored := ScorePlexCandidate(effectiveTrack.Title, effectiveTrack.Artist, result, settings)
-		if best == nil || IsPreferredCandidate(result, scored, bestResult, bestScored) {
-			best = &Match{
-				RatingKey: result.RatingKey, Score: scored.Score, PlexTitle: scored.PlexTitle,
-				PlexArtist: scored.PlexArtist, PlexAlbum: scored.PlexAlbum, PlexCodec: scored.PlexCodec, PlexBitrate: scored.PlexBitrate,
+		passing = append(passing, passingCandidate{result: result, scored: scored, effectiveTrack: effectiveTrack})
+	}
+
+	if len(passing) == 0 {
+		return nil, nil
+	}
+
+	// Rank candidates before hitting MusicBrainz so we check the top candidate
+	// first and stop as soon as we confirm a non-live studio winner.
+	sort.SliceStable(passing, func(i, j int) bool {
+		return IsPreferredCandidate(passing[i].result, passing[i].scored, passing[j].result, passing[j].scored)
+	})
+
+	var best *Match
+	var bestResult plex.Track
+	var bestScored ScoredCandidate
+	for i := range passing {
+		cand := &passing[i]
+		checkedLive := false
+		if cand.scored.Score >= minScore &&
+			!HasAlternateVersionIndicator(cand.effectiveTrack.Title) &&
+			!HasAlternateVersionIndicator(cand.result.Title) &&
+			!hasAlternateAlbumIndicator(cand.result.ParentTitle) {
+			if mbid := cand.result.MusicBrainzRecordingID(); mbid != "" {
+				if isLiveByMBID(mbid) {
+					cand.scored.Score = max(0, cand.scored.Score-35)
+					cand.scored.RankScore -= 35
+					checkedLive = true
+				}
 			}
-			bestResult = result
-			bestScored = scored
+		}
+		if best == nil || IsPreferredCandidate(cand.result, cand.scored, bestResult, bestScored) {
+			best = &Match{
+				RatingKey: cand.result.RatingKey, Score: cand.scored.Score, PlexTitle: cand.scored.PlexTitle,
+				PlexArtist: cand.scored.PlexArtist, PlexAlbum: cand.scored.PlexAlbum, PlexCodec: cand.scored.PlexCodec, PlexBitrate: cand.scored.PlexBitrate,
+			}
+			bestResult = cand.result
+			bestScored = cand.scored
+		}
+		// Since passing is already sorted best-first, the first non-penalized
+		// candidate cannot be beaten by any lower-ranked candidate.
+		if !checkedLive {
+			break
 		}
 	}
 
-	return best, attempt, nil
-}
-
-// ExplainNoMatch spells out, in the terms the gate actually uses, why a
-// title-matching candidate was still rejected - so automatic matching's log
-// says which artist comparison failed rather than just "artist mismatch".
-// The important case is the last one: automatic matching applies the
-// artist gate on top of the score, while a manual-rematch search only
-// scores - so a candidate can legitimately read 100% there and still be
-// refused automatically.
-func ExplainNoMatch(attempt MatchAttempt, match *Match, minScore float64) string {
-	if attempt.CandidateCount == 0 {
-		return "No candidates: every search tier came back empty, so this track is probably not in the library under any searchable spelling."
-	}
-	if match != nil {
-		return fmt.Sprintf("Best gate-passing candidate %q - %q scored %.0f%%, below the %.0f%% minimum.", match.PlexArtist, match.PlexTitle, match.Score, minScore)
-	}
-	if attempt.BestRejected != nil {
-		r := attempt.BestRejected
-		if r.Score >= minScore {
-			return fmt.Sprintf("Title matched but the artist gate rejected every candidate. Best was %q - %q (album %q) scoring %.0f%% - at or above the %.0f%% minimum, so Manual Match WILL show this as a match. Manual Match only scores; automatic matching also requires the artist gate, which failed: %s.",
-				r.AlbumArtist, r.PlexTitle, r.Album, r.Score, minScore, r.Reason)
-		}
-		return fmt.Sprintf("Title matched but the artist gate rejected every candidate. Best was %q - %q (album %q) scoring %.0f%%, and also below the %.0f%% minimum. Gate failure: %s.",
-			r.AlbumArtist, r.PlexTitle, r.Album, r.Score, minScore, r.Reason)
-	}
-	return fmt.Sprintf("%d candidate(s) found but none had a matching title.", attempt.CandidateCount)
+	return best, nil
 }
 
 // MatchPlaylist caps how many full matching runs are in flight at once
@@ -226,7 +184,7 @@ func MatchPlaylist(tracks []Track, client *plex.Client, libraryID string, settin
 
 func matchPlaylistImpl(tracks []Track, client *plex.Client, libraryID string, settings Settings, progress func(processed, total int), isCancelled func() bool, remembered map[string]string) ([]MatchedTrack, error) {
 	// minMatchScore is stored as a fraction (<=1) or already a 0-100
-	// percentage - matching.ts scales the fraction form up once per run
+	// percentage - scale the fraction form up once per run
 	// rather than mutating the caller's shared settings.
 	effectiveSettings := settings
 	if effectiveSettings.MinMatchScore <= 1 {
@@ -242,17 +200,34 @@ func matchPlaylistImpl(tracks []Track, client *plex.Client, libraryID string, se
 			return nil, fmt.Errorf("import cancelled by user")
 		}
 		end := min(i+batchSize, len(tracks))
+		batchErrs := make([]error, end-i)
+		var wg sync.WaitGroup
 		for j := i; j < end; j++ {
-			track := tracks[j]
-			result, err := matchOneTrack(track, client, libraryID, effectiveSettings, remembered)
-			if err != nil {
-				if _, ok := err.(*plex.AuthError); ok {
-					return nil, err
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				track := tracks[idx]
+				result, err := matchOneTrack(track, client, libraryID, effectiveSettings, remembered)
+				if err != nil {
+					if _, ok := err.(*plex.AuthError); ok {
+						batchErrs[idx-i] = err
+						return
+					}
+					if effectiveSettings.StrictSearch {
+						batchErrs[idx-i] = fmt.Errorf("Plex search failed for %q: %w", track.Title, err)
+						return
+					}
+					matched[idx] = MatchedTrack{Title: track.Title, Artist: track.Artist, Album: track.Album}
+					return
 				}
-				matched[j] = MatchedTrack{Title: track.Title, Artist: track.Artist, Album: track.Album}
-				continue
+				matched[idx] = result
+			}(j)
+		}
+		wg.Wait()
+		for _, err := range batchErrs {
+			if err != nil {
+				return nil, err
 			}
-			matched[j] = result
 		}
 		processed = end
 		if progress != nil {
@@ -265,10 +240,14 @@ func matchPlaylistImpl(tracks []Track, client *plex.Client, libraryID string, se
 
 func matchOneTrack(track Track, client *plex.Client, libraryID string, settings Settings, remembered map[string]string) (MatchedTrack, error) {
 	if remembered != nil {
-		if ratingKey, ok := remembered[RememberedMatchKey(track.Title, track.Artist, track.Album)]; ok {
+		ratingKey, ok := remembered[RememberedMatchKey(track.Title, track.Artist, track.Album)]
+		if !ok && track.Album != "" {
+			ratingKey, ok = remembered[RememberedMatchKey(track.Title, track.Artist, "")]
+		}
+		if ok {
 			details, err := client.GetTrackDetails(ratingKey)
 			if err != nil {
-				if _, ok := err.(*plex.AuthError); ok {
+				if _, ok := err.(*plex.AuthError); ok || settings.StrictSearch {
 					return MatchedTrack{}, err
 				}
 				// Any other error (rating key vanished from Plex, a
@@ -291,7 +270,7 @@ func matchOneTrack(track Track, client *plex.Client, libraryID string, settings 
 		}
 	}
 
-	match, _, err := FindBestMatch(track, client, libraryID, settings)
+	match, err := FindBestMatch(track, client, libraryID, settings)
 	if err != nil {
 		return MatchedTrack{}, err
 	}

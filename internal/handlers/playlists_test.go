@@ -56,7 +56,7 @@ func TestDeletePlaylist_RemovesTrackingRowAndProxiesToPlex(t *testing.T) {
 	})
 	seedUserServer(t, sqlDB, user.ID, srv.URL)
 
-	tracked, err := db.CreatePlaylistRow(sqlDB, user.ID, "rk-1", "My Playlist", "spotify", "")
+	tracked, err := db.CreatePlaylistRowForServer(sqlDB, user.ID, "", "rk-1", "My Playlist", "spotify", "")
 	if err != nil {
 		t.Fatalf("CreatePlaylistRow: %v", err)
 	}
@@ -74,7 +74,7 @@ func TestDeletePlaylist_RemovesTrackingRowAndProxiesToPlex(t *testing.T) {
 	if gotMethod != http.MethodDelete || gotPath != "/playlists/rk-1" {
 		t.Errorf("Plex request = %s %s, want DELETE /playlists/rk-1", gotMethod, gotPath)
 	}
-	if row, _ := db.GetPlaylistByPlexID(sqlDB, user.ID, "rk-1"); row != nil {
+	if row, _ := db.GetPlaylistByPlexIDForServer(sqlDB, user.ID, "client-1", "rk-1"); row != nil {
 		t.Errorf("tracking row for %d still present after delete", tracked.ID)
 	}
 }
@@ -112,10 +112,10 @@ func TestBulkDelete_ContinuesPastIndividualFailures(t *testing.T) {
 	})
 	seedUserServer(t, sqlDB, user.ID, srv.URL)
 
-	if _, err := db.CreatePlaylistRow(sqlDB, user.ID, "rk-good", "Good Playlist", "spotify", ""); err != nil {
+	if _, err := db.CreatePlaylistRowForServer(sqlDB, user.ID, "", "rk-good", "Good Playlist", "spotify", ""); err != nil {
 		t.Fatalf("CreatePlaylistRow: %v", err)
 	}
-	if _, err := db.CreatePlaylistRow(sqlDB, user.ID, "rk-bad", "Bad Playlist", "spotify", ""); err != nil {
+	if _, err := db.CreatePlaylistRowForServer(sqlDB, user.ID, "", "rk-bad", "Bad Playlist", "spotify", ""); err != nil {
 		t.Fatalf("CreatePlaylistRow: %v", err)
 	}
 
@@ -127,10 +127,10 @@ func TestBulkDelete_ContinuesPastIndividualFailures(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 even with a partial failure; body=%s", rec.Code, rec.Body.String())
 	}
-	if row, _ := db.GetPlaylistByPlexID(sqlDB, user.ID, "rk-good"); row != nil {
+	if row, _ := db.GetPlaylistByPlexIDForServer(sqlDB, user.ID, "client-1", "rk-good"); row != nil {
 		t.Error("rk-good's tracking row should be gone (Plex delete succeeded)")
 	}
-	if row, _ := db.GetPlaylistByPlexID(sqlDB, user.ID, "rk-bad"); row == nil {
+	if row, _ := db.GetPlaylistByPlexIDForServer(sqlDB, user.ID, "client-1", "rk-bad"); row == nil {
 		t.Error("rk-bad's tracking row should remain (Plex delete failed)")
 	}
 }
@@ -177,7 +177,7 @@ func TestRemoveTrack_ProxiesToPlexAndReturnsNoContent(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 	seedUserServer(t, sqlDB, user.ID, srv.URL)
-	if _, err := db.CreatePlaylistRow(sqlDB, user.ID, "rk-1", "My Playlist", "spotify", ""); err != nil {
+	if _, err := db.CreatePlaylistRowForServer(sqlDB, user.ID, "", "rk-1", "My Playlist", "spotify", ""); err != nil {
 		t.Fatalf("CreatePlaylistRow: %v", err)
 	}
 
@@ -185,15 +185,15 @@ func TestRemoveTrack_ProxiesToPlexAndReturnsNoContent(t *testing.T) {
 	router := testRouter(sqlDB, "DELETE", "/playlists/{plexId}/tracks/{trackId}", h.removeTrack)
 	rec := authedRequest(t, sqlDB, router, user, "DELETE", "/playlists/rk-1/tracks/item-9", "", "")
 
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("status = %d, want 204; body=%s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
 	}
 	if gotMethod != http.MethodDelete || gotPath != "/playlists/rk-1/items/item-9" {
 		t.Errorf("Plex request = %s %s, want DELETE /playlists/rk-1/items/item-9", gotMethod, gotPath)
 	}
 	// The tracking row must survive removing a single track from it - only
 	// deletePlaylist/bulkDelete remove the tracking row itself.
-	if row, _ := db.GetPlaylistByPlexID(sqlDB, user.ID, "rk-1"); row == nil {
+	if row, _ := db.GetPlaylistByPlexIDForServer(sqlDB, user.ID, "client-1", "rk-1"); row == nil {
 		t.Error("tracking row should still exist after removing one track")
 	}
 }

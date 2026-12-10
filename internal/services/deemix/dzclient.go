@@ -1,8 +1,7 @@
-// dzclient.go is a direct Go port of deezer-js's GW ("gw-light.php" private
-// API) + public API clients, and of deemix's own get_track_url call against
-// media.deezer.com - the pieces of the original Node deemix-server this app
-// actually used (see deemix.go's package doc). It replaces talking to a
-// separate deemix-server process over HTTP with talking to Deezer directly.
+// dzclient.go talks to Deezer directly: the GW ("gw-light.php" private
+// API) + public API clients, modelled on deezer-js, and deemix's own
+// get_track_url call against media.deezer.com - only the pieces this app
+// uses (see deemix.go's package doc). No separate deemix-server process.
 package deemix
 
 import (
@@ -22,21 +21,142 @@ import (
 // behave differently (or reject requests outright) for unrecognized UAs.
 const dzUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/79.0.3945.130 Safari/537.36"
 
+var metadataClient = &http.Client{Timeout: 10 * time.Second}
+
+func scrubURLError(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
+}
+
 var (
-	errNotLoggedIn  = errors.New("not logged in to deezer")
-	errWrongLicense = errors.New("this deezer account's plan can't stream at the requested quality")
-	errGeolocation  = errors.New("this deezer account can't stream from its current country")
-	errNoTrackURL   = errors.New("deezer returned no download url for this track")
+	errNotLoggedIn       = errors.New("not logged in to deezer")
+	errWrongLicense      = errors.New("this deezer account's plan can't stream at the requested quality")
+	errGeolocation       = errors.New("this deezer account can't stream from its current country")
+	errNoTrackURL        = errors.New("deezer returned no download url for this track")
+	errTrackTokenExpired = errors.New("deezer track token expired")
 )
+
+// flexObject decodes a JSON object that PHP's json_encode occasionally emits
+// as an empty array ([]) or null when unset.
+type flexObject[T any] struct {
+	val *T
+}
+
+func (f *flexObject[T]) Ptr() *T { return f.val }
+
+func (f *flexObject[T]) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || trimmed[0] == '[' {
+		f.val = nil
+		return nil
+	}
+	var v T
+	if err := json.Unmarshal(trimmed, &v); err != nil {
+		return err
+	}
+	f.val = &v
+	return nil
+}
+
+// flexString decodes a JSON string or bare JSON number (e.g. Deezer's GAIN
+// field, which is usually "-8.5" but occasionally arrives as -8.5 or 0).
+type flexString string
+
+func (s flexString) String() string { return string(s) }
+
+func (s *flexString) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*s = ""
+		return nil
+	}
+	if trimmed[0] == '"' {
+		var str string
+		if err := json.Unmarshal(trimmed, &str); err != nil {
+			return err
+		}
+		*s = flexString(str)
+		return nil
+	}
+	*s = flexString(trimmed)
+	return nil
+}
+
+var (
+	publicAPIRateMu sync.Mutex
+	publicAPILastAt time.Time
+)
+
+// publicAPIGet fetches a Deezer public API endpoint (api.deezer.com) with
+// gentle rate limiting (~8 req/s) and retries on HTTP 429/5xx as well as
+// Deezer's HTTP-200 {"error":{"code":4,"message":"Quota limit exceeded"}}.
+func publicAPIGet(endpoint string, out any) error {
+	const maxAttempts = 3
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		publicAPIRateMu.Lock()
+		const minGap = 125 * time.Millisecond
+		if wait := minGap - time.Since(publicAPILastAt); wait > 0 {
+			time.Sleep(wait)
+		}
+		publicAPILastAt = time.Now()
+		publicAPIRateMu.Unlock()
+
+		resp, err := metadataClient.Get(endpoint)
+		if err != nil {
+			if attempt+1 < maxAttempts {
+				time.Sleep(time.Duration(attempt+1) * 300 * time.Millisecond)
+				continue
+			}
+			return err
+		}
+		var raw bytes.Buffer
+		_, readErr := raw.ReadFrom(resp.Body)
+		resp.Body.Close()
+		if readErr != nil {
+			if attempt+1 < maxAttempts {
+				time.Sleep(time.Duration(attempt+1) * 300 * time.Millisecond)
+				continue
+			}
+			return readErr
+		}
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+			if attempt+1 < maxAttempts {
+				time.Sleep(time.Duration(attempt+1) * 500 * time.Millisecond)
+				continue
+			}
+			return fmt.Errorf("deezer public API status %d", resp.StatusCode)
+		}
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("deezer public API status %d", resp.StatusCode)
+		}
+
+		var apiErr struct {
+			Error *struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(raw.Bytes(), &apiErr) == nil && apiErr.Error != nil && apiErr.Error.Code != 0 {
+			if apiErr.Error.Code == 4 && attempt+1 < maxAttempts {
+				time.Sleep(time.Duration(attempt+1) * 500 * time.Millisecond)
+				continue
+			}
+			return fmt.Errorf("deezer API error %d: %s", apiErr.Error.Code, apiErr.Error.Message)
+		}
+		return json.Unmarshal(raw.Bytes(), out)
+	}
+	return fmt.Errorf("deezer public API request failed after retries")
+}
 
 // dzUser is the subset of deezer.getUserData's response this client needs -
 // mirrors deezer-js's Deezer.current_user.
 type dzUser struct {
-	id                string
 	licenseToken      string
 	canStreamHQ       bool
 	canStreamLossless bool
-	country           string
 }
 
 // gwError is a GW API error response (result_json.error), preserved so
@@ -58,22 +178,21 @@ func (e *gwError) isInvalidToken() bool {
 // existing one-shared-session model.
 type dzClient struct {
 	http *http.Client
-	jar  *cookiejar.Jar
 	arl  string
 
-	// gwLightURL overrides gw-light.php's real URL - test seam only, left
-	// empty (meaning "use the real endpoint") in production.
+	// gwLightURL and mediaURL override Deezer's real URLs - test seams only,
+	// left empty (meaning "use the real endpoint") in production.
 	gwLightURL string
+	mediaURL   string
 
+	loginMu  sync.Mutex
 	mu       sync.Mutex
 	apiToken string // gw "checkForm" CSRF token
 	user     dzUser
-	loggedIn bool
 }
 
 func newDZClient(arl string) *dzClient {
-	jar, _ := cookiejar.New(nil)
-	c := &dzClient{http: &http.Client{Timeout: 30 * time.Second, Jar: jar}, jar: jar}
+	c := &dzClient{}
 	c.setARL(arl)
 	return c
 }
@@ -86,10 +205,12 @@ func newDZClient(arl string) *dzClient {
 // Cookie header a request already carries, rather than replacing it) as
 // long as every request actually goes through this client.
 func (c *dzClient) setARL(arl string) {
+	jar, _ := cookiejar.New(nil)
 	c.mu.Lock()
+	c.http = &http.Client{Timeout: 30 * time.Second, Jar: jar}
 	c.arl = arl
 	c.apiToken = ""
-	c.loggedIn = false
+	c.user = dzUser{}
 	c.mu.Unlock()
 }
 
@@ -103,7 +224,29 @@ func (c *dzClient) currentARL() string {
 // account, deezer.getUserData both confirms it's valid and hands back the
 // CSRF token every other gw call needs plus the license/streaming-quality
 // flags get_track_url needs later.
+type gwUserOptions struct {
+	LicenseToken   string `json:"license_token"`
+	WebHQ          bool   `json:"web_hq"`
+	MobileHQ       bool   `json:"mobile_hq"`
+	WebLossless    bool   `json:"web_lossless"`
+	MobileLossless bool   `json:"mobile_lossless"`
+}
+
 func (c *dzClient) login() error {
+	return c.loginIfStale("")
+}
+
+func (c *dzClient) loginIfStale(staleToken string) error {
+	c.loginMu.Lock()
+	defer c.loginMu.Unlock()
+
+	c.mu.Lock()
+	curToken, curLic := c.apiToken, c.user.licenseToken
+	c.mu.Unlock()
+	if curToken != "" && curLic != "" && curToken != staleToken {
+		return nil
+	}
+
 	arl := c.currentARL()
 	if arl == "" {
 		return fmt.Errorf("Deemix ARL is not configured - set DEEMIX_ARL")
@@ -115,15 +258,8 @@ func (c *dzClient) login() error {
 	var data struct {
 		CheckForm string `json:"checkForm"`
 		USER      struct {
-			USER_ID json.Number `json:"USER_ID"`
-			OPTIONS struct {
-				LicenseToken   string `json:"license_token"`
-				WebHQ          bool   `json:"web_hq"`
-				MobileHQ       bool   `json:"mobile_hq"`
-				WebLossless    bool   `json:"web_lossless"`
-				MobileLossless bool   `json:"mobile_lossless"`
-				LicenseCountry string `json:"license_country"`
-			} `json:"OPTIONS"`
+			USER_ID json.Number               `json:"USER_ID"`
+			OPTIONS flexObject[gwUserOptions] `json:"OPTIONS"`
 		} `json:"USER"`
 	}
 	if err := json.Unmarshal(raw, &data); err != nil {
@@ -132,18 +268,22 @@ func (c *dzClient) login() error {
 	if data.USER.USER_ID == "" || data.USER.USER_ID == "0" {
 		return fmt.Errorf("deemix rejected DEEMIX_ARL - it may have expired, get a fresh one from your Deezer account")
 	}
+	var opts gwUserOptions
+	if p := data.USER.OPTIONS.Ptr(); p != nil {
+		opts = *p
+	}
 
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.arl != arl {
+		return fmt.Errorf("Deezer credential changed during login, please retry")
+	}
 	c.apiToken = data.CheckForm
 	c.user = dzUser{
-		id:                data.USER.USER_ID.String(),
-		licenseToken:      data.USER.OPTIONS.LicenseToken,
-		canStreamHQ:       data.USER.OPTIONS.WebHQ || data.USER.OPTIONS.MobileHQ,
-		canStreamLossless: data.USER.OPTIONS.WebLossless || data.USER.OPTIONS.MobileLossless,
-		country:           data.USER.OPTIONS.LicenseCountry,
+		licenseToken:      opts.LicenseToken,
+		canStreamHQ:       opts.WebHQ || opts.MobileHQ,
+		canStreamLossless: opts.WebLossless || opts.MobileLossless,
 	}
-	c.loggedIn = true
-	c.mu.Unlock()
 	return nil
 }
 
@@ -155,7 +295,7 @@ func (c *dzClient) gwCall(method string, args map[string]any) (json.RawMessage, 
 	token := c.apiToken
 	c.mu.Unlock()
 	if token == "" {
-		if err := c.login(); err != nil {
+		if err := c.loginIfStale(""); err != nil {
 			return nil, err
 		}
 		c.mu.Lock()
@@ -166,7 +306,7 @@ func (c *dzClient) gwCall(method string, args map[string]any) (json.RawMessage, 
 	raw, err := c.rawGWCall(method, args, token)
 	var gwErr *gwError
 	if errors.As(err, &gwErr) && gwErr.isInvalidToken() {
-		if lerr := c.login(); lerr != nil {
+		if lerr := c.loginIfStale(token); lerr != nil {
 			return nil, lerr
 		}
 		c.mu.Lock()
@@ -197,34 +337,55 @@ func (c *dzClient) rawGWCall(method string, args map[string]any, token string) (
 	if endpoint == "" {
 		endpoint = "https://www.deezer.com/ajax/gw-light.php"
 	}
-	req, err := http.NewRequest(http.MethodPost, endpoint+"?"+q.Encode(), bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", dzUserAgent)
-	req.Header.Set("Cookie", "arl="+c.currentARL())
-	// c.http's cookiejar appends whatever session cookie (sid) Deezer's
-	// server set back on login's response on top of the arl cookie above -
-	// see setARL's doc comment.
+	const maxAttempts = 3
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		req, err := http.NewRequest(http.MethodPost, endpoint+"?"+q.Encode(), bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("User-Agent", dzUserAgent)
+		c.mu.Lock()
+		arl, client := c.arl, c.http
+		c.mu.Unlock()
+		req.Header.Set("Cookie", "arl="+arl)
 
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
+		resp, err := client.Do(req)
+		if err != nil {
+			if attempt+1 < maxAttempts {
+				time.Sleep(time.Duration(attempt+1) * 300 * time.Millisecond)
+				continue
+			}
+			return nil, scrubURLError(err)
+		}
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+			resp.Body.Close()
+			if attempt+1 < maxAttempts {
+				time.Sleep(time.Duration(attempt+1) * 500 * time.Millisecond)
+				continue
+			}
+			return nil, fmt.Errorf("deezer gw %s: status %d", method, resp.StatusCode)
+		}
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			return nil, fmt.Errorf("deezer gw %s: status %d", method, resp.StatusCode)
+		}
 
-	var data struct {
-		Error   json.RawMessage `json:"error"`
-		Results json.RawMessage `json:"results"`
+		var data struct {
+			Error   json.RawMessage `json:"error"`
+			Results json.RawMessage `json:"results"`
+		}
+		decErr := json.NewDecoder(resp.Body).Decode(&data)
+		resp.Body.Close()
+		if decErr != nil {
+			return nil, fmt.Errorf("decoding gw response for %s: %w", method, decErr)
+		}
+		if errStr := string(bytes.TrimSpace(data.Error)); errStr != "" && errStr != "{}" && errStr != "[]" && errStr != "null" {
+			return nil, &gwError{raw: errStr}
+		}
+		return data.Results, nil
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
-		return nil, fmt.Errorf("decoding gw response for %s: %w", method, err)
-	}
-	if errStr := string(bytes.TrimSpace(data.Error)); errStr != "" && errStr != "{}" && errStr != "[]" && errStr != "null" {
-		return nil, &gwError{raw: errStr}
-	}
-	return data.Results, nil
+	return nil, fmt.Errorf("deezer gw %s failed after retries", method)
 }
 
 // gwTrack is song.getData's response shape, trimmed to the fields the
@@ -237,8 +398,6 @@ type gwTrack struct {
 	SNG_ID                json.Number `json:"SNG_ID"`
 	SNG_TITLE             string      `json:"SNG_TITLE"`
 	DURATION              json.Number `json:"DURATION"`
-	MD5_ORIGIN            string      `json:"MD5_ORIGIN"`
-	MEDIA_VERSION         json.Number `json:"MEDIA_VERSION"`
 	ALB_ID                json.Number `json:"ALB_ID"`
 	ALB_TITLE             string      `json:"ALB_TITLE"`
 	ALB_PICTURE           string      `json:"ALB_PICTURE"`
@@ -250,15 +409,16 @@ type gwTrack struct {
 	PHYSICAL_RELEASE_DATE string      `json:"PHYSICAL_RELEASE_DATE"`
 	EXPLICIT_LYRICS       json.Number `json:"EXPLICIT_LYRICS"`
 	ISRC                  string      `json:"ISRC"`
-	GAIN                  string      `json:"GAIN"`
+	GAIN                  flexString  `json:"GAIN"`
 	RANK                  json.Number `json:"RANK"`
 	LYRICS_ID             json.Number `json:"LYRICS_ID"`
 	// SNG_CONTRIBUTORS is role -> credited names, e.g.
 	// {"main_artist":["Daft Punk"],"author":["..."],"composer":["..."]}.
 	// Known roles (mirroring deemix's own tagger.js): main_artist,
 	// featuring, composer, author, engineer, mixer, producer, writer,
-	// musicpublisher.
-	SNG_CONTRIBUTORS map[string][]string `json:"SNG_CONTRIBUTORS"`
+	// musicpublisher. Uses gwContributors because Deezer's PHP gateway emits
+	// an empty JSON array ([]) instead of {} when no contributors are set.
+	SNG_CONTRIBUTORS gwContributors `json:"SNG_CONTRIBUTORS"`
 	// ARTISTS carries the main artist's own picture hash (ART_PICTURE) -
 	// reading it here avoids a separate artist lookup just to save an
 	// artist image file.
@@ -266,9 +426,31 @@ type gwTrack struct {
 		ART_ID      json.Number `json:"ART_ID"`
 		ART_PICTURE string      `json:"ART_PICTURE"`
 	} `json:"ARTISTS"`
-	FALLBACK *struct {
-		SNG_ID json.Number `json:"SNG_ID"`
-	} `json:"FALLBACK"`
+	FALLBACK flexObject[gwFallbackRef] `json:"FALLBACK"`
+}
+
+type gwFallbackRef struct {
+	SNG_ID json.Number `json:"SNG_ID"`
+}
+
+// gwContributors decodes Deezer's SNG_CONTRIBUTORS field, which is normally a
+// role -> names object ({"main_artist":["..."]}) but arrives as an empty JSON
+// array ([]) or null when a track has no credited contributors (PHP
+// json_encode([]) quirk).
+type gwContributors map[string][]string
+
+func (c *gwContributors) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || trimmed[0] == '[' {
+		*c = nil
+		return nil
+	}
+	var m map[string][]string
+	if err := json.Unmarshal(trimmed, &m); err != nil {
+		return err
+	}
+	*c = m
+	return nil
 }
 
 // artistPictureHash returns the main artist's cover-image hash (for
@@ -326,27 +508,24 @@ type publicAlbumInfo struct {
 	Barcode string
 }
 
+type gwPublicGenres struct {
+	Data []struct {
+		Name string `json:"name"`
+	} `json:"data"`
+}
+
 func fetchPublicAlbumInfo(albID string) publicAlbumInfo {
 	var info publicAlbumInfo
-	resp, err := http.Get("https://api.deezer.com/album/" + albID)
-	if err != nil {
-		return info
-	}
-	defer resp.Body.Close()
 	var data struct {
-		UPC    string `json:"upc"`
-		Genres struct {
-			Data []struct {
-				Name string `json:"name"`
-			} `json:"data"`
-		} `json:"genres"`
+		UPC    string                     `json:"upc"`
+		Genres flexObject[gwPublicGenres] `json:"genres"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+	if err := publicAPIGet("https://api.deezer.com/album/"+albID, &data); err != nil {
 		return info
 	}
 	info.Barcode = data.UPC
-	if len(data.Genres.Data) > 0 {
-		info.Genre = data.Genres.Data[0].Name
+	if g := data.Genres.Ptr(); g != nil && len(g.Data) > 0 {
+		info.Genre = g.Data[0].Name
 	}
 	return info
 }
@@ -373,15 +552,10 @@ func (c *dzClient) getLyrics(sngID string) (*gwLyrics, error) {
 // Many tracks report 0 (undetected); callers should treat that as "no BPM"
 // rather than a real value.
 func fetchBPM(sngID string) int {
-	resp, err := http.Get("https://api.deezer.com/track/" + sngID)
-	if err != nil {
-		return 0
-	}
-	defer resp.Body.Close()
 	var data struct {
 		BPM float64 `json:"bpm"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+	if err := publicAPIGet("https://api.deezer.com/track/"+sngID, &data); err != nil {
 		return 0
 	}
 	return int(data.BPM)
@@ -418,11 +592,24 @@ func (c *dzClient) getAlbumTracks(albID string) ([]gwTrack, error) {
 // with the BF_CBC_STRIPE cipher decryptStream expects. Mirrors deezer-js
 // index.js's get_tracks_url.
 func (c *dzClient) getTrackURL(trackToken, format string) (string, error) {
+	return c.getTrackURLOnce(trackToken, format, true)
+}
+
+func (c *dzClient) getTrackURLOnce(trackToken, format string, allowRelogin bool) (string, error) {
 	c.mu.Lock()
-	user := c.user
+	user, client, apiToken := c.user, c.http, c.apiToken
 	c.mu.Unlock()
 	if user.licenseToken == "" {
-		return "", errNotLoggedIn
+		if err := c.loginIfStale(""); err != nil {
+			// Keep the cause: a network failure is not an expired ARL.
+			return "", fmt.Errorf("%w: %v", errNotLoggedIn, err)
+		}
+		c.mu.Lock()
+		user, client, apiToken = c.user, c.http, c.apiToken
+		c.mu.Unlock()
+		if user.licenseToken == "" {
+			return "", errNotLoggedIn
+		}
 	}
 	if (format == "FLAC" && !user.canStreamLossless) || (format == "MP3_320" && !user.canStreamHQ) {
 		return "", errWrongLicense
@@ -440,18 +627,10 @@ func (c *dzClient) getTrackURL(trackToken, format string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	req, err := http.NewRequest(http.MethodPost, "https://media.deezer.com/v1/get_url", bytes.NewReader(body))
-	if err != nil {
-		return "", err
+	endpoint := c.mediaURL
+	if endpoint == "" {
+		endpoint = "https://media.deezer.com/v1/get_url"
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", dzUserAgent)
-
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
 
 	var out struct {
 		Data []struct {
@@ -465,18 +644,62 @@ func (c *dzClient) getTrackURL(trackToken, format string) (string, error) {
 			} `json:"media"`
 		} `json:"data"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return "", fmt.Errorf("decoding get_url response: %w", err)
+	const maxAttempts = 3
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
+		if err != nil {
+			return "", err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("User-Agent", dzUserAgent)
+
+		resp, err := client.Do(req)
+		if err != nil {
+			if attempt+1 < maxAttempts {
+				time.Sleep(time.Duration(attempt+1) * 300 * time.Millisecond)
+				continue
+			}
+			return "", scrubURLError(err)
+		}
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+			resp.Body.Close()
+			if attempt+1 < maxAttempts {
+				time.Sleep(time.Duration(attempt+1) * 500 * time.Millisecond)
+				continue
+			}
+			return "", fmt.Errorf("deezer get_url: status %d", resp.StatusCode)
+		}
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			return "", fmt.Errorf("deezer get_url: status %d", resp.StatusCode)
+		}
+		decErr := json.NewDecoder(resp.Body).Decode(&out)
+		resp.Body.Close()
+		if decErr != nil {
+			return "", fmt.Errorf("decoding get_url response: %w", decErr)
+		}
+		break
 	}
 	if len(out.Data) == 0 {
 		return "", errNoTrackURL
 	}
 	d := out.Data[0]
 	if len(d.Errors) > 0 {
-		if d.Errors[0].Code == 2002 {
+		switch d.Errors[0].Code {
+		case 2000:
+			return "", errTrackTokenExpired
+		case 2001, 1000, 1001:
+			if allowRelogin {
+				if err := c.loginIfStale(apiToken); err == nil {
+					return c.getTrackURLOnce(trackToken, format, false)
+				}
+			}
+			return "", fmt.Errorf("deezer get_url error code %d", d.Errors[0].Code)
+		case 2002:
 			return "", errGeolocation
+		default:
+			return "", fmt.Errorf("deezer get_url error code %d", d.Errors[0].Code)
 		}
-		return "", fmt.Errorf("deezer get_url error code %d", d.Errors[0].Code)
 	}
 	if len(d.Media) == 0 || len(d.Media[0].Sources) == 0 {
 		return "", errNoTrackURL

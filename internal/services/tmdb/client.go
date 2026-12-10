@@ -1,13 +1,13 @@
 // Package tmdb is a minimal client for The Movie Database's v3 API,
-// covering just what Collections' external list/chart builder needs
-// (DESIGN.md §11.11): a public list's items, or one of a small set of
+// covering just what Collections' external list/chart builder needs:
+// a public list's items, or one of a small set of
 // standard charts. No auth beyond the free v3 API key - no account/session
-// endpoints, no write operations, no keyword/company/discover builders
-// (out of scope for this pass - see DESIGN.md §11.11).
+// endpoints, no write operations, no keyword/company/discover builders.
 package tmdb
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +18,14 @@ import (
 
 	"github.com/drevilish/playlist-lab/internal/services/medialist"
 )
+
+func scrubURLError(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
+}
 
 const baseURL = "https://api.themoviedb.org/3"
 
@@ -51,7 +59,7 @@ func (c *Client) get(path string, query url.Values) ([]byte, error) {
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("TMDb request failed: %w", err)
+		return nil, fmt.Errorf("TMDb request failed: %w", scrubURLError(err))
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(resp.Body)
@@ -66,7 +74,7 @@ func (c *Client) get(path string, query url.Values) ([]byte, error) {
 
 // ValidateKey makes a cheap request against TMDb's own auth-check endpoint
 // to confirm the key actually works, so an admin gets told immediately
-// when they save a bad/expired key (DESIGN.md §11.11) rather than only
+// when they save a bad/expired key rather than only
 // finding out much later when a scheduled collection refresh silently
 // fails. Surfaces TMDb's own status_message when it rejects the key
 // (e.g. "Invalid API key: You must be granted a valid key.") rather than
@@ -81,7 +89,7 @@ func (c *Client) ValidateKey() error {
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("could not reach TMDb: %w", err)
+		return fmt.Errorf("could not reach TMDb: %w", scrubURLError(err))
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(resp.Body)
@@ -165,48 +173,7 @@ func (c *Client) GetChart(mediaType, chart string, limit int) ([]medialist.Item,
 	if mediaType != "movie" && mediaType != "tv" {
 		return nil, fmt.Errorf("unsupported TMDb media type %q", mediaType)
 	}
-	if limit <= 0 {
-		limit = 20
-	}
-	var out []medialist.Item
-	for page := 1; len(out) < limit && page <= 5; page++ {
-		raw, err := c.get(fmt.Sprintf("/%s/%s", mediaType, chart), url.Values{"page": {strconv.Itoa(page)}})
-		if err != nil {
-			return nil, err
-		}
-		var body struct {
-			Results []struct {
-				ID           int    `json:"id"`
-				Title        string `json:"title"`
-				Name         string `json:"name"`
-				ReleaseDate  string `json:"release_date"`
-				FirstAirDate string `json:"first_air_date"`
-			} `json:"results"`
-			TotalPages int `json:"total_pages"`
-		}
-		if err := json.Unmarshal(raw, &body); err != nil {
-			return nil, err
-		}
-		if len(body.Results) == 0 {
-			break
-		}
-		for _, r := range body.Results {
-			title, date := r.Title, r.ReleaseDate
-			if r.Name != "" {
-				title, date = r.Name, r.FirstAirDate
-			}
-			out = append(out, medialist.Item{
-				GuidKey: "tmdb://" + strconv.Itoa(r.ID), MediaType: mediaType, Title: title, Year: yearFromDate(date),
-			})
-			if len(out) >= limit {
-				break
-			}
-		}
-		if page >= body.TotalPages {
-			break
-		}
-	}
-	return out, nil
+	return c.pagedItems(fmt.Sprintf("/%s/%s", mediaType, chart), mediaType, limit)
 }
 
 // GetTrending fetches TMDb's own trending feed (a different URL shape than
@@ -221,12 +188,18 @@ func (c *Client) GetTrending(mediaType, window string, limit int) ([]medialist.I
 	if mediaType != "movie" && mediaType != "tv" {
 		return nil, fmt.Errorf("unsupported TMDb media type %q", mediaType)
 	}
+	return c.pagedItems(fmt.Sprintf("/trending/%s/%s", mediaType, window), mediaType, limit)
+}
+
+// pagedItems reads up to limit (default 20) results from a paged TMDb
+// endpoint, at most 5 pages.
+func (c *Client) pagedItems(path, mediaType string, limit int) ([]medialist.Item, error) {
 	if limit <= 0 {
 		limit = 20
 	}
 	var out []medialist.Item
 	for page := 1; len(out) < limit && page <= 5; page++ {
-		raw, err := c.get(fmt.Sprintf("/trending/%s/%s", mediaType, window), url.Values{"page": {strconv.Itoa(page)}})
+		raw, err := c.get(path, url.Values{"page": {strconv.Itoa(page)}})
 		if err != nil {
 			return nil, err
 		}

@@ -1,4 +1,4 @@
-// Covers the Missing Tracks "Match" modal (DESIGN.md §11.6): the raw
+// Covers the Missing Tracks "Match" modal: the raw
 // "type a Plex ratingKey" field it replaced had no test coverage of its
 // own, so this is the first real check that the search-and-pick flow
 // actually wires together - the modal opens pre-filled with the missing
@@ -21,7 +21,7 @@ func TestOpenMatchModal_PrefillsQueryAndShowsResults(t *testing.T) {
 	sqlDB := newTestDB(t)
 	user := newTestUser(t, sqlDB)
 
-	playlist, err := db.CreatePlaylistRow(sqlDB, user.ID, "rk-1", "Road Trip", "spotify", "")
+	playlist, err := db.CreatePlaylistRowForServer(sqlDB, user.ID, "", "rk-1", "Road Trip", "spotify", "")
 	if err != nil {
 		t.Fatalf("CreatePlaylistRow: %v", err)
 	}

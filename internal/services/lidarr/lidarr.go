@@ -1,4 +1,4 @@
-// Package lidarr ports services/lidarr.ts. Lidarr manages artist/album
+// Package lidarr is a client for Lidarr. Lidarr manages artist/album
 // *monitoring* and triggers indexer/download-client searches - it has no
 // "download this one track" endpoint like deemix-server does. So the flow
 // here is: find (or add-and-monitor) the artist, find (or skip) the
@@ -18,10 +18,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/drevilish/playlist-lab/internal/db"
 	"github.com/drevilish/playlist-lab/internal/services/matching"
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
-	"github.com/drevilish/playlist-lab/internal/services/plex"
 )
 
 type Config struct {
@@ -56,18 +54,12 @@ func (s *Service) GetConfig() Config {
 	return s.cfg
 }
 
-func (s *Service) configured() error {
-	if s.cfg.URL == "" || s.cfg.APIKey == "" {
+func (s *Service) do(method, path string, query url.Values, body any, out any) error {
+	cfg := s.GetConfig()
+	if cfg.URL == "" || cfg.APIKey == "" {
 		return fmt.Errorf("Lidarr is not configured - set LIDARR_URL and LIDARR_API_KEY")
 	}
-	return nil
-}
-
-func (s *Service) do(method, path string, query url.Values, body any, out any) error {
-	if err := s.configured(); err != nil {
-		return err
-	}
-	full := strings.TrimSuffix(s.cfg.URL, "/") + "/api/v1" + path
+	full := strings.TrimSuffix(cfg.URL, "/") + "/api/v1" + path
 	if query != nil {
 		full += "?" + query.Encode()
 	}
@@ -85,7 +77,7 @@ func (s *Service) do(method, path string, query url.Values, body any, out any) e
 	if err != nil {
 		return err
 	}
-	req.Header.Set("X-Api-Key", s.cfg.APIKey)
+	req.Header.Set("X-Api-Key", cfg.APIKey)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := s.http.Do(req)
 	if err != nil {
@@ -121,14 +113,6 @@ func (s *Service) FindArtist(name string) (*ArtistLookup, error) {
 	return &results[0], nil
 }
 
-func (s *Service) firstOrErr(path, label string, out any) error {
-	// ponytail: uses whichever root folder / quality profile / metadata
-	// profile Lidarr lists first - this app has no per-artist configuration
-	// UI for them. Fine for a single-root-folder/single-profile Lidarr
-	// setup (the common case); add a settings picker if that stops being true.
-	return s.do(http.MethodGet, path, nil, nil, out)
-}
-
 // AddAndMonitorArtist adds and monitors an artist found via FindArtist, or
 // returns the existing Lidarr artist id if it's already there.
 func (s *Service) AddAndMonitorArtist(lookup ArtistLookup) (int, error) {
@@ -136,10 +120,14 @@ func (s *Service) AddAndMonitorArtist(lookup ArtistLookup) (int, error) {
 		return lookup.ID, nil
 	}
 
+	// ponytail: uses whichever root folder / quality profile / metadata
+	// profile Lidarr lists first - this app has no per-artist configuration
+	// UI for them. Fine for a single-root-folder/single-profile Lidarr
+	// setup (the common case); add a settings picker if that stops being true.
 	var rootFolders []struct {
 		Path string `json:"path"`
 	}
-	if err := s.firstOrErr("/rootfolder", "root folder", &rootFolders); err != nil {
+	if err := s.do(http.MethodGet, "/rootfolder", nil, nil, &rootFolders); err != nil {
 		return 0, err
 	}
 	if len(rootFolders) == 0 {
@@ -148,7 +136,7 @@ func (s *Service) AddAndMonitorArtist(lookup ArtistLookup) (int, error) {
 	var qualityProfiles []struct {
 		ID int `json:"id"`
 	}
-	if err := s.firstOrErr("/qualityprofile", "quality profile", &qualityProfiles); err != nil {
+	if err := s.do(http.MethodGet, "/qualityprofile", nil, nil, &qualityProfiles); err != nil {
 		return 0, err
 	}
 	if len(qualityProfiles) == 0 {
@@ -157,7 +145,7 @@ func (s *Service) AddAndMonitorArtist(lookup ArtistLookup) (int, error) {
 	var metadataProfiles []struct {
 		ID int `json:"id"`
 	}
-	if err := s.firstOrErr("/metadataprofile", "metadata profile", &metadataProfiles); err != nil {
+	if err := s.do(http.MethodGet, "/metadataprofile", nil, nil, &metadataProfiles); err != nil {
 		return 0, err
 	}
 	if len(metadataProfiles) == 0 {
@@ -191,7 +179,9 @@ type Album struct {
 // match), so a search can target just that album instead of the artist's
 // whole discography.
 func (s *Service) FindAlbumForArtist(artistID int, albumTitle string) (*Album, error) {
-	if albumTitle == "" {
+	normalize := func(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+	target := normalize(albumTitle)
+	if target == "" {
 		return nil, nil
 	}
 	var albums []Album
@@ -199,8 +189,6 @@ func (s *Service) FindAlbumForArtist(artistID int, albumTitle string) (*Album, e
 	if err := s.do(http.MethodGet, "/album", q, nil, &albums); err != nil {
 		return nil, err
 	}
-	normalize := func(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
-	target := normalize(albumTitle)
 	for _, a := range albums {
 		if normalize(a.Title) == target {
 			return &a, nil
@@ -247,29 +235,16 @@ func (s *Service) getCommand(commandID int) (*command, error) {
 }
 
 const (
-	pollInterval          = 10 * time.Second
-	pollMax               = 15 * time.Minute
-	reconcilePollInterval = 30 * time.Second
-	reconcileMaxAttempts  = 10 // ponytail: same fixed-attempt heuristic as deemix - neither Lidarr's grab/import timing nor Plex's scan interval are known here.
+	pollInterval = 10 * time.Second
+	pollMax      = 15 * time.Minute
 )
-
-// ReconcileContext is what's needed to resolve a Lidarr-triggered download
-// back to the missing_tracks row it was searched for, once the file has
-// arrived and Plex has scanned it - same idea as deemix's ReconcileContext.
-type ReconcileContext struct {
-	MissingTrackID int64
-	ServerURL      string
-	PlexToken      string
-	LibraryID      string
-	ServerClientID string
-}
 
 // TrackSearch polls a Lidarr search command until it finishes (Lidarr only
 // reports "search command done", not "file downloaded" - the actual
 // grab/import happens asynchronously via Lidarr's download client), then
 // hands off to the same bounded "wait for Plex to find the file" reconcile
 // loop the Deemix path uses. Meant to be run in its own goroutine.
-func (s *Service) TrackSearch(userID int64, notificationID string, commandID int, reconcile ReconcileContext) {
+func (s *Service) TrackSearch(userID int64, notificationID string, commandID int, reconcile matching.ReconcileTarget) {
 	start := time.Now()
 	for time.Since(start) < pollMax {
 		time.Sleep(pollInterval)
@@ -279,12 +254,14 @@ func (s *Service) TrackSearch(userID int64, notificationID string, commandID int
 			continue
 		}
 		if cmd.Status == "completed" {
+			slog.Info("[Lidarr] Search command completed", "component", "lidarr", "commandId", commandID, "userId", userID, "durationMs", time.Since(start).Milliseconds())
 			detail := "Search complete - waiting for Lidarr to grab and import it"
 			s.notifications.Update(userID, notificationID, notifications.Patch{Detail: &detail})
 			s.reconcileDownload(userID, notificationID, reconcile)
 			return
 		}
 		if cmd.Status == "failed" {
+			slog.Warn("[Lidarr] Search command failed", "component", "lidarr", "commandId", commandID, "userId", userID, "durationMs", time.Since(start).Milliseconds(), "result", cmd.Result)
 			status := notifications.StatusError
 			detail := cmd.Result
 			if detail == "" {
@@ -301,52 +278,18 @@ func (s *Service) TrackSearch(userID int64, notificationID string, commandID int
 	s.notifications.Update(userID, notificationID, notifications.Patch{Status: &status, Detail: &detail})
 }
 
-func (s *Service) reconcileDownload(userID int64, notificationID string, reconcile ReconcileContext) {
-	client := plex.NewClient(reconcile.ServerURL, reconcile.PlexToken, "", "Playlist Lab")
-
-	for attempt := 1; attempt <= reconcileMaxAttempts; attempt++ {
-		tracks, err := db.GetUserMissingTracks(s.db, userID)
-		if err != nil {
-			time.Sleep(reconcilePollInterval)
-			continue
-		}
-		var track *db.MissingTrack
-		for i := range tracks {
-			if tracks[i].ID == reconcile.MissingTrackID {
-				track = &tracks[i]
-				break
-			}
-		}
-		if track == nil {
-			return // Resolved another way while this was searching.
-		}
-
-		status, progress := notifications.StatusSuccess, 100
-		detail := fmt.Sprintf("Waiting for Lidarr to grab and Plex to find it (%d/%d)", attempt, reconcileMaxAttempts)
-		s.notifications.Update(userID, notificationID, notifications.Patch{Status: &status, Progress: &progress, Detail: &detail})
-
-		time.Sleep(reconcilePollInterval)
-
-		settingsJSON, _ := db.GetMatchingSettingsJSON(s.db, userID)
-		settings := matching.SettingsFromJSON(settingsJSON)
-		matched, err := matching.MatchPlaylist(
-			[]matching.Track{{Title: track.Title, Artist: track.Artist, Album: track.Album.String}},
-			client, reconcile.LibraryID, settings, nil, nil, nil,
-		)
-		if err != nil {
-			slog.Warn("[Lidarr] Reconciliation attempt failed, retrying", "error", err, "missingTrackId", reconcile.MissingTrackID, "attempt", attempt)
-			continue
-		}
-		if len(matched) > 0 && matched[0].Matched && matched[0].PlexRatingKey != "" {
-			target := matching.PlaylistTarget{ServerClientID: reconcile.ServerClientID, LibraryID: reconcile.LibraryID}
-			if matching.InsertMatchedTrackIntoPlaylist(s.db, client, target, *track, matched[0].PlexRatingKey) {
-				status, detail, progress := notifications.StatusSuccess, "Downloaded and matched via Lidarr", 100
-				s.notifications.Update(userID, notificationID, notifications.Patch{Status: &status, Progress: &progress, Detail: &detail})
-				return
-			}
-		}
-	}
-
-	status, detail, progress := notifications.StatusSuccess, "Lidarr search sent - could not auto-match yet, use Retry", 100
-	s.notifications.Update(userID, notificationID, notifications.Patch{Status: &status, Progress: &progress, Detail: &detail})
+func (s *Service) reconcileDownload(userID int64, notificationID string, reconcile matching.ReconcileTarget) {
+	matching.ReconcileMissingTrack(s.db, s.notifications, matching.ReconcileOptions{
+		UserID:          userID,
+		NotificationID:  notificationID,
+		ReconcileTarget: reconcile,
+		LogPrefix:       "[Lidarr]",
+		WaitingDetail: func(a, m int) string {
+			return fmt.Sprintf("Waiting for Lidarr to grab and Plex to find it (%d/%d)", a, m)
+		},
+		AlreadyDetail:   "Already matched in Plex",
+		MatchedDetail:   "Downloaded and matched via Lidarr",
+		ExhaustedDetail: "Lidarr search sent - could not auto-match yet, use Retry",
+		ExhaustedStatus: notifications.StatusSuccess,
+	})
 }

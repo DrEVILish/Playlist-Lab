@@ -10,8 +10,8 @@ import (
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
 )
 
-// TestConfigJSON_DefaultsUpdateModeToReplace ports schedule-update-modes.
-// test.ts's "defaults to replace when no mode is stored" - configJSON is
+// TestConfigJSON_DefaultsUpdateModeToReplace: defaults to replace when no
+// mode is stored. configJSON is
 // the pure function that turns a submitted schedule form into the JSON
 // blob scheduler.Run later reads updateMode out of.
 func TestConfigJSON_DefaultsUpdateModeToReplace(t *testing.T) {
@@ -46,7 +46,7 @@ func TestConfigJSON_RespectsExplicitAccumulateMode(t *testing.T) {
 func TestScheduleCreate_RequiresPlaylistFrequencyAndStartDate(t *testing.T) {
 	sqlDB := newTestDB(t)
 	user := newTestUser(t, sqlDB)
-	playlist, _ := db.CreatePlaylistRow(sqlDB, user.ID, "rk-1", "My Playlist", "spotify", "")
+	playlist, _ := db.CreatePlaylistRowForServer(sqlDB, user.ID, "", "rk-1", "My Playlist", "spotify", "")
 
 	h := &SchedulesHandler{DB: sqlDB, Tmpl: nopTemplates(), Notifications: notifications.NewStore()}
 	router := testRouter(sqlDB, "POST", "/schedules", h.create)
@@ -72,7 +72,7 @@ func TestScheduleCreate_RequiresPlaylistFrequencyAndStartDate(t *testing.T) {
 func TestScheduleCreate_Succeeds(t *testing.T) {
 	sqlDB := newTestDB(t)
 	user := newTestUser(t, sqlDB)
-	playlist, _ := db.CreatePlaylistRow(sqlDB, user.ID, "rk-1", "My Playlist", "spotify", "")
+	playlist, _ := db.CreatePlaylistRowForServer(sqlDB, user.ID, "", "rk-1", "My Playlist", "spotify", "")
 
 	h := &SchedulesHandler{DB: sqlDB, Tmpl: nopTemplates(), Notifications: notifications.NewStore()}
 	router := testRouter(sqlDB, "POST", "/schedules", h.create)
@@ -95,12 +95,12 @@ func TestScheduleCreate_Succeeds(t *testing.T) {
 // TestScheduleUpdateDeleteRunOne_ForbiddenForNonOwner exercises
 // ownedSchedule's 403 gate that update/delete/runOne all share - a schedule
 // id belonging to one user must be untouchable (and unusable) by another
-// authenticated user, matching the TS routes' per-route ownership checks.
+// authenticated user.
 func TestScheduleUpdateDeleteRunOne_ForbiddenForNonOwner(t *testing.T) {
 	sqlDB := newTestDB(t)
 	owner := newTestUser(t, sqlDB)
 	other, _ := db.CreateUser(sqlDB, "plex-other-sched", "other", "tok", "")
-	playlist, _ := db.CreatePlaylistRow(sqlDB, owner.ID, "rk-1", "My Playlist", "spotify", "")
+	playlist, _ := db.CreatePlaylistRowForServer(sqlDB, owner.ID, "", "rk-1", "My Playlist", "spotify", "")
 	sched, err := db.CreateSchedule(sqlDB, owner.ID, playlist.ID, 0, "playlist_refresh", "daily", "2020-01-01", `{"updateMode":"replace"}`)
 	if err != nil {
 		t.Fatalf("CreateSchedule: %v", err)

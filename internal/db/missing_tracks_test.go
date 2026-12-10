@@ -5,7 +5,7 @@ import "testing"
 func TestAddAndGetMissingTracks(t *testing.T) {
 	sqlDB := newTestDB(t)
 	u, _ := CreateUser(sqlDB, "plex1", "u1", "tok1", "")
-	pl, _ := CreatePlaylistRow(sqlDB, u.ID, "pl1", "P1", "spotify", "")
+	pl, _ := CreatePlaylistRowForServer(sqlDB, u.ID, "", "pl1", "P1", "spotify", "")
 
 	tracks := []NewMissingTrack{
 		{Title: "Track A", Artist: "Artist A", Album: "Album A", Position: 0, Source: "spotify"},
@@ -50,7 +50,7 @@ func TestAddAndGetMissingTracks(t *testing.T) {
 func TestAddMissingTracksDedupes(t *testing.T) {
 	sqlDB := newTestDB(t)
 	u, _ := CreateUser(sqlDB, "plex1", "u1", "tok1", "")
-	pl, _ := CreatePlaylistRow(sqlDB, u.ID, "pl1", "P1", "spotify", "")
+	pl, _ := CreatePlaylistRowForServer(sqlDB, u.ID, "", "pl1", "P1", "spotify", "")
 
 	tracks := []NewMissingTrack{
 		{Title: "Track A", Artist: "Artist A", Position: 0, Source: "spotify"},
@@ -74,7 +74,7 @@ func TestAddMissingTracksDedupes(t *testing.T) {
 func TestAddMissingTracksEmptyIsNoop(t *testing.T) {
 	sqlDB := newTestDB(t)
 	u, _ := CreateUser(sqlDB, "plex1", "u1", "tok1", "")
-	pl, _ := CreatePlaylistRow(sqlDB, u.ID, "pl1", "P1", "spotify", "")
+	pl, _ := CreatePlaylistRowForServer(sqlDB, u.ID, "", "pl1", "P1", "spotify", "")
 
 	if err := AddMissingTracks(sqlDB, u.ID, pl.ID, nil); err != nil {
 		t.Fatalf("AddMissingTracks with empty slice: %v", err)
@@ -85,14 +85,13 @@ func TestAddMissingTracksEmptyIsNoop(t *testing.T) {
 	}
 }
 
-// TestGetUserMissingTracksIsolation is the data-isolation invariant from
-// data-isolation.property.test.ts's "should isolate missing tracks data
-// between users".
+// TestGetUserMissingTracksIsolation checks missing tracks data is isolated
+// between users.
 func TestGetUserMissingTracksIsolation(t *testing.T) {
 	sqlDB := newTestDB(t)
 	u1, _ := CreateUser(sqlDB, "plex1", "u1", "tok1", "")
 	u2, _ := CreateUser(sqlDB, "plex2", "u2", "tok2", "")
-	pl1, _ := CreatePlaylistRow(sqlDB, u1.ID, "pl1", "P1", "spotify", "")
+	pl1, _ := CreatePlaylistRowForServer(sqlDB, u1.ID, "", "pl1", "P1", "spotify", "")
 
 	if err := AddMissingTracks(sqlDB, u1.ID, pl1.ID, []NewMissingTrack{
 		{Title: "T1", Artist: "A1", Position: 0, Source: "spotify"},
@@ -119,7 +118,7 @@ func TestGetUserMissingTracksIsolation(t *testing.T) {
 func TestClearPlaylistMissingTracks(t *testing.T) {
 	sqlDB := newTestDB(t)
 	u, _ := CreateUser(sqlDB, "plex1", "u1", "tok1", "")
-	pl, _ := CreatePlaylistRow(sqlDB, u.ID, "pl1", "P1", "spotify", "")
+	pl, _ := CreatePlaylistRowForServer(sqlDB, u.ID, "", "pl1", "P1", "spotify", "")
 
 	if err := AddMissingTracks(sqlDB, u.ID, pl.ID, []NewMissingTrack{
 		{Title: "T1", Artist: "A1", Position: 0, Source: "spotify"},
@@ -134,5 +133,30 @@ func TestClearPlaylistMissingTracks(t *testing.T) {
 	got, _ := GetUserMissingTracks(sqlDB, u.ID)
 	if len(got) != 0 {
 		t.Fatalf("expected 0 tracks after clear, got %d", len(got))
+	}
+}
+
+func TestRefreshKeepsMissingTrackID(t *testing.T) {
+	sqlDB := newTestDB(t)
+	u, _ := CreateUser(sqlDB, "plex-test", "Test", "fake-token", "")
+	pl, _ := CreatePlaylistRowForServer(sqlDB, u.ID, "", "pl1", "P1", "spotify", "")
+	initial := []NewMissingTrack{
+		{Title: "Keep", Artist: "Artist", Position: 1},
+		{Title: "Resolve", Artist: "Artist", Position: 2},
+	}
+	if err := AddMissingTracks(sqlDB, u.ID, pl.ID, initial); err != nil {
+		t.Fatal(err)
+	}
+	before, err := GetUserMissingTracks(sqlDB, u.ID)
+	if err != nil || len(before) != 2 {
+		t.Fatalf("initial missing tracks = %v, %v", before, err)
+	}
+	remaining := []NewMissingTrack{{Title: "Keep", Artist: "Artist", Position: 3}}
+	if err := AddMissingTracks(sqlDB, u.ID, pl.ID, remaining); err != nil {
+		t.Fatal(err)
+	}
+	after, err := GetUserMissingTracks(sqlDB, u.ID)
+	if err != nil || len(after) != 1 || after[0].ID != before[0].ID || after[0].Position != 3 {
+		t.Fatalf("want stable ID %d and updated position, got %v, %v", before[0].ID, after, err)
 	}
 }

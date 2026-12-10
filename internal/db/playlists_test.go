@@ -6,7 +6,7 @@ func TestPlaylistCRUD(t *testing.T) {
 	sqlDB := newTestDB(t)
 	u, _ := CreateUser(sqlDB, "plex1", "u1", "tok", "")
 
-	pl, err := CreatePlaylistRow(sqlDB, u.ID, "plex_pl_123", "My Playlist", "spotify", "https://spotify.com/playlist/123")
+	pl, err := CreatePlaylistRowForServer(sqlDB, u.ID, "", "plex_pl_123", "My Playlist", "spotify", "https://spotify.com/playlist/123")
 	if err != nil {
 		t.Fatalf("CreatePlaylistRow: %v", err)
 	}
@@ -42,17 +42,17 @@ func TestPlaylistCRUD(t *testing.T) {
 	}
 }
 
-// TestGetUserPlaylistsIsolation matches database.test.ts's
-// "getUserPlaylists should not return other users playlists".
+// TestGetUserPlaylistsIsolation checks getUserPlaylists never returns
+// other users' playlists.
 func TestGetUserPlaylistsIsolation(t *testing.T) {
 	sqlDB := newTestDB(t)
 	u1, _ := CreateUser(sqlDB, "plex1", "u1", "tok1", "")
 	u2, _ := CreateUser(sqlDB, "plex2", "u2", "tok2", "")
 
-	if _, err := CreatePlaylistRow(sqlDB, u1.ID, "pl1", "Playlist 1", "spotify", ""); err != nil {
+	if _, err := CreatePlaylistRowForServer(sqlDB, u1.ID, "", "pl1", "Playlist 1", "spotify", ""); err != nil {
 		t.Fatalf("CreatePlaylistRow: %v", err)
 	}
-	if _, err := CreatePlaylistRow(sqlDB, u2.ID, "pl2", "Playlist 2", "deezer", ""); err != nil {
+	if _, err := CreatePlaylistRowForServer(sqlDB, u2.ID, "", "pl2", "Playlist 2", "deezer", ""); err != nil {
 		t.Fatalf("CreatePlaylistRow: %v", err)
 	}
 
@@ -70,34 +70,36 @@ func TestGetUserPlaylistsIsolation(t *testing.T) {
 	}
 }
 
-// TestGetPlaylistByPlexIDIsolation matches database.test.ts's test for
-// colliding plex_playlist_id values across users with independent Plex
+// TestGetPlaylistByPlexIDIsolation covers colliding plex_playlist_id values
+// across users with independent Plex
 // servers - a real security invariant: this query must be scoped by user_id.
 func TestGetPlaylistByPlexIDIsolation(t *testing.T) {
 	sqlDB := newTestDB(t)
 	u1, _ := CreateUser(sqlDB, "plex1", "u1", "tok1", "")
 	u2, _ := CreateUser(sqlDB, "plex2", "u2", "tok2", "")
+	_, _ = AddUserServer(sqlDB, u1.ID, "S1", "srv-1", "http://s1", "1", "Music", "t1", false)
+	_, _ = AddUserServer(sqlDB, u2.ID, "S2", "srv-2", "http://s2", "1", "Music", "t2", false)
 
-	own, err := CreatePlaylistRow(sqlDB, u1.ID, "100", "My Playlist", "spotify", "")
+	own, err := CreatePlaylistRowForServer(sqlDB, u1.ID, "", "100", "My Playlist", "spotify", "")
 	if err != nil {
 		t.Fatalf("CreatePlaylistRow: %v", err)
 	}
-	other, err := CreatePlaylistRow(sqlDB, u2.ID, "100", "Other User Playlist", "spotify", "")
+	other, err := CreatePlaylistRowForServer(sqlDB, u2.ID, "", "100", "Other User Playlist", "spotify", "")
 	if err != nil {
 		t.Fatalf("CreatePlaylistRow: %v", err)
 	}
 
-	found, err := GetPlaylistByPlexID(sqlDB, u1.ID, "100")
+	found, err := GetPlaylistByPlexIDForServer(sqlDB, u1.ID, "srv-1", "100")
 	if err != nil || found == nil {
-		t.Fatalf("GetPlaylistByPlexID: %v got=%v", err, found)
+		t.Fatalf("GetPlaylistByPlexIDForServer: %v got=%v", err, found)
 	}
 	if found.ID != own.ID || found.UserID != u1.ID {
 		t.Fatalf("expected own playlist %+v, got %+v", own, found)
 	}
 
-	foundOther, err := GetPlaylistByPlexID(sqlDB, u2.ID, "100")
+	foundOther, err := GetPlaylistByPlexIDForServer(sqlDB, u2.ID, "srv-2", "100")
 	if err != nil || foundOther == nil {
-		t.Fatalf("GetPlaylistByPlexID for user2: %v got=%v", err, foundOther)
+		t.Fatalf("GetPlaylistByPlexIDForServer for user2: %v got=%v", err, foundOther)
 	}
 	if foundOther.ID != other.ID || foundOther.UserID != u2.ID {
 		t.Fatalf("expected other user's playlist %+v, got %+v", other, foundOther)
@@ -108,26 +110,28 @@ func TestGetPlaylistByPlexIDNotBelongingToUser(t *testing.T) {
 	sqlDB := newTestDB(t)
 	u1, _ := CreateUser(sqlDB, "plex1", "u1", "tok1", "")
 	u2, _ := CreateUser(sqlDB, "plex2", "u2", "tok2", "")
+	_, _ = AddUserServer(sqlDB, u1.ID, "S1", "srv-1", "http://s1", "1", "Music", "t1", false)
+	_, _ = AddUserServer(sqlDB, u2.ID, "S2", "srv-2", "http://s2", "1", "Music", "t2", false)
 
-	if _, err := CreatePlaylistRow(sqlDB, u1.ID, "100", "My Playlist", "spotify", ""); err != nil {
+	if _, err := CreatePlaylistRowForServer(sqlDB, u1.ID, "", "100", "My Playlist", "spotify", ""); err != nil {
 		t.Fatalf("CreatePlaylistRow: %v", err)
 	}
 
-	found, err := GetPlaylistByPlexID(sqlDB, u2.ID, "100")
+	found, err := GetPlaylistByPlexIDForServer(sqlDB, u2.ID, "srv-2", "100")
 	if err != nil {
-		t.Fatalf("GetPlaylistByPlexID: %v", err)
+		t.Fatalf("GetPlaylistByPlexIDForServer: %v", err)
 	}
 	if found != nil {
 		t.Fatalf("expected nil, playlist not belonging to user2 was returned: %+v", found)
 	}
 }
 
-// TestPlaylistCascadeDelete matches database-schema.property.test.ts's
-// "should cascade delete schedules and missing tracks when a playlist is deleted".
+// TestPlaylistCascadeDelete checks deleting a playlist cascades to its
+// schedules and missing tracks.
 func TestPlaylistCascadeDelete(t *testing.T) {
 	sqlDB := newTestDB(t)
 	u, _ := CreateUser(sqlDB, "plex1", "u1", "tok1", "")
-	pl, _ := CreatePlaylistRow(sqlDB, u.ID, "pl1", "Playlist 1", "spotify", "")
+	pl, _ := CreatePlaylistRowForServer(sqlDB, u.ID, "", "pl1", "Playlist 1", "spotify", "")
 
 	if _, err := CreateSchedule(sqlDB, u.ID, pl.ID, 0, "playlist_refresh", "daily", "2024-01-01", ""); err != nil {
 		t.Fatalf("CreateSchedule: %v", err)
@@ -156,7 +160,7 @@ func TestPlaylistCascadeDelete(t *testing.T) {
 func TestRenamePlaylistRow(t *testing.T) {
 	sqlDB := newTestDB(t)
 	u, _ := CreateUser(sqlDB, "plex1", "u1", "tok1", "")
-	pl, err := CreatePlaylistRow(sqlDB, u.ID, "rk-1", "Old Name", "spotify", "")
+	pl, err := CreatePlaylistRowForServer(sqlDB, u.ID, "", "rk-1", "Old Name", "spotify", "")
 	if err != nil {
 		t.Fatalf("CreatePlaylistRow: %v", err)
 	}
@@ -174,5 +178,29 @@ func TestRenamePlaylistRow(t *testing.T) {
 	}
 	if got.UpdatedAt < before {
 		t.Errorf("updated_at = %d, want it bumped to at least %d", got.UpdatedAt, before)
+	}
+}
+
+func TestPlaylistLookupUsesPlexServerIdentity(t *testing.T) {
+	sqlDB := newTestDB(t)
+	user, err := CreateUser(sqlDB, "playlist-user", "Listener", "fake-token", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := CreatePlaylistRowForServer(sqlDB, user.ID, "server-a", "42", "First", "spotify", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := CreatePlaylistRowForServer(sqlDB, user.ID, "server-b", "42", "Other", "spotify", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := GetPlaylistByPlexIDForServer(sqlDB, user.ID, "server-b", "42")
+	if err != nil || got == nil || got.ID != other.ID {
+		t.Fatalf("got %v, %v; Plex server B should resolve playlist %d", got, err, other.ID)
+	}
+	visible, err := GetUserPlaylistsForServer(sqlDB, user.ID, "server-a")
+	if err != nil || len(visible) != 1 || visible[0].ID != first.ID {
+		t.Fatalf("got %v, %v; Plex server A should list only playlist %d", visible, err, first.ID)
 	}
 }

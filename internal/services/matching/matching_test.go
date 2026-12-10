@@ -36,8 +36,7 @@ func TestEvaluateMatchGate_CompilationAllowsTitleOnlyMatch(t *testing.T) {
 	settings := DefaultSettings()
 	// A soundtrack album, distinct per-track performer credited via
 	// originalTitle rather than the (wrong-for-this-track) album artist -
-	// exactly the Lin-Manuel Miranda / Stephanie Beatriz case from
-	// matching.ts's own comments.
+	// exactly the Lin-Manuel Miranda / Stephanie Beatriz case.
 	track := Track{Title: "Surface Pressure", Artist: "Jessica Darrow"}
 	result := plex.Track{
 		Title: "Surface Pressure", GrandparentTitle: "Lin-Manuel Miranda",

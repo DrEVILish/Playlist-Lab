@@ -35,9 +35,8 @@ var blowfishIV = []byte{0, 1, 2, 3, 4, 5, 6, 7}
 // decryptStream copies src to dst, decrypting it as a deezer BF_CBC_STRIPE
 // track stream: the source is split into 2048-byte blocks, and only every
 // first block of each group of three is actually encrypted (Blowfish-CBC,
-// no padding) - the other two of each three pass through untouched. This
-// mirrors deemix/decryption.js's streamTrack+decryptChunk exactly (chunk
-// striping is deezer's own scheme, not something this port chose).
+// no padding) - the other two of each three pass through untouched (chunk
+// striping is deezer's own scheme, not something chosen here).
 func decryptStream(dst io.Writer, src io.Reader, trackID string) error {
 	block, err := blowfish.NewCipher(blowfishKey(trackID))
 	if err != nil {
@@ -52,8 +51,7 @@ func decryptStream(dst io.Writer, src io.Reader, trackID string) error {
 	for {
 		n, readErr := io.ReadFull(src, buf)
 		if n > 0 {
-			out := make([]byte, n)
-			copy(out, buf[:n])
+			out := buf[:n]
 			if n >= chunkSize {
 				cbc := cipher.NewCBCDecrypter(block, blowfishIV)
 				cbc.CryptBlocks(out[:chunkSize], out[:chunkSize])

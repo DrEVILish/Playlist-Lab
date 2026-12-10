@@ -1,7 +1,5 @@
-// Package handlers: sessions.go is Settings > Sessions (DESIGN.md §11.4) -
-// lists a user's active sessions/devices with the ability to revoke any one
-// of them, the one Settings sub-feature DESIGN.md explicitly called out as
-// needing real auth-layer work rather than a template/CSS change.
+// Package handlers: sessions.go is Settings > Sessions - lists a user's
+// active sessions/devices with the ability to revoke any one of them.
 package handlers
 
 import (
@@ -39,12 +37,12 @@ func guessDevice(ua string) string {
 	switch {
 	case strings.Contains(ua, "Windows"):
 		os = "Windows"
+	case strings.Contains(ua, "iPhone"), strings.Contains(ua, "iPad"):
+		os = "iOS"
 	case strings.Contains(ua, "Mac OS"):
 		os = "macOS"
 	case strings.Contains(ua, "Android"):
 		os = "Android"
-	case strings.Contains(ua, "iPhone"), strings.Contains(ua, "iPad"):
-		os = "iOS"
 	case strings.Contains(ua, "Linux"):
 		os = "Linux"
 	}

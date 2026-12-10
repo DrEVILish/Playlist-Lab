@@ -1,7 +1,5 @@
-// Package handlers: cross_import.go ports routes/cross-import.ts to HTMX -
-// import a Plex playlist into an external service (currently just YouTube;
-// see registrySetup in cmd/server/main.go for why only Plex-source/
-// YouTube-target are registered). Progress during matching is reported
+// Package handlers: cross_import.go imports a Plex playlist into an external
+// service (the page always targets YouTube; see defaultTargetID). Progress during matching is reported
 // through the shared notification bell like every other background job in
 // this app (actionqueue + notifications.Store); the extra per-track review
 // step (override a match, mark a track skipped, then execute) needs a
@@ -11,16 +9,17 @@ package handlers
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/google/uuid"
 
 	"github.com/drevilish/playlist-lab/internal/adapters"
 	"github.com/drevilish/playlist-lab/internal/auth"
@@ -62,19 +61,21 @@ func RegisterCrossImport(r chi.Router, mw *auth.Middleware, h *CrossImportHandle
 	})
 }
 
-// targetID is fixed for now (only YouTube is registered as a target - see
-// main.go); kept as a lookup rather than a bare constant so a second target
-// adapter only needs a form field added to templates/cross_import.html plus
-// this registry, not a rewrite of the handler.
+// defaultTargetID is fixed for now: Spotify is also registered as a target,
+// but only for its OAuth connection, so the page offers YouTube alone. Kept
+// as a registry lookup so offering a second target only needs a form field
+// in templates/cross_import.html, not a rewrite of the handler.
 const defaultTargetID = "youtube"
 
 func (h *CrossImportHandler) page(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	target, _ := h.Registry.GetTarget(defaultTargetID)
+	target, ok := h.Registry.GetTarget(defaultTargetID)
 
 	connected := false
-	if oauth, ok := target.(adapters.OAuthCapable); ok {
-		connected, _ = oauth.HasValidConnection(r.Context(), user.ID)
+	if ok {
+		if oauth, ok := target.(adapters.OAuthCapable); ok {
+			connected, _ = oauth.HasValidConnection(r.Context(), user.ID)
+		}
 	}
 
 	userServer, _ := db.GetUserMusicServer(h.DB, user.ID)
@@ -82,8 +83,7 @@ func (h *CrossImportHandler) page(w http.ResponseWriter, r *http.Request) {
 
 	h.Tmpl.RenderPage(w, r, "cross_import", map[string]any{
 		"User": user, "HasServer": userServer != nil,
-		"TargetConnected": connected, "TargetName": target.Meta().Name,
-		"Jobs": jobs,
+		"TargetConnected": connected, "Jobs": jobs,
 	})
 }
 
@@ -103,6 +103,9 @@ func (h *CrossImportHandler) playlists(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	for i := range playlists {
+		playlists[i].CoverURL = ImageProxyURL(playlists[i].CoverURL)
 	}
 	h.Tmpl.RenderPartial(w, "partials/cross_import_playlists.html", map[string]any{"Playlists": playlists})
 }
@@ -135,16 +138,17 @@ func (h *CrossImportHandler) startMatch(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	sessionID := uuid.NewString()
-	sess := h.Sessions.New(sessionID, jobID, defaultTargetID, adapters.TargetConfig{})
+	sessionID := rand.Text()
+	sess := h.Sessions.New(sessionID, jobID, defaultTargetID, user.ID)
 	sess.SetProgress(crossimport.Progress{Phase: crossimport.PhaseFetching})
 
 	// The background job outlives this request (the handler returns well
 	// before matching finishes), so it must not inherit r.Context() - that
 	// gets cancelled the moment this response is written.
-	h.Queue.Enqueue(user.ID, "Cross-import: "+playlistID, notifications.TypeImport, func(notificationID string) error {
+	notificationID, _ := h.Queue.Enqueue(user.ID, "Cross-import: "+playlistID, notifications.TypeImport, func(notificationID string) error {
 		return h.runMatch(context.Background(), user.ID, jobID, playlistID, source, target, sess, notificationID)
 	})
+	sess.SetMatchNotification(notificationID)
 
 	h.Tmpl.RenderPartial(w, "partials/cross_import_progress.html", map[string]any{
 		"SessionID": sessionID, "Progress": sess.GetProgress(),
@@ -154,12 +158,18 @@ func (h *CrossImportHandler) startMatch(w http.ResponseWriter, r *http.Request) 
 // runMatch is the background job body: fetch the source playlist's tracks,
 // then run them through the target adapter's matcher, updating both the
 // session (for the review page) and the notification feed (for the bell) as
-// it goes. Ports the "Phase 1: fetch tracks" / "Phase 2: match tracks"
-// sections of POST /api/cross-import/match.
+// it goes.
 func (h *CrossImportHandler) runMatch(ctx context.Context, userID, jobID int64, playlistID string, source adapters.SourceAdapter, target adapters.TargetAdapter, sess *crossimport.Session, notificationID string) error {
-	sess.SetProgress(crossimport.Progress{Phase: crossimport.PhaseFetching})
+	ctx, cancel, ok := sess.MatchContext(ctx)
+	if !ok {
+		return nil
+	}
+	defer cancel()
 
 	playlist, tracks, err := source.FetchTracks(ctx, playlistID, userID)
+	if sess.IsCancelled() {
+		return nil
+	}
 	if err != nil {
 		sess.SetProgress(crossimport.Progress{Phase: crossimport.PhaseError, Message: err.Error()})
 		_ = db.UpdateCrossImportJobStatus(h.DB, jobID, "failed")
@@ -168,11 +178,6 @@ func (h *CrossImportHandler) runMatch(ctx context.Context, userID, jobID int64, 
 	_ = db.UpdateCrossImportJobPlaylist(h.DB, jobID, playlist.Name, len(tracks))
 	sess.SetPlaylistName(playlist.Name)
 
-	if sess.IsCancelled() {
-		_ = db.DeleteCrossImportJob(h.DB, jobID)
-		return nil
-	}
-
 	sess.SetProgress(crossimport.Progress{Phase: crossimport.PhaseMatching, Total: len(tracks), PlaylistName: playlist.Name})
 	detail := "Matching tracks..."
 	h.Notifications.Update(userID, notificationID, notifications.Patch{Detail: &detail})
@@ -180,19 +185,16 @@ func (h *CrossImportHandler) runMatch(ctx context.Context, userID, jobID int64, 
 	progress := func(current, total int) {
 		sess.SetProgress(crossimport.Progress{Phase: crossimport.PhaseMatching, Current: current, Total: total, PlaylistName: playlist.Name})
 	}
-	results, err := target.MatchTracks(ctx, tracks, sess.TargetConfig, userID, progress, sess.IsCancelled)
+	results, err := target.MatchTracks(ctx, tracks, userID, progress, sess.IsCancelled)
+	if sess.IsCancelled() {
+		return nil
+	}
 	if err != nil {
 		sess.SetProgress(crossimport.Progress{Phase: crossimport.PhaseError, Message: err.Error()})
 		_ = db.UpdateCrossImportJobStatus(h.DB, jobID, "failed")
 		return err
 	}
 
-	if sess.IsCancelled() {
-		_ = db.DeleteCrossImportJob(h.DB, jobID)
-		return nil
-	}
-
-	sess.SetResults(results)
 	_ = db.UpdateCrossImportJobStatus(h.DB, jobID, "review")
 
 	matched := 0
@@ -204,12 +206,14 @@ func (h *CrossImportHandler) runMatch(ctx context.Context, userID, jobID int64, 
 	status := notifications.StatusSuccess
 	doneDetail := fmt.Sprintf("Matched %d of %d tracks - ready to review", matched, len(results))
 	h.Notifications.Update(userID, notificationID, notifications.Patch{Status: &status, Detail: &doneDetail})
+	sess.SetResults(results)
 	return nil
 }
 
 func (h *CrossImportHandler) matchStatus(w http.ResponseWriter, r *http.Request) {
+	user := auth.CurrentUser(r)
 	sessionID := chi.URLParam(r, "sessionId")
-	sess, ok := h.Sessions.Get(sessionID)
+	sess, ok := h.Sessions.Get(sessionID, user.ID)
 	if !ok {
 		http.Error(w, "session not found", http.StatusNotFound)
 		return
@@ -225,11 +229,26 @@ func (h *CrossImportHandler) matchStatus(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *CrossImportHandler) cancelMatch(w http.ResponseWriter, r *http.Request) {
+	user := auth.CurrentUser(r)
 	sessionID := chi.URLParam(r, "sessionId")
-	if sess, ok := h.Sessions.Get(sessionID); ok {
-		sess.Cancel()
+	sess, ok := h.Sessions.Get(sessionID, user.ID)
+	if !ok {
+		http.Error(w, "session not found", http.StatusNotFound)
+		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	if notificationID, changed := sess.Cancel(); changed {
+		h.Notifications.Dismiss(user.ID, notificationID)
+		h.Notifications.Add(user.ID, notifications.TypeImport, "Export to YouTube", "Matching canceled", notifications.StatusSuccess, nil)
+		if err := db.DeleteCrossImportJob(h.DB, sess.JobID); err != nil {
+			slog.Error("failed to discard canceled cross-import", "jobId", sess.JobID, "error", err)
+		}
+	}
+	progress := sess.GetProgress()
+	if progress.Phase != crossimport.PhaseCancelled {
+		http.Error(w, "matching has already ended", http.StatusConflict)
+		return
+	}
+	h.Tmpl.RenderPartial(w, "partials/cross_import_progress.html", map[string]any{"Progress": progress})
 }
 
 func (h *CrossImportHandler) trackIndex(r *http.Request) (int, error) {
@@ -237,8 +256,9 @@ func (h *CrossImportHandler) trackIndex(r *http.Request) (int, error) {
 }
 
 func (h *CrossImportHandler) toggleSkip(w http.ResponseWriter, r *http.Request) {
+	user := auth.CurrentUser(r)
 	sessionID := chi.URLParam(r, "sessionId")
-	sess, ok := h.Sessions.Get(sessionID)
+	sess, ok := h.Sessions.Get(sessionID, user.ID)
 	if !ok {
 		http.Error(w, "session not found", http.StatusNotFound)
 		return
@@ -248,7 +268,10 @@ func (h *CrossImportHandler) toggleSkip(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "invalid track index", http.StatusBadRequest)
 		return
 	}
-	sess.Update(idx, func(m *adapters.MatchResult) { m.Skipped = !m.Skipped })
+	if !sess.Update(idx, func(m *adapters.MatchResult) { m.Skipped = !m.Skipped }) {
+		http.Error(w, "track is no longer available to review", http.StatusConflict)
+		return
+	}
 	h.renderReview(w, sessionID, sess)
 }
 
@@ -277,10 +300,15 @@ func (h *CrossImportHandler) renderReview(w http.ResponseWriter, sessionID strin
 // searchCandidates lets the review page re-search the target catalog for a
 // track the automatic match got wrong, mirroring POST /api/cross-import/search.
 func (h *CrossImportHandler) searchCandidates(w http.ResponseWriter, r *http.Request) {
+	user := auth.CurrentUser(r)
 	sessionID := chi.URLParam(r, "sessionId")
-	sess, ok := h.Sessions.Get(sessionID)
+	sess, ok := h.Sessions.Get(sessionID, user.ID)
 	if !ok {
 		http.Error(w, "session not found", http.StatusNotFound)
+		return
+	}
+	if sess.GetProgress().Phase != crossimport.PhaseReview {
+		http.Error(w, "this export is no longer available to review", http.StatusConflict)
 		return
 	}
 	idx, err := h.trackIndex(r)
@@ -298,7 +326,6 @@ func (h *CrossImportHandler) searchCandidates(w http.ResponseWriter, r *http.Req
 		http.Error(w, "target adapter not available", http.StatusInternalServerError)
 		return
 	}
-	user := auth.CurrentUser(r)
 	results, err := target.SearchCatalog(r.Context(), query, user.ID, false, false)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
@@ -310,8 +337,9 @@ func (h *CrossImportHandler) searchCandidates(w http.ResponseWriter, r *http.Req
 }
 
 func (h *CrossImportHandler) selectCandidate(w http.ResponseWriter, r *http.Request) {
+	user := auth.CurrentUser(r)
 	sessionID := chi.URLParam(r, "sessionId")
-	sess, ok := h.Sessions.Get(sessionID)
+	sess, ok := h.Sessions.Get(sessionID, user.ID)
 	if !ok {
 		http.Error(w, "session not found", http.StatusNotFound)
 		return
@@ -328,23 +356,26 @@ func (h *CrossImportHandler) selectCandidate(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "targetTrackId is required", http.StatusBadRequest)
 		return
 	}
-	sess.Update(idx, func(m *adapters.MatchResult) {
+	if !sess.Update(idx, func(m *adapters.MatchResult) {
 		m.TargetTrackID = trackID
 		m.TargetTitle = title
 		m.TargetArtist = artist
 		m.Matched = true
 		m.Skipped = false
 		m.Confidence = 100
-	})
+	}) {
+		http.Error(w, "track is no longer available to review", http.StatusConflict)
+		return
+	}
 	h.renderReview(w, sessionID, sess)
 }
 
 // execute creates the target playlist from the session's current (possibly
-// user-edited) results, ports POST /api/cross-import/execute.
+// user-edited) results.
 func (h *CrossImportHandler) execute(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	sessionID := chi.URLParam(r, "sessionId")
-	sess, ok := h.Sessions.Get(sessionID)
+	sess, ok := h.Sessions.Get(sessionID, user.ID)
 	if !ok {
 		http.Error(w, "session not found", http.StatusNotFound)
 		return
@@ -359,11 +390,22 @@ func (h *CrossImportHandler) execute(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "target adapter not available", http.StatusInternalServerError)
 		return
 	}
-	results := sess.GetResults()
+	results, ok := sess.BeginExecution()
+	if !ok {
+		http.Error(w, "this export is no longer available to create", http.StatusConflict)
+		return
+	}
 	jobID := sess.JobID
 
 	h.Queue.Enqueue(user.ID, "Import: "+playlistName, notifications.TypeImport, func(notificationID string) error {
-		_, name, _, err := target.CreatePlaylist(context.Background(), playlistName, results, sess.TargetConfig, user.ID)
+		playlistID, name, added, err := target.CreatePlaylist(context.Background(), playlistName, results, user.ID)
+		created := err == nil || playlistID != ""
+		defer func() {
+			sess.FinishExecution(created)
+			if created {
+				h.Sessions.Delete(sessionID)
+			}
+		}()
 		if err != nil {
 			_ = db.UpdateCrossImportJobStatus(h.DB, jobID, "failed")
 			return err
@@ -385,21 +427,22 @@ func (h *CrossImportHandler) execute(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		unmatchedJSON, _ := json.Marshal(unmatchedTracks)
-		if err := db.CompleteCrossImportJob(h.DB, jobID, user.ID, name, matched, unmatched, skipped, len(results), string(unmatchedJSON)); err != nil {
+		if err := db.CompleteCrossImportJob(h.DB, jobID, user.ID, name, added, unmatched, skipped, len(results), string(unmatchedJSON)); err != nil {
 			return err
 		}
 
 		status := notifications.StatusSuccess
-		detail := fmt.Sprintf("Imported %d tracks", matched)
+		detail := fmt.Sprintf("Imported %d tracks", added)
+		if added < matched {
+			status = notifications.StatusError
+			detail = fmt.Sprintf("Imported %d of %d matched tracks. The target did not add the rest.", added, matched)
+		}
 		pct := 100
 		h.Notifications.Update(user.ID, notificationID, notifications.Patch{Status: &status, Detail: &detail, Progress: &pct})
-		h.Sessions.Delete(sessionID)
 		return nil
 	})
 
-	h.Tmpl.RenderPartial(w, "partials/notifications.html", map[string]any{
-		"Notifications": h.Notifications.List(user.ID),
-	})
+	renderNotifications(w, h.Tmpl, h.Notifications, user.ID, http.StatusOK)
 }
 
 func (h *CrossImportHandler) history(w http.ResponseWriter, r *http.Request) {
@@ -412,9 +455,9 @@ func (h *CrossImportHandler) history(w http.ResponseWriter, r *http.Request) {
 	h.Tmpl.RenderPartial(w, "partials/cross_import_history.html", map[string]any{"Jobs": jobs})
 }
 
-// oauthStart/oauthCallback port GET /oauth/:service and its callback for
-// whichever target adapters implement OAuthCapable (currently just
-// YouTube - see main.go's registry wiring).
+// oauthStart/oauthCallback run the OAuth connect flow for whichever target
+// adapters implement OAuthCapable (YouTube and Spotify - see main.go's
+// registry wiring).
 func (h *CrossImportHandler) oauthStart(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	service := chi.URLParam(r, "service")
@@ -446,13 +489,7 @@ func (h *CrossImportHandler) oauthStart(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	sid := auth.SessionID(r)
-	data, err := h.Store.Get(sid)
-	if err != nil {
-		http.Error(w, "session not found", http.StatusUnauthorized)
-		return
-	}
-	data.OAuthState = nonce
-	if err := h.Store.Save(sid, data); err != nil {
+	if err := h.Store.SetOAuthState(sid, user.ID, service+":"+nonce); err != nil {
 		http.Error(w, "failed to start OAuth flow", http.StatusInternalServerError)
 		return
 	}
@@ -494,13 +531,10 @@ func (h *CrossImportHandler) oauthCallback(w http.ResponseWriter, r *http.Reques
 	// than trusting the code.
 	state := r.URL.Query().Get("state")
 	sid := auth.SessionID(r)
-	data, err := h.Store.Get(sid)
-	if err != nil || data.OAuthState == "" || state == "" || data.OAuthState != state {
+	if state == "" || h.Store.ConsumeOAuthState(sid, user.ID, service+":"+state) != nil {
 		http.Error(w, "invalid or expired OAuth state", http.StatusBadRequest)
 		return
 	}
-	data.OAuthState = ""
-	_ = h.Store.Save(sid, data)
 
 	redirectURI := fmt.Sprintf("%s://%s/cross-import/oauth/%s/callback", schemeOf(r), r.Host, service)
 	if err := oauth.HandleOAuthCallback(r.Context(), code, user.ID, redirectURI); err != nil {
@@ -510,9 +544,7 @@ func (h *CrossImportHandler) oauthCallback(w http.ResponseWriter, r *http.Reques
 	http.Redirect(w, r, "/cross-import", http.StatusFound)
 }
 
-// oauthServices ports GET /api/cross-import/targets' connection-status list
-// (the bit of it Settings/Cross-Import actually need - name + connected):
-// every registered target that supports OAuth, with whether the current
+// oauthServices lists every registered target that supports OAuth, with whether the current
 // user has a valid connection. Shared by both Settings' "Connected
 // Services" section and Cross-Import's reconnect/disconnect control so
 // there's one source of truth for "what's connected" instead of two.
@@ -535,7 +567,7 @@ func (h *CrossImportHandler) oauthServices(w http.ResponseWriter, r *http.Reques
 	h.Tmpl.RenderPartial(w, "partials/oauth_services.html", map[string]any{"Services": services})
 }
 
-// oauthRevoke ports DELETE /api/cross-import/oauth/:service - removes the
+// oauthRevoke removes the
 // stored OAuth connection, then re-renders the same services list so
 // whichever page called it (Settings or Cross-Import) sees the updated
 // connect/disconnect state immediately.
@@ -561,13 +593,29 @@ func (h *CrossImportHandler) oauthRevoke(w http.ResponseWriter, r *http.Request)
 	h.oauthServices(w, r)
 }
 
+var trustProxyHeaders bool
+
+// SetTrustProxy controls whether forwarded proxy headers (such as
+// X-Forwarded-Proto) are trusted when constructing callback URLs.
+func SetTrustProxy(v bool) {
+	trustProxyHeaders = v
+}
+
 // schemeOf reports the scheme the client actually used, even when this
 // process itself only ever speaks plain HTTP behind a TLS-terminating
 // reverse proxy (this app's real deployment) - r.TLS is nil in that case,
-// so a proxy is expected to forward what it saw via X-Forwarded-Proto.
+// so a trusted proxy is expected to forward what it saw via X-Forwarded-Proto.
 func schemeOf(r *http.Request) string {
-	if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
-		return proto
+	if trustProxyHeaders {
+		if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
+			first, _, _ := strings.Cut(proto, ",")
+			switch strings.ToLower(strings.TrimSpace(first)) {
+			case "https":
+				return "https"
+			case "http":
+				return "http"
+			}
+		}
 	}
 	if r.TLS != nil {
 		return "https"

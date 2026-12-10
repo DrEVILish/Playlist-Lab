@@ -7,7 +7,7 @@ import (
 
 // RecordPlaylistShare notes that ownerUserID shared one of their playlists
 // with sharedWithUserID, so it shows up in the recipient's "Shared With Me"
-// list. Ports database.ts's recordPlaylistShare() - INSERT OR REPLACE since
+// list. INSERT OR REPLACE since
 // (playlist_id, shared_with_user_id) is unique, so re-sharing just refreshes
 // the name/timestamp rather than erroring.
 func RecordPlaylistShare(sqlDB *sql.DB, playlistID, ownerUserID, sharedWithUserID int64, plexPlaylistID, playlistName string) error {
@@ -29,7 +29,8 @@ type SharedPlaylist struct {
 	SharedAt         int64
 }
 
-// GetPlaylistsSharedWithUser ports database.ts's getPlaylistsSharedWithUser().
+// GetPlaylistsSharedWithUser lists the playlists other users have shared
+// with userID.
 func GetPlaylistsSharedWithUser(sqlDB *sql.DB, userID int64) ([]SharedPlaylist, error) {
 	rows, err := sqlDB.Query(
 		`SELECT ps.id, ps.playlist_name, ps.plex_playlist_id, u.plex_username, ps.shared_at

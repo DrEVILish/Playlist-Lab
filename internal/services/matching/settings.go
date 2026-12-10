@@ -1,18 +1,16 @@
-// Package matching ports services/matching.ts's track-matching/scoring
-// engine to Go: deciding whether a Plex search result is the same song as a
+// Package matching is the track-matching/scoring engine: deciding whether
+// a Plex search result is the same song as a
 // source track, and how confident that decision is. This file only covers
 // the fields the scoring engine itself reads (minMatchScore,
 // stripParentheses/Brackets, useFirstArtistOnly, ignoreFeaturedArtists +
-// its patterns, preferNonCompilation, variousArtistsNames) - the remaining
-// database/types.ts MatchingSettings fields (playlist prefixes, rating
-// preferences, ...) belong to routes/services this Go port hasn't reached
-// yet and can be added to this struct when those land.
+// its patterns, preferNonCompilation, variousArtistsNames); other stored
+// matching-settings fields are left out until something reads them.
 package matching
 
 import "encoding/json"
 
-// Settings mirrors database/types.ts's MatchingSettings. JSON tags match
-// the field names the Node server already stores in
+// Settings is the scoring engine's view of a user's matching settings.
+// JSON tags match the field names stored in
 // user_settings.matching_settings, so SettingsFromJSON can unmarshal that
 // column directly without a translation layer.
 type Settings struct {
@@ -24,12 +22,12 @@ type Settings struct {
 	FeaturedArtistPatterns []string `json:"featuredArtistPatterns"`
 	PreferNonCompilation   bool     `json:"preferNonCompilation"`
 	VariousArtistsNames    []string `json:"variousArtistsNames"`
+	StrictSearch           bool     `json:"-"`
 }
 
 // SettingsFromJSON parses a user_settings.matching_settings JSON blob (as
 // returned by db.GetMatchingSettingsJSON), falling back to DefaultSettings
-// when raw is empty or fails to parse - matching database.ts's
-// getUserSettings().matching_settings || DEFAULT_MATCHING_SETTINGS pattern.
+// when raw is empty or fails to parse.
 func SettingsFromJSON(raw string) Settings {
 	settings := DefaultSettings()
 	if raw == "" {
@@ -41,10 +39,10 @@ func SettingsFromJSON(raw string) Settings {
 	return settings
 }
 
-// DefaultSettings mirrors the Node server's DEFAULT_MATCHING_SETTINGS
-// defaults for the fields this package uses. MinMatchScore is a fraction
-// (0.8) here, same as the stored setting - matchPlaylist's caller scales it
-// to a 0-100 percentage before scoring, exactly like matchPlaylistImpl does.
+// DefaultSettings returns the default matching settings for the fields
+// this package uses. MinMatchScore is a fraction (0.8) here, same as the
+// stored setting - matchPlaylist's caller scales it to a 0-100 percentage
+// before scoring.
 func DefaultSettings() Settings {
 	return Settings{
 		MinMatchScore:          0.8,

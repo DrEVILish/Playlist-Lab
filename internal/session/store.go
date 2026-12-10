@@ -1,10 +1,6 @@
 // Package session implements a SQLite-backed session store against the
-// existing `sessions` table, replacing express-session + its custom
-// SQLiteStore. Session rows are opaque JSON owned entirely by this package -
-// there is no attempt to read/write express-session's serialization format,
-// since cutover simply invalidates existing sessions (users log back in via
-// Plex, which is a cheap, expected step) rather than needing wire
-// compatibility with the Node server it replaces.
+// `sessions` table. Session rows are opaque JSON owned entirely by this
+// package.
 package session
 
 import (
@@ -38,7 +34,7 @@ type Data struct {
 	OAuthState string `json:"oauthState,omitempty"`
 
 	// UserAgent/IP/CreatedAt are captured once, at login (handlers/auth.go),
-	// for Settings > Sessions' device list (DESIGN.md §11.4) - not
+	// for Settings > Sessions' device list - not
 	// refreshed per-request since a device's identity doesn't change
 	// mid-session. LastSeenAt is refreshed by touchLastSeen (below),
 	// throttled rather than on every request to avoid a DB write per
@@ -57,8 +53,7 @@ func NewStore(sqlDB *sql.DB) *Store {
 	return &Store{db: sqlDB}
 }
 
-// StartCleanup runs an hourly sweep of expired session rows, mirroring the
-// interval the Node server's custom SQLiteStore used.
+// StartCleanup runs an hourly sweep of expired session rows.
 func (s *Store) StartCleanup(stop <-chan struct{}) {
 	ticker := time.NewTicker(1 * time.Hour)
 	go func() {
@@ -85,7 +80,7 @@ func (s *Store) Get(sid string) (*Data, error) {
 		return nil, err
 	}
 	if expired < time.Now().UnixMilli() {
-		_, _ = s.db.Exec("DELETE FROM sessions WHERE sid = ?", sid)
+		_, _ = s.db.Exec("DELETE FROM sessions WHERE sid = ? AND expired = ?", sid, expired)
 		return nil, ErrNotFound
 	}
 	var data Data
@@ -118,6 +113,33 @@ func (s *Store) Destroy(sid string) error {
 	return err
 }
 
+func (s *Store) SetOAuthState(sid string, userID int64, state string) error {
+	return requireSessionUpdate(s.db.Exec(`
+		UPDATE sessions SET sess = json_set(sess, '$.oauthState', ?)
+		WHERE sid = ? AND user_id = ? AND expired >= ?`, state, sid, userID, time.Now().UnixMilli()))
+}
+
+func (s *Store) ConsumeOAuthState(sid string, userID int64, state string) error {
+	if state == "" {
+		return ErrNotFound
+	}
+	return requireSessionUpdate(s.db.Exec(`
+		UPDATE sessions SET sess = json_remove(sess, '$.oauthState')
+		WHERE sid = ? AND user_id = ? AND expired >= ? AND json_extract(sess, '$.oauthState') = ?`,
+		sid, userID, time.Now().UnixMilli(), state))
+}
+
+func requireSessionUpdate(result sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err == nil && count == 0 {
+		return ErrNotFound
+	}
+	return err
+}
+
 // touchLastSeenInterval throttles how often a request updates its session's
 // LastSeenAt - without this, Settings > Sessions' "last active" column would
 // mean a write on every single authenticated request (RequireAuth calls
@@ -133,15 +155,19 @@ const touchLastSeenInterval = 5 * time.Minute
 // has to be cheap to skip. Mutates data in place so the caller's
 // already-loaded copy stays consistent with what was (or wasn't) saved.
 func (s *Store) TouchLastSeen(sid string, data *Data) {
-	now := time.Now().Unix()
-	if now-data.LastSeenAt < int64(touchLastSeenInterval.Seconds()) {
+	now := time.Now()
+	if now.Unix()-data.LastSeenAt < int64(touchLastSeenInterval.Seconds()) {
 		return
 	}
-	data.LastSeenAt = now
-	_ = s.Save(sid, data)
+	if err := requireSessionUpdate(s.db.Exec(`
+		UPDATE sessions SET sess = json_set(sess, '$.lastSeenAt', ?), expired = ?
+		WHERE sid = ? AND user_id = ? AND expired >= ?`,
+		now.Unix(), now.Add(maxAge).UnixMilli(), sid, data.UserID, now.UnixMilli())); err == nil {
+		data.LastSeenAt = now.Unix()
+	}
 }
 
-// Session is one row of Settings > Sessions' device list (DESIGN.md §11.4) -
+// Session is one row of Settings > Sessions' device list -
 // DisplayID is a truncated SHA-256 of the real sid, never the sid itself:
 // the actual session cookie value must stay confined to its own httpOnly
 // cookie, since anyone able to read it (an XSS bug, a shared screenshot of
@@ -216,6 +242,10 @@ func (s *Store) Revoke(userID int64, id string) error {
 			match = sid
 			break
 		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
 	}
 	rows.Close()
 	if match == "" {

@@ -1,5 +1,5 @@
 // Package tvdb is a minimal client for TheTVDB's v4 API, covering just
-// what Collections' external list/chart builder needs (DESIGN.md §11.11):
+// what Collections' external list/chart builder needs:
 // a public list's items.
 //
 // ponytail: unlike tmdb/imdb/letterboxd (each smoke-tested live against a

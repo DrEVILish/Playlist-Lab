@@ -1,7 +1,5 @@
-// Package handlers: charts.go ports routes/charts.ts's popular-playlist
-// lookup, plus the Import page features layered on top of it in v1.x's
-// ImportPage.tsx that never got an htmx counterpart in this rewrite: the
-// chart-browsing card grid, search-by-name (Deezer/Spotify only - the only
+// Package handlers: charts.go is the popular-playlist lookup plus the
+// Import page features built on it: the chart-browsing card grid, search-by-name (Deezer/Spotify only - the only
 // two sources with a public/app-level search API to reuse here), and saved
 // Spotify usernames with profile-playlist browsing. All four render the
 // same shared partials/import_playlist_cards.html grid and drop straight
@@ -12,7 +10,6 @@ package handlers
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -44,44 +41,29 @@ type ChartsHandler struct {
 func RegisterCharts(r chi.Router, mw *auth.Middleware, h *ChartsHandler) {
 	r.Group(func(r chi.Router) {
 		r.Use(mw.RequireAuth)
-		r.Get("/api/charts/{source}/{country}", h.chartsHandler)
 
 		r.Get("/import/charts", h.chartsFragment)
 		r.Get("/import/search", h.searchFragment)
 
-		r.Get("/import/spotify-users", h.listSpotifyUsers)
+		r.Get("/import/spotify-users", h.renderSpotifyUserList)
 		r.Post("/import/spotify-users", h.addSpotifyUser)
 		r.Delete("/import/spotify-users/{id}", h.deleteSpotifyUser)
 		r.Get("/import/spotify-users/{spotifyUserId}/playlists", h.browseSpotifyUser)
 	})
 }
 
-type chartPlaylist struct {
-	Name        string `json:"name"`
-	URL         string `json:"url"`
-	Description string `json:"description"`
-	Count       int    `json:"count,omitempty"`
-}
-
-// popularPlaylists dispatches to the right scraper/adapter for source,
-// shared by chartsHandler (JSON) and chartsFragment (HTML).
+// popularPlaylists dispatches to the right scraper/adapter for source, shared by
+// chartsFragment.
 func (h *ChartsHandler) popularPlaylists(ctx context.Context, userID int64, source, country string) ([]scrapers.PopularPlaylist, error) {
 	switch source {
 	case "deezer":
 		return scrapers.DeezerPopularPlaylists(country), nil
-	case "apple":
-		return scrapers.SearchAppleMusicPlaylists(country), nil
 	case "spotify":
 		token, err := spotify.GetClientCredentialsToken(ctx, h.DB, h.SessionSecret, userID, h.SpotifyClientID, h.SpotifyClientSecret)
 		if err != nil || token == "" {
 			return nil, nil // no credentials configured - empty list, not a hard error
 		}
 		return scrapers.SpotifyPopularPlaylists(country, token), nil
-	case "youtube":
-		// searchYouTubeMusicPlaylists (ytmusic-api) has no Go port yet -
-		// same R1-shaped "no mature pure-Go equivalent" gap as the
-		// InnerTube adapter, not attempted in this phase's time-box.
-		return nil, nil
 	default:
 		return nil, errUnsupportedChartSource
 	}
@@ -89,35 +71,19 @@ func (h *ChartsHandler) popularPlaylists(ctx context.Context, userID int64, sour
 
 var errUnsupportedChartSource = errors.New("unsupported source")
 
-func (h *ChartsHandler) chartsHandler(w http.ResponseWriter, r *http.Request) {
-	source := chi.URLParam(r, "source")
-	country := chi.URLParam(r, "country")
-	user := auth.CurrentUser(r)
-
-	popular, err := h.popularPlaylists(r.Context(), user.ID, source, country)
-	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, "Unsupported source: "+source)
-		return
-	}
-	playlists := make([]chartPlaylist, len(popular))
-	for i, p := range popular {
-		playlists[i] = chartPlaylist{Name: p.Name, URL: p.URL, Description: p.Description, Count: p.Count}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"playlists": playlists})
-}
-
-// chartsFragment is chartsHandler's htmx counterpart: same lookup, rendered
-// as the shared card grid instead of JSON. Only deezer/spotify are wired
-// into the Import page's UI (apple/youtube aren't registered import
-// sources in this build - see import.go's importSources doc), but the
-// lookup itself stays source-agnostic in case that changes.
+// chartsFragment is the htmx lookup for popular playlists, rendered
+// as the shared card grid. Only deezer/spotify are wired
+// into the Import page's UI, but the lookup itself stays source-agnostic.
 func (h *ChartsHandler) chartsFragment(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	source := r.URL.Query().Get("source")
 	country := r.URL.Query().Get("country")
+	// Every chart panel loads at once with the page, so only write the
+	// country when it actually changed.
+	saved, _ := db.GetCountry(h.DB, user.ID)
 	if country == "" {
-		country, _ = db.GetCountry(h.DB, user.ID)
-	} else {
+		country = saved
+	} else if country != saved {
 		_ = db.SaveCountry(h.DB, user.ID, country)
 	}
 
@@ -126,7 +92,7 @@ func (h *ChartsHandler) chartsFragment(w http.ResponseWriter, r *http.Request) {
 		h.renderCards(w, source, nil, "Unsupported source.")
 		return
 	}
-	h.renderCards(w, source, popular, "No charts available for this source right now.")
+	h.renderCards(w, source, popular, "This source has no charts to browse. Search by name, or paste a link above.")
 }
 
 // searchFragment backs the "search by name" box, Deezer/Spotify only (see
@@ -163,10 +129,6 @@ func (h *ChartsHandler) renderCards(w http.ResponseWriter, source string, playli
 	h.Tmpl.RenderPartial(w, "partials/import_playlist_cards.html", map[string]any{
 		"Source": source, "Playlists": playlists, "EmptyMessage": emptyMessage,
 	})
-}
-
-func (h *ChartsHandler) listSpotifyUsers(w http.ResponseWriter, r *http.Request) {
-	h.renderSpotifyUserList(w, r)
 }
 
 func (h *ChartsHandler) renderSpotifyUserList(w http.ResponseWriter, r *http.Request) {
@@ -234,14 +196,4 @@ func (h *ChartsHandler) browseSpotifyUser(w http.ResponseWriter, r *http.Request
 		return
 	}
 	h.renderCards(w, "spotify", playlists, "This user has no public playlists.")
-}
-
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
-}
-
-func writeJSONError(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]string{"error": msg})
 }

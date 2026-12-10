@@ -60,32 +60,20 @@ func (r *Registry) GetTarget(id string) (TargetAdapter, bool) {
 	return a, ok
 }
 
-func (r *Registry) ListSources() []SourceAdapter {
-	out := make([]SourceAdapter, 0, len(r.sources))
-	for _, a := range r.sources {
-		out = append(out, a)
-	}
-	return out
-}
-
 func (r *Registry) ListTargets() []TargetAdapter {
 	out := make([]TargetAdapter, 0, len(r.targets))
 	for _, a := range r.targets {
-		if !a.Meta().IsSourceOnly {
-			out = append(out, a)
-		}
+		out = append(out, a)
 	}
 	return out
 }
 
 // rateLimitedSource/rateLimitedTarget wrap only the bulk network-I/O calls
 // (fetching/searching/writing a whole playlist) with the external-service
-// concurrency limiter - one-shot OAuth/config calls are left unlimited,
-// matching registry.ts's SOURCE_METHODS/TARGET_METHODS split. Go has no
-// runtime way to wrap "some of an interface's methods" generically the way
-// the TS version's Object.create() trick does, so this is a plain
-// decorator implementing the same interface, forwarding every method and
-// adding the acquire/release around the ones that matter.
+// concurrency limiter - one-shot OAuth/config calls are left unlimited. Go
+// has no runtime way to wrap "some of an interface's methods" generically,
+// so this is a plain decorator implementing the same interface, forwarding
+// every method and adding the acquire/release around the ones that matter.
 type rateLimitedSource struct{ SourceAdapter }
 
 func (s rateLimitedSource) FetchTracks(ctx context.Context, playlistURLOrID string, userID int64) (PlaylistInfo, []TrackInfo, error) {
@@ -126,14 +114,14 @@ func (t rateLimitedTarget) SearchCatalog(ctx context.Context, query string, user
 	})
 }
 
-func (t rateLimitedTarget) MatchTracks(ctx context.Context, tracks []TrackInfo, cfg TargetConfig, userID int64, progress func(current, total int), isCancelled func() bool) ([]MatchResult, error) {
+func (t rateLimitedTarget) MatchTracks(ctx context.Context, tracks []TrackInfo, userID int64, progress func(current, total int), isCancelled func() bool) ([]MatchResult, error) {
 	return limiter.Run(limiter.External, func() ([]MatchResult, error) {
-		return t.TargetAdapter.MatchTracks(ctx, tracks, cfg, userID, progress, isCancelled)
+		return t.TargetAdapter.MatchTracks(ctx, tracks, userID, progress, isCancelled)
 	})
 }
 
-func (t rateLimitedTarget) CreatePlaylist(ctx context.Context, name string, matches []MatchResult, cfg TargetConfig, userID int64) (string, string, int, error) {
+func (t rateLimitedTarget) CreatePlaylist(ctx context.Context, name string, matches []MatchResult, userID int64) (string, string, int, error) {
 	limiter.External.Acquire()
 	defer limiter.External.Release()
-	return t.TargetAdapter.CreatePlaylist(ctx, name, matches, cfg, userID)
+	return t.TargetAdapter.CreatePlaylist(ctx, name, matches, userID)
 }

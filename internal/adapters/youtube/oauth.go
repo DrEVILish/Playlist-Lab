@@ -1,7 +1,6 @@
-// Package youtube ports adapters/youtube-oauth-target.ts +
-// services/youtube-oauth.ts: standard Google OAuth2 plus the documented
-// YouTube Data API v3, both plain REST - no googleapis/google-auth-library
-// SDK needed, same as every other OAuth target in this rewrite.
+// Package youtube is the YouTube playlist target: standard Google OAuth2
+// plus the documented YouTube Data API v3, both plain REST - no
+// googleapis/google-auth-library SDK needed.
 package youtube
 
 import (
@@ -70,21 +69,43 @@ func (c OAuthConfig) RefreshToken(refreshToken string) (*GoogleTokens, error) {
 	return tokens, nil
 }
 
+// TokenError is returned by requestToken for a non-2xx response, carrying
+// the status code so a caller (GetValidAccessToken) can tell a rejected
+// refresh token (4xx - Google looked at it and said no) apart from a
+// transient outage (network error, or a 5xx from Google's own token
+// endpoint) - only the former means the stored refresh token is actually
+// dead and the connection should be deleted.
+type TokenError struct {
+	StatusCode int
+	Err        error
+}
+
+func (e *TokenError) Error() string { return e.Err.Error() }
+func (e *TokenError) Unwrap() error { return e.Err }
+
+// Permanent reports whether Google rejected the request outright (the
+// refresh token itself is bad) rather than merely being unavailable.
+func (e *TokenError) Permanent() bool { return e.StatusCode >= 400 && e.StatusCode < 500 }
+
+var oauthHTTPClient = &http.Client{Timeout: 15 * time.Second}
+
 func (c OAuthConfig) requestToken(form url.Values) (*GoogleTokens, error) {
-	resp, err := http.PostForm(tokenURL, form)
+	resp, err := oauthHTTPClient.PostForm(tokenURL, form)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
 		var errBody struct {
+			Code             string `json:"error"`
 			ErrorDescription string `json:"error_description"`
 		}
 		_ = json.NewDecoder(resp.Body).Decode(&errBody)
+		msg := fmt.Sprintf("token request failed: status %d", resp.StatusCode)
 		if errBody.ErrorDescription != "" {
-			return nil, fmt.Errorf("%s", errBody.ErrorDescription)
+			msg = errBody.ErrorDescription
 		}
-		return nil, fmt.Errorf("token request failed: status %d", resp.StatusCode)
+		return nil, &TokenError{StatusCode: resp.StatusCode, Err: fmt.Errorf("%s", msg)}
 	}
 	var tokens GoogleTokens
 	if err := json.NewDecoder(resp.Body).Decode(&tokens); err != nil {
@@ -97,10 +118,9 @@ func (c OAuthConfig) requestToken(form url.Values) (*GoogleTokens, error) {
 }
 
 func (c OAuthConfig) Revoke(accessToken string) {
-	// Best-effort, matching the Node service: a failed revoke (token already
-	// invalid) is logged there and swallowed here too - the DB row is
-	// deleted regardless.
-	resp, err := http.PostForm(revokeURL, url.Values{"token": {accessToken}})
+	// Best-effort: a failed revoke (token already invalid) is swallowed -
+	// the DB row is deleted regardless.
+	resp, err := oauthHTTPClient.PostForm(revokeURL, url.Values{"token": {accessToken}})
 	if err == nil {
 		resp.Body.Close()
 	}

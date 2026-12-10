@@ -1,5 +1,5 @@
-// collections.go stores Kometa-style Plex Collection definitions
-// (DESIGN.md §11.11), mirroring playlists.go's shape: a thin row pointing
+// collections.go stores Kometa-style Plex Collection definitions,
+// mirroring playlists.go's shape: a thin row pointing
 // at a real Plex object, not a duplicated item cache - Plex itself remains
 // the source of truth for membership.
 package db
@@ -32,7 +32,7 @@ type Collection struct {
 }
 
 // Rule is one flat (field, operator, value) filter row - collections
-// support AND-combined rules only, no OR/nesting (DESIGN.md §11.11).
+// support AND-combined rules only, no OR/nesting.
 type Rule struct {
 	Field    string `json:"field"`
 	Operator string `json:"operator"`
@@ -56,8 +56,8 @@ func (c Collection) ParsedManualItems() []string {
 }
 
 // ExternalListSource is the JSON shape stored in Collection.Rules when
-// BuilderType == "external_list" (DESIGN.md §11.11's external list/chart
-// builder) - Rules is reused rather than adding a new column, same as it
+// BuilderType == "external_list" (the external list/chart builder) - Rules
+// is reused rather than adding a new column, same as it
 // already holds a different shape ([]Rule) for BuilderType == "smart".
 // Provider picks which service to pull from; Mode further picks which of
 // that provider's endpoints (only TMDb has more than one, "list" is the

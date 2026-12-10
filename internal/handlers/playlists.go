@@ -1,12 +1,14 @@
 package handlers
 
 import (
+	"cmp"
 	"database/sql"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math/rand"
 	"net/http"
 	"net/url"
@@ -20,6 +22,7 @@ import (
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
 	"github.com/drevilish/playlist-lab/internal/services/actionqueue"
+	deemixsvc "github.com/drevilish/playlist-lab/internal/services/deemix"
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
 	"github.com/drevilish/playlist-lab/internal/services/plex"
 	"github.com/drevilish/playlist-lab/internal/services/scheduler"
@@ -31,6 +34,11 @@ type PlaylistsHandler struct {
 	Tmpl          *Templates
 	Notifications *notifications.Store
 	Queue         *actionqueue.Queue
+	Deemix        *deemixsvc.Service
+}
+
+func (h *PlaylistsHandler) deemixReady() bool {
+	return h.Deemix != nil && h.Deemix.ARL() != ""
 }
 
 func RegisterPlaylists(r chi.Router, mw *auth.Middleware, h *PlaylistsHandler) {
@@ -42,16 +50,6 @@ func RegisterPlaylists(r chi.Router, mw *auth.Middleware, h *PlaylistsHandler) {
 		r.Get("/playlists/{plexId}", h.editor)
 		r.Put("/playlists/{plexId}/tracks/{trackId}/move", h.moveTrack)
 		r.Delete("/playlists/{plexId}/tracks/{trackId}", h.removeTrack)
-		// Both stubs: the Editor page (§11.2) wants the UI affordance for
-		// per-row preview playback and inline metadata editing now, but
-		// actually implementing either needs real backend work this page's
-		// scope doesn't cover - streaming-service preview-audio integration
-		// (DESIGN.md §17) and Plex library metadata write-back respectively.
-		// Returning a clear "not yet available" toast beats doing nothing
-		// (silently swallowed click) or faking success (edit reverts, so a
-		// save the user didn't get would be worse than no save button).
-		r.Post("/playlists/{plexId}/tracks/{trackId}/preview", notYetAvailable("Track preview playback isn't available yet - it needs per-service preview-audio integration."))
-		r.Put("/playlists/{plexId}/tracks/{trackId}/metadata", notYetAvailable("Editing track metadata isn't available yet - it needs write-back integration with your media library."))
 		r.Delete("/playlists/{plexId}", h.deletePlaylist)
 		r.Post("/playlists/bulk-delete", h.bulkDelete)
 		r.Put("/editor/columns", h.saveEditorColumns)
@@ -71,16 +69,20 @@ func RegisterPlaylists(r chi.Router, mw *auth.Middleware, h *PlaylistsHandler) {
 	})
 }
 
-// client builds a plex.Client for the current user's selected server,
-// resolving whether to use their account token or the server-specific one
-// (see plex.ResolveToken). Returns nil, nil if no server is selected yet.
-func (h *PlaylistsHandler) client(user *db.User) (*plex.Client, *db.UserServer, error) {
-	userServer, err := db.GetUserMusicServer(h.DB, user.ID)
+// plexClient builds a plex.Client for user on server s, resolving whether to
+// use their account token or the server-specific one (see plex.ResolveToken).
+func plexClient(clientID string, u *db.User, s *db.UserServer) *plex.Client {
+	return plex.NewClient(s.ServerURL, plex.ResolveToken(u.PlexToken, s.AccessToken.String), clientID, "Playlist Lab")
+}
+
+// musicClient builds a plex.Client for user's selected music server.
+// Returns nil, nil, nil if no server is selected yet.
+func musicClient(sqlDB *sql.DB, clientID string, user *db.User) (*plex.Client, *db.UserServer, error) {
+	userServer, err := db.GetUserMusicServer(sqlDB, user.ID)
 	if err != nil || userServer == nil {
 		return nil, userServer, err
 	}
-	token := plex.ResolveToken(user.PlexToken, userServer.AccessToken.String)
-	return plex.NewClient(userServer.ServerURL, token, h.PlexAuth.ClientID, "Playlist Lab"), userServer, nil
+	return plexClient(clientID, user, userServer), userServer, nil
 }
 
 type playlistRow struct {
@@ -92,7 +94,7 @@ type playlistRow struct {
 	TrackCount     int
 	Duration       int64
 	DBID           int64 // 0 if this playlist was never imported/tracked through Playlist Lab
-	CreatedAt      int64 // unix seconds; zero if DBID is 0
+	CreatedAt      int64 // unix seconds: the import date, else Plex's addedAt
 	MissingCount   int
 	ScheduleID     int64  // 0 if no refresh schedule exists for this playlist
 	Frequency      string // "daily"/"weekly"/"fortnightly"/"monthly"; empty if no schedule
@@ -102,11 +104,12 @@ type playlistRow struct {
 	LastRunStatus  string // "success"/"failed"/"running"; empty if never run
 	ScheduleFailed bool
 	NeedsAttention bool
+	DeemixReady    bool
 }
 
 func (h *PlaylistsHandler) index(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	client, userServer, err := h.client(user)
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
 	if err != nil {
 		slog.Error("failed to load user server", "error", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -117,7 +120,11 @@ func (h *PlaylistsHandler) index(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	loaded, err := h.loadPlaylistRows(user, client, r.URL.Query())
+	loaded, err := h.loadPlaylistRows(user, client, userServer.ServerClientID, r.URL.Query())
+	if isPlexAuthError(err) {
+		redirectToReauth(w, r)
+		return
+	}
 	if err != nil {
 		slog.Error("failed to fetch playlists from Plex", "error", err)
 		h.Tmpl.RenderPage(w, r, "home", map[string]any{"User": user, "PlexError": true})
@@ -147,13 +154,13 @@ type loadedPlaylistRows struct {
 	Query                                        url.Values
 }
 
-func (h *PlaylistsHandler) loadPlaylistRows(user *db.User, client *plex.Client, q url.Values) (loadedPlaylistRows, error) {
+func (h *PlaylistsHandler) loadPlaylistRows(user *db.User, client *plex.Client, serverClientID string, q url.Values) (loadedPlaylistRows, error) {
 	plexPlaylists, err := client.GetPlaylists()
 	if err != nil {
 		return loadedPlaylistRows{}, err
 	}
 
-	tracked, err := db.GetUserPlaylists(h.DB, user.ID)
+	tracked, err := db.GetUserPlaylistsForServer(h.DB, user.ID, serverClientID)
 	if err != nil {
 		slog.Error("failed to load tracked playlists", "error", err)
 	}
@@ -188,12 +195,13 @@ func (h *PlaylistsHandler) loadPlaylistRows(user *db.User, client *plex.Client, 
 
 	// latestStatus maps schedule ID -> its most recent execution's status,
 	// so a schedule whose last run failed can flag its playlist as needing
-	// attention (matches the React source's needsAttention()).
+	// attention.
 	latestStatus, err := db.GetLatestExecutionStatuses(h.DB, user.ID)
 	if err != nil {
 		slog.Error("failed to load schedule execution statuses", "error", err)
 	}
 
+	deemixReady := h.deemixReady()
 	var rows []playlistRow
 	totalMissing, totalAttention := len(missingTracks), 0
 	for _, p := range plexPlaylists {
@@ -204,12 +212,18 @@ func (h *PlaylistsHandler) loadPlaylistRows(user *db.User, client *plex.Client, 
 			PlexID: p.RatingKey, Name: cleanPlaylistName(p.Title),
 			Source: "plex", TrackCount: p.LeafCount, Duration: p.Duration,
 			CoverURL: ImageProxyURL(p.Composite),
+			// Plex's own added date, so playlists made outside Playlist Lab
+			// still sort and filter by date; an imported one's DB date wins.
+			CreatedAt:   p.AddedAt,
+			DeemixReady: deemixReady,
 		}
 		if t, ok := trackedByPlexID[p.RatingKey]; ok {
 			row.Source = t.Source
 			row.SourceURL = t.SourceURL.String
 			row.DBID = t.ID
-			row.CreatedAt = t.CreatedAt
+			if t.CreatedAt != 0 {
+				row.CreatedAt = t.CreatedAt
+			}
 			row.MissingCount = missingCountByPlaylistID[t.ID]
 			if s, ok := scheduleByPlaylistID[t.ID]; ok {
 				row.ScheduleID = s.ID
@@ -268,18 +282,18 @@ func (h *PlaylistsHandler) loadPlaylistRows(user *db.User, client *plex.Client, 
 }
 
 // exportCSV streams the Playlists table's current filtered/sorted rows as
-// CSV (DESIGN.md §8.6/§11.1) - the same columns the table shows, minus the
+// CSV - the same columns the table shows, minus the
 // actions column. ponytail: encoding/csv straight to the response writer,
 // no export-format registry like export.go's playlist-track exporter -
 // this table only ever needs the one format.
 func (h *PlaylistsHandler) exportCSV(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	client, userServer, err := h.client(user)
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
 	if err != nil || userServer == nil {
 		http.Error(w, "no server selected", http.StatusBadRequest)
 		return
 	}
-	loaded, err := h.loadPlaylistRows(user, client, r.URL.Query())
+	loaded, err := h.loadPlaylistRows(user, client, userServer.ServerClientID, r.URL.Query())
 	if err != nil {
 		http.Error(w, "Failed to load playlists", http.StatusBadGateway)
 		return
@@ -312,7 +326,7 @@ func (h *PlaylistsHandler) exportCSV(w http.ResponseWriter, r *http.Request) {
 	for _, row := range rows {
 		dateAdded, schedule, nextRun, lastRun := "", "off", "", ""
 		if row.DBID != 0 {
-			dateAdded = dateFromUnixCSV(row.CreatedAt)
+			dateAdded = dateFromUnix(row.CreatedAt)
 		}
 		if row.ScheduleID != 0 {
 			schedule = row.Frequency
@@ -321,49 +335,27 @@ func (h *PlaylistsHandler) exportCSV(w http.ResponseWriter, r *http.Request) {
 			nextRun = row.NextRun
 		}
 		if row.LastRun != 0 {
-			lastRun = dateFromUnixCSV(row.LastRun)
+			lastRun = dateFromUnix(row.LastRun)
 			if row.LastRunStatus != "" {
 				lastRun += " (" + row.LastRunStatus + ")"
 			}
 		}
 		cw.Write([]string{
-			row.Name, dateAdded, row.Source, strconv.Itoa(row.TrackCount), formatDurationCSV(row.Duration),
+			row.Name, dateAdded, row.Source, strconv.Itoa(row.TrackCount), formatPlaylistDuration(row.Duration),
 			strconv.Itoa(row.MissingCount), schedule, nextRun, lastRun,
 		})
 	}
 	cw.Flush()
 }
 
-// dateFromUnixCSV matches the "dateFromUnix" template func's format, kept
-// as its own copy here since that one lives in the template.FuncMap
-// closure rather than as a standalone callable Go function.
-func dateFromUnixCSV(sec int64) string {
-	if sec == 0 {
-		return ""
-	}
-	return time.Unix(sec, 0).Format("Jan 2, 2006")
-}
-
-// formatDurationCSV matches the "formatDuration" template func (h:mm,
-// DESIGN.md §7) - same duplication reason as dateFromUnixCSV above.
-func formatDurationCSV(ms int64) string {
-	totalMinutes := ms / 60000
-	hours := totalMinutes / 60
-	minutes := totalMinutes % 60
-	if hours > 0 {
-		return fmt.Sprintf("%dh %dm", hours, minutes)
-	}
-	return fmt.Sprintf("%dm", minutes)
-}
-
 // preview renders GET /playlists/{plexId}/preview - the Playlists table's
-// row-click expando (DESIGN.md §11.1): a lightweight, read-only track list,
+// row-click expando: a lightweight, read-only track list,
 // not the full Editor. Reuses the same client.GetPlaylistTracks the Editor
 // page (h.editor) and clone() already call - no new Plex API surface.
 func (h *PlaylistsHandler) preview(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	plexID := chi.URLParam(r, "plexId")
-	client, userServer, err := h.client(user)
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
 	if err != nil || userServer == nil {
 		h.Tmpl.RenderPartial(w, "partials/playlist_preview.html", map[string]any{"Error": true})
 		return
@@ -381,19 +373,30 @@ func (h *PlaylistsHandler) preview(w http.ResponseWriter, r *http.Request) {
 // param while preserving every other one already in the URL (sort, filters,
 // search) - sortHref used to always reset to bare "?sort=X&dir=Y", silently
 // dropping any active filter every time a column header was clicked.
+// Builders shallow-clone it (maps.Clone): Set/Del replace whole slices, so
+// the shared ones are never mutated.
 type queryState url.Values
 
 // With returns "/?..." with key set to val (or removed, if val is ""),
 // every other current param untouched.
 func (q queryState) With(key, val string) string {
-	v := url.Values{}
-	for k, vals := range q {
-		v[k] = append([]string(nil), vals...)
-	}
+	v := maps.Clone(url.Values(q))
 	if val == "" {
 		v.Del(key)
 	} else {
 		v.Set(key, val)
+	}
+	return "/?" + v.Encode()
+}
+
+// Encode is the current query string, for links that keep every filter.
+func (q queryState) Encode() string { return url.Values(q).Encode() }
+
+// Without drops several filter keys at once (the "All" quick filter).
+func (q queryState) Without(keys ...string) string {
+	v := maps.Clone(url.Values(q))
+	for _, k := range keys {
+		v.Del(k)
 	}
 	return "/?" + v.Encode()
 }
@@ -404,16 +407,13 @@ func (q queryState) SortHref(key string) string {
 	if url.Values(q).Get("sort") == key && url.Values(q).Get("dir") == "asc" {
 		dir = "desc"
 	}
-	v := url.Values{}
-	for k, vals := range q {
-		v[k] = append([]string(nil), vals...)
-	}
+	v := maps.Clone(url.Values(q))
 	v.Set("sort", key)
 	v.Set("dir", dir)
 	return "/?" + v.Encode()
 }
 
-// rowFilter mirrors the React page's per-column filter dropdowns. Sorting
+// rowFilter holds the Playlists table's per-column filter dropdowns. Sorting
 // already round-trips to the server here (this page renders once per
 // request rather than holding client-side table state), so the filters ride
 // the same query-string mechanism instead of needing their own.
@@ -559,10 +559,9 @@ func distinctSources(rows []playlistRow) []string {
 	return out
 }
 
-// sortRows applies the Playlists page's column sort server-side (the Go
-// port renders once per request rather than keeping client-side sort state
-// like the React page does). Unrecognized/empty sort keys leave Plex's
-// original ordering alone.
+// sortRows applies the Playlists page's column sort server-side (the page
+// renders once per request rather than keeping client-side sort state).
+// Unrecognized/empty sort keys leave Plex's original ordering alone.
 func sortRows(rows []playlistRow, sortKey, dir string) {
 	if sortKey == "" {
 		return
@@ -603,7 +602,7 @@ func sortRows(rows []playlistRow, sortKey, dir string) {
 	})
 }
 
-// nextRunRelative ports scheduleTime.ts's getNextRunRelative: a compact
+// nextRunRelative returns a compact
 // "due"/"<1h"/"5h"/"3d" form of a schedule's next run, for the playlist
 // table's Schedule column. Also returns the raw next-run time as unix
 // seconds (0 if none) - the Next Run column sorts on that, since the
@@ -627,15 +626,13 @@ func nextRunRelative(s db.Schedule) (string, int64) {
 }
 
 // cleanPlaylistName strips a duplicated leading prefix Plex sometimes
-// produces (e.g. "All out - All out 60s" -> "All out 60s"), matching the
-// Node route's cleanup.
+// produces (e.g. "Chill - Chill Vibes" -> "Chill Vibes"). The prefix must
+// equal the remainder's whole first word.
 func cleanPlaylistName(name string) string {
 	before, after, found := strings.Cut(name, " - ")
-	// Node's split(' - ') only applies this cleanup when there is EXACTLY
-	// one " - " (parts.length === 2) - strings.Cut alone only looks at the
-	// first occurrence, so a second " - " later in the title (e.g.
-	// "A - A - B") would otherwise get cleaned here but left untouched by
-	// the original.
+	// Only clean when there is EXACTLY one " - ": strings.Cut alone only
+	// looks at the first occurrence, so a second " - " later in the title
+	// (e.g. "A - A - B") would otherwise get cleaned wrongly.
 	if !found || strings.Contains(after, " - ") {
 		return name
 	}
@@ -656,8 +653,8 @@ type trackRow struct {
 	Duration       int64 // ms
 }
 
-// editorHeader is the Editor page's detail-page header (DESIGN.md §11.2:
-// cover, description, stats, schedule live above the track table, since
+// editorHeader is the Editor page's detail-page header (cover,
+// description, stats, schedule live above the track table, since
 // there's no separate playlist detail page). Built entirely from fields
 // GetPlaylists()/the schedules tables already return - no new backend
 // fields. There's no playlist "description" field anywhere in this app's
@@ -668,7 +665,7 @@ type editorHeader struct {
 	TrackCount     int
 	Duration       int64 // ms, whole playlist
 	Source         string
-	AddedAt        int64 // unix seconds, 0 if unknown; template renders it via relativeUnix/dateFromUnix (DESIGN.md §7)
+	AddedAt        int64 // unix seconds, 0 if unknown; template renders it via relativeUnix/dateFromUnix
 	MissingCount   int
 	ScheduleID     int64
 	Frequency      string
@@ -681,7 +678,7 @@ type editorHeader struct {
 func (h *PlaylistsHandler) editor(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	plexID := chi.URLParam(r, "plexId")
-	client, userServer, err := h.client(user)
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
 	if err != nil || userServer == nil {
 		http.Redirect(w, r, "/setup", http.StatusSeeOther)
 		return
@@ -715,7 +712,7 @@ func (h *PlaylistsHandler) editor(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var dbID int64
-	if tracked, err := db.GetPlaylistByPlexID(h.DB, user.ID, plexID); err == nil && tracked != nil {
+	if tracked, err := db.GetPlaylistByPlexIDForServer(h.DB, user.ID, userServer.ServerClientID, plexID); err == nil && tracked != nil {
 		dbID = tracked.ID
 		header.Source = tracked.Source
 		// The playlist's own row in Playlist Lab's DB (when it has one) is
@@ -751,11 +748,12 @@ func (h *PlaylistsHandler) editor(w http.ResponseWriter, r *http.Request) {
 		"DBID":              dbID,
 		"Header":            header,
 		"EditorColumnsJSON": columnsJSON,
+		"DeemixReady":       h.deemixReady(),
 	})
 }
 
 // saveEditorColumns persists the Editor page's column show/hide + order
-// (DESIGN.md §11.2/§17) as user_settings.editor_columns JSON - a per-user
+// as user_settings.editor_columns JSON - a per-user
 // preference, not per-playlist, so it isn't scoped under /playlists/{id}
 // like the rest of this file's routes.
 func (h *PlaylistsHandler) saveEditorColumns(w http.ResponseWriter, r *http.Request) {
@@ -798,27 +796,13 @@ func toTrackRows(tracks []plex.Track) []trackRow {
 	return rows
 }
 
-// notYetAvailable stubs an Editor-page control whose real behavior needs
-// backend work out of this page's scope (see the route comments above).
-// It responds success (so htmx doesn't render the request as a failed
-// action) but with an HX-Trigger the page's own small toast listener
-// (editor.html) shows, so the click visibly does *something* truthful
-// instead of nothing.
-func notYetAvailable(msg string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		payload, _ := json.Marshal(map[string]string{"editor-toast": msg})
-		w.Header().Set("HX-Trigger", string(payload))
-		w.WriteHeader(http.StatusOK)
-	}
-}
-
 func (h *PlaylistsHandler) moveTrack(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	plexID := chi.URLParam(r, "plexId")
 	trackID := chi.URLParam(r, "trackId")
 	afterID := r.FormValue("afterId")
 
-	client, userServer, err := h.client(user)
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
 	if err != nil || userServer == nil {
 		http.Error(w, "no server selected", http.StatusBadRequest)
 		return
@@ -837,7 +821,7 @@ func (h *PlaylistsHandler) removeTrack(w http.ResponseWriter, r *http.Request) {
 	plexID := chi.URLParam(r, "plexId")
 	trackID := chi.URLParam(r, "trackId")
 
-	client, userServer, err := h.client(user)
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
 	if err != nil || userServer == nil {
 		http.Error(w, "no server selected", http.StatusBadRequest)
 		return
@@ -848,13 +832,13 @@ func (h *PlaylistsHandler) removeTrack(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Failed to remove track", http.StatusBadGateway)
 		return
 	}
-	if tracked, _ := db.GetPlaylistByPlexID(h.DB, user.ID, plexID); tracked != nil {
+	if tracked, _ := db.GetPlaylistByPlexIDForServer(h.DB, user.ID, userServer.ServerClientID, plexID); tracked != nil {
 		_ = db.TouchPlaylist(h.DB, tracked.ID)
 	}
-	w.WriteHeader(http.StatusNoContent)
+	w.WriteHeader(http.StatusOK)
 }
 
-// clone ports PlaylistsPage.tsx's handleClone(): duplicate a Plex playlist
+// clone duplicates a Plex playlist
 // as a new one with the same tracks. Reuses the same
 // BuildLibraryURI/BuildTrackURI/CreatePlaylist pieces adapters/plex/target.go
 // already uses for cross-import - a straight copy, no new Plex API surface.
@@ -868,7 +852,7 @@ func (h *PlaylistsHandler) clone(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	plexID := chi.URLParam(r, "plexId")
 
-	client, userServer, err := h.client(user)
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
 	if err != nil || userServer == nil {
 		http.Error(w, "no server selected", http.StatusBadRequest)
 		return
@@ -908,20 +892,19 @@ func (h *PlaylistsHandler) clone(w http.ResponseWriter, r *http.Request) {
 		h.Notifications.Update(user.ID, notificationID, notifications.Patch{Status: &status, Detail: &detail})
 		return nil
 	})
-	w.WriteHeader(http.StatusAccepted)
-	h.Tmpl.RenderPartial(w, "partials/notifications.html", map[string]any{"Notifications": h.Notifications.List(user.ID)})
+	renderNotifications(w, h.Tmpl, h.Notifications, user.ID, http.StatusAccepted)
 }
 
 func (h *PlaylistsHandler) deletePlaylist(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	plexID := chi.URLParam(r, "plexId")
 
-	client, userServer, err := h.client(user)
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
 	if err != nil || userServer == nil {
 		http.Error(w, "no server selected", http.StatusBadRequest)
 		return
 	}
-	if err := deleteOnePlaylist(h.DB, client, user.ID, plexID); err != nil {
+	if err := deleteOnePlaylist(h.DB, client, user.ID, userServer.ServerClientID, plexID); err != nil {
 		slog.Error("failed to delete playlist in Plex", "error", err)
 		h.Notifications.Add(user.ID, notifications.TypeAction, "Delete playlist", err.Error(), notifications.StatusError, nil)
 		http.Error(w, "Failed to delete playlist", http.StatusBadGateway)
@@ -935,22 +918,21 @@ func (h *PlaylistsHandler) deletePlaylist(w http.ResponseWriter, r *http.Request
 // deleteOnePlaylist is deletePlaylist's Plex-call-plus-DB-cleanup, factored
 // out so bulkDelete (delete Selected on the Playlists page) can run it per
 // id without duplicating the logic.
-func deleteOnePlaylist(sqlDB *sql.DB, client *plex.Client, userID int64, plexID string) error {
+func deleteOnePlaylist(sqlDB *sql.DB, client *plex.Client, userID int64, serverClientID, plexID string) error {
 	if err := client.DeletePlaylist(plexID); err != nil {
 		return err
 	}
-	if tracked, _ := db.GetPlaylistByPlexID(sqlDB, userID, plexID); tracked != nil {
+	if tracked, _ := db.GetPlaylistByPlexIDForServer(sqlDB, userID, serverClientID, plexID); tracked != nil {
 		_ = db.DeletePlaylistRow(sqlDB, tracked.ID)
 	}
 	return nil
 }
 
-// bulkDelete ports PlaylistsPage.tsx's handleBulkDelete(): delete every
-// selected playlist from Plex, tolerating individual failures (matches the
-// React version's Promise.allSettled - one bad id shouldn't block the rest).
+// bulkDelete deletes every selected playlist from Plex, tolerating
+// individual failures (one bad id shouldn't block the rest).
 func (h *PlaylistsHandler) bulkDelete(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	client, userServer, err := h.client(user)
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
 	if err != nil || userServer == nil {
 		http.Error(w, "no server selected", http.StatusBadRequest)
 		return
@@ -959,7 +941,7 @@ func (h *PlaylistsHandler) bulkDelete(w http.ResponseWriter, r *http.Request) {
 	ids := r.Form["id"]
 	failed := 0
 	for _, id := range ids {
-		if err := deleteOnePlaylist(h.DB, client, user.ID, id); err != nil {
+		if err := deleteOnePlaylist(h.DB, client, user.ID, userServer.ServerClientID, id); err != nil {
 			slog.Error("bulk delete: failed to delete playlist", "plexId", id, "error", err)
 			failed++
 		}
@@ -974,25 +956,24 @@ func (h *PlaylistsHandler) bulkDelete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-// merge ports routes/playlists.ts's POST /merge: combine two or more Plex
-// playlists' tracks (deduped by rating key) into a new playlist, or append
-// them onto an existing one. Runs through the action queue like the Node
-// version's enqueueAction, since fetching every source playlist's tracks can
-// take a while.
+// merge combines two or more Plex playlists' tracks (deduped by rating
+// key) into a new playlist, or appends them onto an existing one. Runs
+// through the action queue, since fetching every source playlist's tracks
+// can take a while.
 func (h *PlaylistsHandler) merge(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	_ = r.ParseForm()
 	sourceIDs := r.Form["id"]
 	targetName := strings.TrimSpace(r.FormValue("targetName"))
 	if len(sourceIDs) < 2 {
-		http.Error(w, "select at least 2 playlists to merge", http.StatusBadRequest)
+		http.Error(w, "Select at least two playlists to merge.", http.StatusBadRequest)
 		return
 	}
 	if targetName == "" {
-		http.Error(w, "targetName is required", http.StatusBadRequest)
+		http.Error(w, "Give the merged playlist a name.", http.StatusBadRequest)
 		return
 	}
-	client, userServer, err := h.client(user)
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
 	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
 		http.Error(w, "no server/library selected", http.StatusBadRequest)
 		return
@@ -1028,7 +1009,9 @@ func (h *PlaylistsHandler) merge(w http.ResponseWriter, r *http.Request) {
 		if _, err := client.CreatePlaylist(targetName, libraryURI, trackURIs); err != nil {
 			return err
 		}
+		status, progress := notifications.StatusSuccess, 100
 		h.Notifications.Update(user.ID, notificationID, notifications.Patch{
+			Status: &status, Progress: &progress,
 			Detail: strPtr(fmt.Sprintf("Merged %d tracks into %q", len(merged), targetName)),
 		})
 		return nil
@@ -1040,8 +1023,8 @@ func (h *PlaylistsHandler) merge(w http.ResponseWriter, r *http.Request) {
 func strPtr(s string) *string { return &s }
 
 // applyTrackOrder rewrites a playlist's order to match ordered, by moving
-// each track after the one before it - ports playlists.ts's applyTrackOrder,
-// shared by shuffle and sort so there is one description of how a reorder
+// each track after the one before it - shared by shuffle and sort so there
+// is one description of how a reorder
 // is performed.
 //
 // ponytail: Plex's playlist API has no batch-reorder endpoint, so this is
@@ -1061,12 +1044,11 @@ func applyTrackOrder(client *plex.Client, plexID string, ordered []plex.Track) e
 }
 
 // touchTrackedPlaylist bumps a tracked playlist's updated_at after an
-// in-place reorder/dedupe, matching playlists.ts's `db.updatePlaylist(tracked.id,
-// { updated_at: Date.now() })` - a no-op if this playlist was never
+// in-place reorder/dedupe - a no-op if this playlist was never
 // imported/tracked through Playlist Lab (an untracked Plex playlist has
 // nothing to bump).
-func touchTrackedPlaylist(sqlDB *sql.DB, userID int64, plexID string) {
-	tracked, err := db.GetPlaylistByPlexID(sqlDB, userID, plexID)
+func touchTrackedPlaylist(sqlDB *sql.DB, userID int64, serverClientID, plexID string) {
+	tracked, err := db.GetPlaylistByPlexIDForServer(sqlDB, userID, serverClientID, plexID)
 	if err != nil || tracked == nil {
 		return
 	}
@@ -1075,13 +1057,13 @@ func touchTrackedPlaylist(sqlDB *sql.DB, userID int64, plexID string) {
 	}
 }
 
-// shuffle ports POST /api/playlists/:id/shuffle: randomize a playlist's
-// track order in place. Runs through the action queue since a full
+// shuffle randomizes a playlist's track order in place. Runs through the
+// action queue since a full
 // sequential reorder (see applyTrackOrder) can take a while.
 func (h *PlaylistsHandler) shuffle(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	plexID := chi.URLParam(r, "plexId")
-	client, userServer, err := h.client(user)
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
 	if err != nil || userServer == nil {
 		http.Error(w, "no server selected", http.StatusBadRequest)
 		return
@@ -1097,14 +1079,13 @@ func (h *PlaylistsHandler) shuffle(w http.ResponseWriter, r *http.Request) {
 		if err := applyTrackOrder(client, plexID, shuffled); err != nil {
 			return err
 		}
-		touchTrackedPlaylist(h.DB, user.ID, plexID)
+		touchTrackedPlaylist(h.DB, user.ID, userServer.ServerClientID, plexID)
 		status := notifications.StatusSuccess
 		detail := fmt.Sprintf("Shuffled %d tracks", len(shuffled))
 		h.Notifications.Update(user.ID, notificationID, notifications.Patch{Status: &status, Detail: &detail})
 		return nil
 	})
-	// 202 Accepted (matches playlists.ts's res.status(202).json(...) for
-	// these same endpoints), with the notifications fragment rendered
+	// 202 Accepted, with the notifications fragment rendered
 	// immediately into the body - same as every other action-queue trigger
 	// (missing.go's deemixAll, retry, etc.) - rather than an empty response.
 	// This is what actually swaps into #notifications first, before the SSE
@@ -1112,13 +1093,12 @@ func (h *PlaylistsHandler) shuffle(w http.ResponseWriter, r *http.Request) {
 	// would blank the bell out to nothing the instant the request completes,
 	// since the button's hx-target="#notifications" hx-swap="innerHTML" has
 	// nothing else to put there.
-	w.WriteHeader(http.StatusAccepted)
-	h.Tmpl.RenderPartial(w, "partials/notifications.html", map[string]any{"Notifications": h.Notifications.List(user.ID)})
+	renderNotifications(w, h.Tmpl, h.Notifications, user.ID, http.StatusAccepted)
 }
 
 // onlyRealItems filters out entries with no PlaylistItemID: a smart
 // (dynamically-generated) playlist's items have none and can't be
-// reordered/removed individually, same filter playlists.ts applies before
+// reordered/removed individually, so they're dropped before
 // shuffling/sorting/deduping.
 func onlyRealItems(tracks []plex.Track) []plex.Track {
 	out := make([]plex.Track, 0, len(tracks))
@@ -1131,28 +1111,18 @@ func onlyRealItems(tracks []plex.Track) []plex.Track {
 }
 
 // sortKeys are the fields a playlist can be sorted on, and how to read each
-// one off a Track - ports playlists.ts's SORT_KEYS. Values are returned as
-// `any` (string or int64) so sortTracks's comparator can dispatch on type
-// the same way the original's readKey(a)/readKey(b) does.
+// one off a Track. Values are returned as `any` (string or int64) so
+// sortTracks's comparator can dispatch on type.
 var sortKeys = map[string]func(plex.Track) any{
 	"title":    func(t plex.Track) any { return t.Title },
-	"artist":   func(t plex.Track) any { return firstNonEmpty(t.GrandparentTitle, t.OriginalTitle) },
+	"artist":   func(t plex.Track) any { return cmp.Or(t.GrandparentTitle, t.OriginalTitle) },
 	"album":    func(t plex.Track) any { return t.ParentTitle },
 	"year":     func(t plex.Track) any { return int64(t.Year) },
 	"duration": func(t plex.Track) any { return t.Duration },
 }
 
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
-// sortTracks ports POST /api/playlists/:id/sort: reorder a playlist by one
-// of sortKeys. Form fields: by, direction ("asc"/"desc", default asc).
+// sortTracks reorders a playlist by one of sortKeys. Form fields: by,
+// direction ("asc"/"desc", default asc).
 func (h *PlaylistsHandler) sortTracks(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	plexID := chi.URLParam(r, "plexId")
@@ -1170,7 +1140,7 @@ func (h *PlaylistsHandler) sortTracks(w http.ResponseWriter, r *http.Request) {
 	}
 	descending := r.FormValue("direction") == "desc"
 
-	client, userServer, err := h.client(user)
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
 	if err != nil || userServer == nil {
 		http.Error(w, "no server selected", http.StatusBadRequest)
 		return
@@ -1184,28 +1154,24 @@ func (h *PlaylistsHandler) sortTracks(w http.ResponseWriter, r *http.Request) {
 		sorted := onlyRealItems(tracks)
 		sort.SliceStable(sorted, func(i, j int) bool {
 			left, right := readKey(sorted[i]), readKey(sorted[j])
-			var less bool
-			if ls, ok := left.(string); ok {
-				less = strings.ToLower(ls) < strings.ToLower(right.(string))
-			} else {
-				less = left.(int64) < right.(int64)
-			}
 			if descending {
-				return !less
+				left, right = right, left
 			}
-			return less
+			if ls, ok := left.(string); ok {
+				return strings.ToLower(ls) < strings.ToLower(right.(string))
+			}
+			return left.(int64) < right.(int64)
 		})
 		if err := applyTrackOrder(client, plexID, sorted); err != nil {
 			return err
 		}
-		touchTrackedPlaylist(h.DB, user.ID, plexID)
+		touchTrackedPlaylist(h.DB, user.ID, userServer.ServerClientID, plexID)
 		status := notifications.StatusSuccess
 		detail := fmt.Sprintf("Sorted %d tracks by %s", len(sorted), by)
 		h.Notifications.Update(user.ID, notificationID, notifications.Patch{Status: &status, Detail: &detail})
 		return nil
 	})
-	// 202 Accepted (matches playlists.ts's res.status(202).json(...) for
-	// these same endpoints), with the notifications fragment rendered
+	// 202 Accepted, with the notifications fragment rendered
 	// immediately into the body - same as every other action-queue trigger
 	// (missing.go's deemixAll, retry, etc.) - rather than an empty response.
 	// This is what actually swaps into #notifications first, before the SSE
@@ -1213,19 +1179,18 @@ func (h *PlaylistsHandler) sortTracks(w http.ResponseWriter, r *http.Request) {
 	// would blank the bell out to nothing the instant the request completes,
 	// since the button's hx-target="#notifications" hx-swap="innerHTML" has
 	// nothing else to put there.
-	w.WriteHeader(http.StatusAccepted)
-	h.Tmpl.RenderPartial(w, "partials/notifications.html", map[string]any{"Notifications": h.Notifications.List(user.ID)})
+	renderNotifications(w, h.Tmpl, h.Notifications, user.ID, http.StatusAccepted)
 }
 
-// dedupe ports POST /api/playlists/:id/dedupe: remove repeated tracks,
-// keeping the first occurrence of each so the playlist's order is otherwise
+// dedupe removes repeated tracks, keeping the first occurrence of each so the
+// playlist's order is otherwise
 // untouched. Duplicates are judged by Plex ratingKey (the same track added
 // twice), not by title, so two genuinely different recordings of a song are
 // both kept.
 func (h *PlaylistsHandler) dedupe(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	plexID := chi.URLParam(r, "plexId")
-	client, userServer, err := h.client(user)
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
 	if err != nil || userServer == nil {
 		http.Error(w, "no server selected", http.StatusBadRequest)
 		return
@@ -1253,14 +1218,13 @@ func (h *PlaylistsHandler) dedupe(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
-		touchTrackedPlaylist(h.DB, user.ID, plexID)
+		touchTrackedPlaylist(h.DB, user.ID, userServer.ServerClientID, plexID)
 		status := notifications.StatusSuccess
 		detail := fmt.Sprintf("Removed %d duplicate(s)", len(duplicateItemIDs))
 		h.Notifications.Update(user.ID, notificationID, notifications.Patch{Status: &status, Detail: &detail})
 		return nil
 	})
-	// 202 Accepted (matches playlists.ts's res.status(202).json(...) for
-	// these same endpoints), with the notifications fragment rendered
+	// 202 Accepted, with the notifications fragment rendered
 	// immediately into the body - same as every other action-queue trigger
 	// (missing.go's deemixAll, retry, etc.) - rather than an empty response.
 	// This is what actually swaps into #notifications first, before the SSE
@@ -1268,18 +1232,14 @@ func (h *PlaylistsHandler) dedupe(w http.ResponseWriter, r *http.Request) {
 	// would blank the bell out to nothing the instant the request completes,
 	// since the button's hx-target="#notifications" hx-swap="innerHTML" has
 	// nothing else to put there.
-	w.WriteHeader(http.StatusAccepted)
-	h.Tmpl.RenderPartial(w, "partials/notifications.html", map[string]any{"Notifications": h.Notifications.List(user.ID)})
+	renderNotifications(w, h.Tmpl, h.Notifications, user.ID, http.StatusAccepted)
 }
 
-// split ports POST /api/playlists/:id/split: copy a chosen set of tracks
-// (by ratingKey, form field "trackId", repeatable) into a brand-new
-// playlist named by the "name" form field. The original is untouched -
-// "split" here means "peel a subset off into its own playlist", matching
-// what PlaylistEditor.tsx's handleSplitSelected actually does (one new
-// playlist from the current selection), not a multi-group operation - v2's
-// route accepted an array of {name, trackIds} groups, but no caller in the
-// real app ever sent more than one group, so that generality isn't ported.
+// split copies a chosen set of tracks (by ratingKey, form field "trackId",
+// repeatable) into a brand-new playlist named by the "name" form field. The
+// original is untouched - "split" here means "peel a subset off into its
+// own playlist" (one new playlist from the current selection), not a
+// multi-group operation.
 func (h *PlaylistsHandler) split(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	_ = r.ParseForm()
@@ -1294,7 +1254,7 @@ func (h *PlaylistsHandler) split(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	client, userServer, err := h.client(user)
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
 	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
 		http.Error(w, "no server/library selected", http.StatusBadRequest)
 		return
@@ -1318,8 +1278,7 @@ func (h *PlaylistsHandler) split(w http.ResponseWriter, r *http.Request) {
 		h.Notifications.Update(user.ID, notificationID, notifications.Patch{Status: &status, Detail: &detail})
 		return nil
 	})
-	// 202 Accepted (matches playlists.ts's res.status(202).json(...) for
-	// these same endpoints), with the notifications fragment rendered
+	// 202 Accepted, with the notifications fragment rendered
 	// immediately into the body - same as every other action-queue trigger
 	// (missing.go's deemixAll, retry, etc.) - rather than an empty response.
 	// This is what actually swaps into #notifications first, before the SSE
@@ -1327,15 +1286,12 @@ func (h *PlaylistsHandler) split(w http.ResponseWriter, r *http.Request) {
 	// would blank the bell out to nothing the instant the request completes,
 	// since the button's hx-target="#notifications" hx-swap="innerHTML" has
 	// nothing else to put there.
-	w.WriteHeader(http.StatusAccepted)
-	h.Tmpl.RenderPartial(w, "partials/notifications.html", map[string]any{"Notifications": h.Notifications.List(user.ID)})
+	renderNotifications(w, h.Tmpl, h.Notifications, user.ID, http.StatusAccepted)
 }
 
-// rename ports PUT /api/playlists/:id: renames a playlist in Plex itself
-// (not just this app's own record of it) so the new name shows up in every
-// real Plex client too, matching playlists.ts's PUT /:id. Synchronous, not
-// queued - a single rename call is fast enough that the original route
-// didn't queue it either.
+// rename renames a playlist in Plex itself (not just this app's own record
+// of it) so the new name shows up in every real Plex client too.
+// Synchronous, not queued - a single rename call is fast enough.
 func (h *PlaylistsHandler) rename(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	plexID := chi.URLParam(r, "plexId")
@@ -1346,7 +1302,7 @@ func (h *PlaylistsHandler) rename(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	client, userServer, err := h.client(user)
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
 	if err != nil || userServer == nil {
 		http.Error(w, "no server selected", http.StatusBadRequest)
 		return
@@ -1357,7 +1313,7 @@ func (h *PlaylistsHandler) rename(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Failed to rename playlist", http.StatusBadGateway)
 		return
 	}
-	if tracked, err := db.GetPlaylistByPlexID(h.DB, user.ID, plexID); err == nil && tracked != nil {
+	if tracked, err := db.GetPlaylistByPlexIDForServer(h.DB, user.ID, userServer.ServerClientID, plexID); err == nil && tracked != nil {
 		if err := db.RenamePlaylistRow(h.DB, tracked.ID, name); err != nil {
 			slog.Warn("rename: failed to update tracked playlist row", "error", err)
 		}
@@ -1365,26 +1321,27 @@ func (h *PlaylistsHandler) rename(w http.ResponseWriter, r *http.Request) {
 	h.Notifications.Add(user.ID, notifications.TypeAction, "Rename playlist", name, notifications.StatusSuccess, nil)
 	// Back to this same playlist's editor, not home - the user is mid-edit,
 	// not done with it just because they renamed it.
-	w.Header().Set("HX-Redirect", "/playlists/"+plexID)
+	w.Header().Set("HX-Redirect", "/playlists/"+url.PathEscape(plexID))
 	w.WriteHeader(http.StatusOK)
 }
 
-// maxCoverUploadSize mirrors multer's 5MB limit in routes/playlists.ts's
-// upload middleware for POST /:id/cover.
+// maxCoverUploadSize caps a cover image upload at 5MB.
 const maxCoverUploadSize = 5 << 20
 
-// uploadCover ports POST /api/playlists/:id/cover: upload a local image
-// file as a playlist's poster. Synchronous, not queued - a single-file
-// upload is fast enough that the original route didn't queue it either.
+// uploadCover uploads a local image file as a playlist's poster.
+// Synchronous, not queued - a single-file upload is fast enough.
 func (h *PlaylistsHandler) uploadCover(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	plexID := chi.URLParam(r, "plexId")
 
-	if err := r.ParseMultipartForm(maxCoverUploadSize); err != nil {
+	if err := parseLimitedMultipart(w, r, maxCoverUploadSize); err != nil {
 		http.Error(w, "cover image too large (max 5MB)", http.StatusRequestEntityTooLarge)
 		return
 	}
-	file, header, err := r.FormFile("cover")
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
+	file, _, err := r.FormFile("cover")
 	if err != nil {
 		http.Error(w, "No file uploaded", http.StatusBadRequest)
 		return
@@ -1399,12 +1356,13 @@ func (h *PlaylistsHandler) uploadCover(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cover image too large (max 5MB)", http.StatusRequestEntityTooLarge)
 		return
 	}
-	contentType := header.Header.Get("Content-Type")
+	contentType := plex.RasterContentType(body)
 	if contentType == "" {
-		contentType = "image/jpeg"
+		http.Error(w, "cover image must be a PNG, JPEG, GIF, or WebP file", http.StatusBadRequest)
+		return
 	}
 
-	client, userServer, err := h.client(user)
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
 	if err != nil || userServer == nil {
 		http.Error(w, "No server configured", http.StatusBadRequest)
 		return
@@ -1418,11 +1376,11 @@ func (h *PlaylistsHandler) uploadCover(w http.ResponseWriter, r *http.Request) {
 	h.Notifications.Add(user.ID, notifications.TypeAction, "Upload playlist cover", "Uploaded", notifications.StatusSuccess, nil)
 	// Back to this same playlist's editor, not home - same reasoning as
 	// rename above.
-	w.Header().Set("HX-Redirect", "/playlists/"+plexID)
+	w.Header().Set("HX-Redirect", "/playlists/"+url.PathEscape(plexID))
 	w.WriteHeader(http.StatusOK)
 }
 
-// searchTracks ports GET /api/search: the editor page's "search your
+// searchTracks backs the editor page's "search your
 // library for a track to add" box, backed by the same
 // plex.Client.SearchTrack every other search path in this app already
 // uses. Renders a partial (checkboxes + an Add form) rather than JSON,
@@ -1436,7 +1394,7 @@ func (h *PlaylistsHandler) searchTracks(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	client, userServer, err := h.client(user)
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
 	if err != nil || userServer == nil {
 		http.Error(w, "no server selected", http.StatusBadRequest)
 		return
@@ -1461,7 +1419,7 @@ func (h *PlaylistsHandler) searchTracks(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-// addTracks ports POST /api/playlists/:id/tracks: add the tracks checked in
+// addTracks adds the tracks checked in
 // the search results (by ratingKey) to this playlist.
 func (h *PlaylistsHandler) addTracks(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
@@ -1473,7 +1431,7 @@ func (h *PlaylistsHandler) addTracks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	client, userServer, err := h.client(user)
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
 	if err != nil || userServer == nil {
 		http.Error(w, "no server selected", http.StatusBadRequest)
 		return
@@ -1493,14 +1451,13 @@ func (h *PlaylistsHandler) addTracks(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Failed to add tracks", http.StatusBadGateway)
 		return
 	}
-	touchTrackedPlaylist(h.DB, user.ID, plexID)
+	touchTrackedPlaylist(h.DB, user.ID, userServer.ServerClientID, plexID)
 	h.Notifications.Add(user.ID, notifications.TypeAction, "Add tracks", fmt.Sprintf("Added %d track(s)", len(trackIDs)), notifications.StatusSuccess, nil)
 	w.Header().Set("HX-Redirect", "/playlists/"+plexID)
 	w.WriteHeader(http.StatusOK)
 }
 
-// shareForm renders the "share with another Playlist Lab user" picker
-// (share-targets ported from routes/playlists.ts's GET /share-targets):
+// shareForm renders the "share with another Playlist Lab user" picker:
 // every other user on this server who has a Plex server of their own
 // configured, since sharing works by copying the playlist into their
 // account.
@@ -1514,7 +1471,7 @@ func (h *PlaylistsHandler) shareForm(w http.ResponseWriter, r *http.Request) {
 	}
 	var targets []db.AdminUserRow
 	for _, u := range users {
-		if u.ID != user.ID && u.HasServer {
+		if u.ID != user.ID && u.IsEnabled && u.HasServer {
 			targets = append(targets, u)
 		}
 	}
@@ -1523,7 +1480,7 @@ func (h *PlaylistsHandler) shareForm(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// share ports POST /:id/share: copies the playlist's current tracks into the
+// share copies the playlist's current tracks into the
 // target user's own Plex account, then records the share so it shows up in
 // their "Shared With Me" list.
 func (h *PlaylistsHandler) share(w http.ResponseWriter, r *http.Request) {
@@ -1535,7 +1492,7 @@ func (h *PlaylistsHandler) share(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	targetUser, err := db.GetUserByID(h.DB, targetUserID)
-	if err != nil || targetUser == nil {
+	if err != nil || targetUser == nil || !targetUser.IsEnabled {
 		http.Error(w, "target user not found", http.StatusBadRequest)
 		return
 	}
@@ -1545,7 +1502,7 @@ func (h *PlaylistsHandler) share(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	client, userServer, err := h.client(user)
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
 	if err != nil || userServer == nil {
 		http.Error(w, "no server selected", http.StatusBadRequest)
 		return
@@ -1593,13 +1550,13 @@ func (h *PlaylistsHandler) share(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "failed to create playlist for target user", http.StatusBadGateway)
 		return
 	}
-	if _, err := db.CreatePlaylistRow(h.DB, targetUserID, newPlaylist.RatingKey, name, "shared", ""); err != nil {
+	if _, err := db.CreatePlaylistRowForServer(h.DB, targetUserID, targetServer.ServerClientID, newPlaylist.RatingKey, name, "shared", ""); err != nil {
 		slog.Warn("share: failed to track new playlist row", "error", err)
 	}
 
-	sourceRow, err := db.GetPlaylistByPlexID(h.DB, user.ID, plexID)
+	sourceRow, err := db.GetPlaylistByPlexIDForServer(h.DB, user.ID, userServer.ServerClientID, plexID)
 	if err != nil || sourceRow == nil {
-		sourceRow, err = db.CreatePlaylistRow(h.DB, user.ID, plexID, name, "plex", "")
+		sourceRow, err = db.CreatePlaylistRowForServer(h.DB, user.ID, userServer.ServerClientID, plexID, name, "plex", "")
 		if err != nil {
 			slog.Error("share: failed to record source playlist row", "error", err)
 			h.Notifications.Add(user.ID, notifications.TypeAction, "Share playlist", "Shared, but failed to record the share", notifications.StatusError, nil)
@@ -1607,7 +1564,7 @@ func (h *PlaylistsHandler) share(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := db.RecordPlaylistShare(h.DB, sourceRow.ID, user.ID, targetUserID, plexID, name); err != nil {
+	if err := db.RecordPlaylistShare(h.DB, sourceRow.ID, user.ID, targetUserID, newPlaylist.RatingKey, name); err != nil {
 		slog.Error("share: failed to record share", "error", err)
 	}
 	h.Notifications.Add(user.ID, notifications.TypeAction, "Share playlist", fmt.Sprintf("Shared %q with %s", name, targetUser.PlexUsername), notifications.StatusSuccess, nil)
@@ -1616,8 +1573,7 @@ func (h *PlaylistsHandler) share(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// sharedWithMe ports GET /shared-with-me for the header's "Shared With Me"
-// panel.
+// sharedWithMe renders the header's "Shared With Me" panel.
 func (h *PlaylistsHandler) sharedWithMe(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	shared, err := db.GetPlaylistsSharedWithUser(h.DB, user.ID)

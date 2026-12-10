@@ -1,27 +1,26 @@
-// Package scheduler ports services/schedule-checker-job.ts: find due
-// schedules and execute them, either a playlist refresh (via importsvc +
-// direct Plex playlist writes) or a mix generation (via mixes.Service).
+// Package scheduler finds due schedules and executes them, either a
+// playlist refresh (via importsvc + direct Plex playlist writes) or a mix
+// generation (via mixes.Service).
 //
-// Scope cut from the TS version: every schedule here is tied to an already-
-// imported playlist row (schedules.playlist_id), including what TS called
-// "chart import schedules" - those existed there because a schedule could
-// predate any playlist row when triggered from a raw chart URL. In this Go
-// server every import (including from a chart source) already creates a
-// playlist row up front (see importsvc.FinalizeImportResult /
+// Every schedule is tied to an already-imported playlist row
+// (schedules.playlist_id), including chart imports: every import already
+// creates a playlist row up front (see importsvc.FinalizeImportResult /
 // handlers/import.go), so there's always a playlist to schedule against and
-// no separate "resolve by source URL/name" fallback is needed. Mix
-// generation schedules only support the single-mix-type shape (config.mixType
-// + default settings for that type) - TS's template-based and legacy
-// multi-mix-array schedule shapes have no equivalent creation path in this
-// server's UI yet, so aren't ported.
+// no "resolve by source URL/name" fallback is needed. Mix generation
+// schedules only support the single-mix-type shape (config.mixType +
+// default settings for that type); template-based and multi-mix-array
+// schedules have no creation path in the UI, so aren't supported.
 package scheduler
 
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/drevilish/playlist-lab/internal/adapters"
@@ -50,68 +49,90 @@ const (
 	traktAdminConfigKey = "trakt_api_key"
 )
 
-// frequencySeconds ports getDueSchedules()'s switch on schedule.frequency.
-var frequencySeconds = map[string]int64{
-	"daily":       86400,
-	"weekly":      604800,
-	"fortnightly": 1209600,
-	"monthly":     2592000,
-}
-
-// IsDue ports database.ts's getDueSchedules() per-schedule predicate as a
-// pure function of (schedule, now) so it's unit-testable without a DB - see
-// scheduler_test.go for the run_time/frequency edge cases.
 func IsDue(s db.Schedule, now time.Time) bool {
-	cfg := s.ParsedConfig()
-	nowUnix := now.Unix()
-
-	atOrPastRunTime := func() bool {
-		if cfg.RunTime == "" {
-			return true
-		}
-		var hour, minute int
-		if _, err := fmt.Sscanf(cfg.RunTime, "%d:%d", &hour, &minute); err != nil {
-			return true
-		}
-		scheduled := time.Date(now.Year(), now.Month(), now.Day(), hour, minute, 0, 0, now.Location())
-		return !now.Before(scheduled)
-	}
-
-	if !s.LastRun.Valid {
-		startDate, err := time.ParseInLocation("2006-01-02", s.StartDate, now.Location())
-		if err != nil || now.Before(startDate) {
-			return false
-		}
-		return atOrPastRunTime()
-	}
-
-	need, ok := frequencySeconds[s.Frequency]
-	if !ok {
-		return false
-	}
-	if nowUnix-s.LastRun.Int64 < need {
-		return false
-	}
-	return atOrPastRunTime()
+	next, ok := NextRun(s, now)
+	return ok && !now.Before(next)
 }
 
-// NextRun ports getNextRunDate/getNextRunTimestamp (scheduleTime.ts) to Go:
-// the next instant a schedule is expected to fire, for display only (IsDue
-// above is what actually gates execution). Returns false if it can't be
-// determined (bad start_date, unknown frequency).
+// NextRun anchors daily, weekly and monthly recurrence to the configured wall clock.
 func NextRun(s db.Schedule, now time.Time) (time.Time, bool) {
-	if !s.LastRun.Valid {
-		startDate, err := time.ParseInLocation("2006-01-02", s.StartDate, now.Location())
-		if err != nil {
-			return time.Time{}, false
-		}
-		return startDate, true
+	start, startErr := time.ParseInLocation("2006-01-02", s.StartDate, now.Location())
+	clock, _ := time.Parse("15:04", s.ParsedConfig().RunTime)
+	withClock := func(day time.Time) time.Time {
+		return time.Date(day.Year(), day.Month(), day.Day(), clock.Hour(), clock.Minute(), 0, 0, now.Location())
 	}
-	days, ok := frequencySeconds[s.Frequency]
-	if !ok {
+	today := withClock(now)
+
+	last := s.LastAttempt
+	if !last.Valid {
+		last = s.LastRun
+	}
+	var days, months int
+	switch s.Frequency {
+	case "daily":
+		days = 1
+	case "weekly":
+		days = 7
+	case "fortnightly":
+		days = 14
+	case "monthly":
+		months = 1
+	default:
 		return time.Time{}, false
 	}
-	return time.Unix(s.LastRun.Int64, 0).Add(time.Duration(days) * time.Second), true
+	if !last.Valid {
+		if startErr != nil {
+			return time.Time{}, false
+		}
+		next := withClock(start)
+		if next.Before(today) && now.Before(today) {
+			next = today
+		}
+		return next, true
+	}
+
+	lastAt := time.Unix(last.Int64, 0).In(now.Location())
+	// A manual run before the scheduled hour leaves that day's daily slot available.
+	if days == 1 && lastAt.Before(withClock(lastAt)) {
+		lastAt = lastAt.AddDate(0, 0, -1)
+	}
+	next := withClock(lastAt.AddDate(0, 0, days))
+	if (days == 7 || days == 14) && startErr == nil {
+		// Anchor weekly/fortnightly schedules to start's weekday and cadence so
+		// manual runs or clock jitter do not drift future runs.
+		anchor := withClock(start)
+		if diffDays := int(lastAt.Sub(anchor).Hours() / 24); diffDays > days {
+			steps := (diffDays - 1) / days
+			anchor = withClock(anchor.AddDate(0, 0, steps*days))
+		}
+		for !anchor.After(lastAt) {
+			anchor = withClock(anchor.AddDate(0, 0, days))
+		}
+		next = anchor
+	}
+	if months > 0 {
+		day := lastAt.Day()
+		if startErr == nil {
+			day = start.Day()
+		}
+		thisMonth := time.Date(lastAt.Year(), lastAt.Month(), 1, 0, 0, 0, 0, now.Location())
+		thisMonthEnd := thisMonth.AddDate(0, 1, -1)
+		candidate := withClock(thisMonth.AddDate(0, 0, min(day, thisMonthEnd.Day())-1))
+		if candidate.After(lastAt) {
+			next = candidate
+		} else {
+			month := time.Date(lastAt.Year(), lastAt.Month()+time.Month(months), 1, 0, 0, 0, 0, now.Location())
+			monthEnd := month.AddDate(0, 1, -1)
+			next = withClock(month.AddDate(0, 0, min(day, monthEnd.Day())-1))
+		}
+	}
+	if startErr == nil && next.Before(withClock(start)) {
+		next = withClock(start)
+	}
+	if next.Before(today) && now.Before(today) {
+		next = today
+	}
+	return next, true
 }
 
 // Deps bundles what RunDue/RunSingle need to reach Plex and the rest of the
@@ -124,7 +145,7 @@ type Deps struct {
 	ClientID string // auth.PlexClient.ClientID, for building plex.Client instances
 }
 
-// RunDue is the cron-driven entry point (ported from runScheduleCheckerJob):
+// RunDue is the cron-driven entry point:
 // finds every due schedule and executes it, logging per-schedule failures
 // without aborting the batch.
 func RunDue(d Deps) {
@@ -139,12 +160,13 @@ func RunDue(d Deps) {
 		if !IsDue(s, now) {
 			continue
 		}
-		if err := Run(d, s); err != nil {
+		if ran, err := run(d, s, true); err != nil {
 			slog.Error("schedule checker: schedule failed", "scheduleId", s.ID, "error", err)
 			failed++
 			continue
+		} else if ran {
+			executed++
 		}
-		executed++
 	}
 	if executed+failed > 0 {
 		slog.Info("schedule checker job completed", "executed", executed, "failed", failed)
@@ -153,21 +175,73 @@ func RunDue(d Deps) {
 	}
 }
 
-// Run executes one schedule regardless of whether it's currently due -
-// shared by the cron batch (RunDue, after an IsDue check) and manual
-// "Run Now"/"Run All" triggers (handlers/schedules.go), which skip the
-// due-check entirely.
+var (
+	runningTasks       sync.Map
+	ErrScheduleRunning = errors.New("refresh already in progress")
+)
+
+type taskKey struct {
+	db   *sql.DB
+	kind string
+	id   int64
+}
+
 func Run(d Deps, s db.Schedule) error {
-	switch s.ScheduleType {
-	case "playlist_refresh":
-		return executePlaylistRefresh(d, s)
-	case "mix_generation":
-		return executeMixGeneration(d, s)
-	case "collection_refresh":
-		return executeCollectionRefresh(d, s)
-	default:
-		return fmt.Errorf("unknown schedule type: %s", s.ScheduleType)
+	_, err := run(d, s, false)
+	return err
+}
+
+func run(d Deps, s db.Schedule, dueOnly bool) (bool, error) {
+	key := taskKey{d.DB, "schedule", s.ID}
+	if s.PlaylistID.Valid {
+		key = taskKey{d.DB, "playlist", s.PlaylistID.Int64}
+	} else if s.CollectionID.Valid {
+		key = taskKey{d.DB, "collection", s.CollectionID.Int64}
 	}
+	if _, running := runningTasks.LoadOrStore(key, struct{}{}); running {
+		if dueOnly {
+			return false, nil
+		}
+		return false, ErrScheduleRunning
+	}
+	defer runningTasks.Delete(key)
+
+	current, err := db.GetScheduleByID(d.DB, s.ID)
+	if err != nil {
+		return false, err
+	}
+	if current == nil || current.UserID != s.UserID {
+		return false, db.ErrScheduleTargetNotFound
+	}
+	now := time.Now()
+	if dueOnly && !IsDue(*current, now) {
+		return false, nil
+	}
+	claimed, err := db.ClaimScheduleAttempt(d.DB, *current, now)
+	if err != nil {
+		return false, err
+	}
+	if !claimed {
+		if dueOnly {
+			return false, nil
+		}
+		return false, ErrScheduleRunning
+	}
+
+	switch current.ScheduleType {
+	case "playlist_refresh":
+		err = executePlaylistRefresh(d, *current)
+	case "mix_generation":
+		err = executeMixGeneration(d, *current)
+	case "collection_refresh":
+		err = executeCollectionRefresh(d, *current)
+	default:
+		err = fmt.Errorf("unknown schedule type: %s", current.ScheduleType)
+	}
+	if err != nil {
+		return true, err
+	}
+	return true, db.UpdateScheduleLastRun(d.DB, current.ID)
 }
 
 func buildClient(d Deps, user *db.User, server *db.UserServer) *plex.Client {
@@ -175,11 +249,73 @@ func buildClient(d Deps, user *db.User, server *db.UserServer) *plex.Client {
 	return plex.NewClient(server.ServerURL, token, d.ClientID, "Playlist Lab")
 }
 
-// executePlaylistRefresh ports executePlaylistRefreshSchedules' per-schedule
-// body: re-scrape+match the linked playlist's source, then reconcile the
+func playlistServer(d Deps, user *db.User, playlist *db.Playlist) (*db.UserServer, error) {
+	if playlist == nil {
+		server, err := db.GetUserMusicServer(d.DB, user.ID)
+		if err == nil && server == nil {
+			err = errors.New("no Plex music server configured")
+		}
+		return server, err
+	}
+	if playlist.UserID != user.ID {
+		return nil, db.ErrScheduleTargetNotFound
+	}
+	servers, err := db.GetUserServers(d.DB, user.ID)
+	if err != nil {
+		return nil, err
+	}
+	var legacyServer *db.UserServer
+	for _, server := range servers {
+		if !server.LibraryID.Valid {
+			continue
+		}
+		if playlist.ServerClientID.Valid {
+			if server.ServerClientID == playlist.ServerClientID.String {
+				return &server, nil
+			}
+			continue
+		}
+		if legacyServer != nil && server.ServerClientID != legacyServer.ServerClientID {
+			return nil, errors.New("legacy playlist server is ambiguous; import the playlist again to bind it")
+		}
+		legacyServer = &server
+	}
+	if legacyServer == nil {
+		return nil, errors.New("the playlist's Plex music server is no longer configured")
+	}
+	if !isPendingID(playlist.PlexPlaylistID) {
+		list, err := buildClient(d, user, legacyServer).GetPlaylists()
+		if err != nil {
+			return nil, err
+		}
+		found := false
+		for _, p := range list {
+			if p.RatingKey == playlist.PlexPlaylistID && p.Title == playlist.Name && p.PlaylistType == "audio" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, errors.New("legacy playlist could not be verified on the selected Plex server")
+		}
+	}
+	if err := db.BindPlaylistServer(d.DB, playlist.ID, legacyServer.ServerClientID); err != nil {
+		return nil, err
+	}
+	return legacyServer, nil
+}
+
+// executePlaylistRefresh runs one refresh schedule: re-scrape+match the linked playlist's source, then reconcile the
 // result into the existing Plex playlist per updateMode (replace/accumulate)
 // rather than creating a new one, so the playlist's ratingKey never changes
 // across runs.
+// playlistRefreshTimeout bounds one scheduled playlist refresh end to end.
+// The schedule checker runs due schedules one after another and skips its
+// tick while a previous one is still going, so a single hung scrape used to
+// hold up every other user's schedules (one ran for 4 hours until a restart
+// cut it off). Normal refreshes finish in about a minute.
+const playlistRefreshTimeout = 30 * time.Minute
+
 func executePlaylistRefresh(d Deps, s db.Schedule) error {
 	if !s.PlaylistID.Valid {
 		return fmt.Errorf("schedule %d has no linked playlist", s.ID)
@@ -188,16 +324,17 @@ func executePlaylistRefresh(d Deps, s db.Schedule) error {
 	if err != nil || user == nil {
 		return fmt.Errorf("user not found for schedule %d", s.ID)
 	}
-	server, err := db.GetUserMusicServer(d.DB, s.UserID)
-	if err != nil || server == nil {
-		return fmt.Errorf("no Plex server configured for schedule %d", s.ID)
-	}
 	playlist, err := db.GetPlaylistByID(d.DB, s.PlaylistID.Int64)
-	if err != nil || playlist == nil {
-		return fmt.Errorf("playlist not found for schedule %d", s.ID)
+	if err != nil {
+		return err
 	}
-
-	executionID, _ := db.CreateScheduleExecution(d.DB, s.ID, s.UserID, playlist.Name)
+	if playlist == nil || playlist.UserID != user.ID {
+		return db.ErrScheduleTargetNotFound
+	}
+	executionID, err := db.CreateScheduleExecution(d.DB, s.ID, s.UserID, playlist.Name)
+	if err != nil {
+		return err
+	}
 	fail := func(err error) error {
 		if executionID != 0 {
 			_ = db.CompleteScheduleExecution(d.DB, executionID, "failed", 0, 0, err.Error())
@@ -205,21 +342,32 @@ func executePlaylistRefresh(d Deps, s db.Schedule) error {
 		return err
 	}
 
+	server, err := playlistServer(d, user, playlist)
+	if err != nil {
+		return fail(err)
+	}
+	if playlist.Source == "plex" {
+		sourceServer, err := db.GetUserMusicServer(d.DB, user.ID)
+		if err != nil {
+			return fail(err)
+		}
+		if sourceServer == nil || sourceServer.ServerClientID != server.ServerClientID {
+			return fail(errors.New("select the original music server to refresh this Plex import"))
+		}
+	}
 	client := buildClient(d, user, server)
 	sourceIdentifier := playlist.SourceURL.String
 	if sourceIdentifier == "" {
 		sourceIdentifier = playlist.PlexPlaylistID
 	}
-	result, err := importsvc.ImportPlaylist(context.Background(), d.Registry, d.DB, client, playlist.Source, sourceIdentifier,
-		importsvc.Options{UserID: s.UserID, LibraryID: server.LibraryID.String}, nil, nil)
+	accumulate := s.ParsedConfig().UpdateMode == "accumulate"
+	ctx, cancel := context.WithTimeout(context.Background(), playlistRefreshTimeout)
+	defer cancel()
+	result, err := importsvc.ImportPlaylist(ctx, d.Registry, d.DB, client, playlist.Source, sourceIdentifier,
+		importsvc.Options{UserID: s.UserID, LibraryID: server.LibraryID.String, StrictSearch: !accumulate}, nil,
+		func() bool { return ctx.Err() != nil })
 	if err != nil {
 		return fail(err)
-	}
-
-	cfg := s.ParsedConfig()
-	updateMode := cfg.UpdateMode
-	if updateMode != "accumulate" {
-		updateMode = "replace"
 	}
 
 	matched := matching.DedupeByPlexRatingKey(result.Matched)
@@ -232,11 +380,14 @@ func executePlaylistRefresh(d Deps, s db.Schedule) error {
 
 	targetPlaylistID, err := resolveTargetPlaylistID(client, playlist.PlexPlaylistID, playlist.Name)
 	if err != nil {
-		slog.Warn("schedule refresh: failed to resolve target playlist, will create new", "scheduleId", s.ID, "error", err)
+		return fail(err)
+	}
+	if len(trackURIs) == 0 && (targetPlaylistID == "" || !accumulate) {
+		return fail(errors.New("no replacement tracks matched"))
 	}
 
 	var newRatingKey string
-	if targetPlaylistID != "" && updateMode == "accumulate" {
+	if targetPlaylistID != "" && accumulate {
 		if err := accumulateIntoPlaylist(client, targetPlaylistID, matched, server.ServerClientID); err != nil {
 			return fail(err)
 		}
@@ -262,29 +413,25 @@ func executePlaylistRefresh(d Deps, s db.Schedule) error {
 	}
 
 	if newRatingKey != playlist.PlexPlaylistID {
-		_ = db.UpdatePlaylistPlexID(d.DB, playlist.ID, newRatingKey)
+		err = db.UpdatePlaylistPlexID(d.DB, playlist.ID, newRatingKey)
 	} else {
-		_ = db.TouchPlaylist(d.DB, playlist.ID)
+		err = db.TouchPlaylist(d.DB, playlist.ID)
+	}
+	if err != nil {
+		return fail(err)
 	}
 
-	if len(result.Unmatched) > 0 {
-		rows := make([]db.NewMissingTrack, len(result.Unmatched))
-		for i, t := range result.Unmatched {
-			rows[i] = db.NewMissingTrack{Title: t.Title, Artist: t.Artist, Album: t.Album, Position: i, Source: "Scheduled refresh"}
-		}
-		if err := db.AddMissingTracks(d.DB, s.UserID, playlist.ID, rows); err != nil {
-			slog.Warn("schedule refresh: failed to save missing tracks", "scheduleId", s.ID, "error", err)
-		}
+	rows := make([]db.NewMissingTrack, len(result.Unmatched))
+	for i, t := range result.Unmatched {
+		rows[i] = db.NewMissingTrack{Title: t.Title, Artist: t.Artist, Album: t.Album, Position: i, Source: "Scheduled refresh"}
 	}
-
-	_ = db.UpdateScheduleLastRun(d.DB, s.ID)
-	if executionID != 0 {
-		_ = db.CompleteScheduleExecution(d.DB, executionID, "success", result.MatchedCount, len(result.Unmatched), "")
+	if err := db.AddMissingTracks(d.DB, s.UserID, playlist.ID, rows); err != nil {
+		return fail(err)
 	}
-	return nil
+	return db.CompleteScheduleExecution(d.DB, executionID, "success", result.MatchedCount, len(result.Unmatched), "")
 }
 
-// resolveTargetPlaylistID ports resolveTargetPlaylistId: a refresh/mix-
+// resolveTargetPlaylistID picks the playlist to write into: a refresh/mix-
 // generation run always writes into the playlist it already tracks, falling
 // back to a name search in Plex only for a stale/missing ratingKey (e.g. a
 // "pending-..." placeholder from an interrupted first import).
@@ -308,28 +455,88 @@ func isPendingID(id string) bool {
 	return len(id) >= 8 && id[:8] == "pending-"
 }
 
-// replacePlaylistTracks clears a Plex playlist's current items and refills
-// it with trackURIs, in order - same ratingKey throughout.
+// Add and verify new tracks before deleting any old items.
 func replacePlaylistTracks(client *plex.Client, playlistID string, trackURIs []string) error {
+	if len(trackURIs) == 0 {
+		return errors.New("no replacement tracks matched")
+	}
 	existing, err := client.GetPlaylistTracks(playlistID)
 	if err != nil {
 		return err
 	}
-	itemIDs := make([]string, 0, len(existing))
-	for _, t := range existing {
-		if t.PlaylistItemID != 0 {
-			itemIDs = append(itemIDs, fmt.Sprintf("%d", t.PlaylistItemID))
+	present := make(map[string]bool, len(existing))
+	for _, track := range existing {
+		present[track.RatingKey] = true
+	}
+	wanted := make(map[string]bool, len(trackURIs))
+	keys := make([]string, 0, len(trackURIs))
+	var additions []string
+	for _, uri := range trackURIs {
+		_, key, ok := strings.Cut(uri, "/library/metadata/")
+		if !ok || key == "" {
+			return fmt.Errorf("invalid track URI %q", uri)
+		}
+		if wanted[key] {
+			continue
+		}
+		wanted[key] = true
+		keys = append(keys, key)
+		if !present[key] {
+			additions = append(additions, uri)
 		}
 	}
-	if len(itemIDs) > 0 {
-		if err := client.RemoveMultipleFromPlaylist(playlistID, itemIDs); err != nil {
+	if len(additions) > 0 {
+		if err := client.AddToPlaylist(playlistID, additions); err != nil {
+			return err
+		}
+		existing, err = client.GetPlaylistTracks(playlistID)
+		if err != nil {
 			return err
 		}
 	}
-	if len(trackURIs) > 0 {
-		return client.AddToPlaylist(playlistID, trackURIs)
+	return reconcilePlaylistOrder(client, playlistID, existing, keys, wanted)
+}
+
+func reconcilePlaylistOrder(client *plex.Client, playlistID string, existing []plex.Track, keys []string, wanted map[string]bool) error {
+	itemIDs := make(map[string]string, len(keys))
+	var stale []string
+	for _, track := range existing {
+		if track.PlaylistItemID == 0 {
+			return errors.New("Plex omitted a playlist item ID")
+		}
+		id := strconv.Itoa(track.PlaylistItemID)
+		if !wanted[track.RatingKey] || itemIDs[track.RatingKey] != "" {
+			stale = append(stale, id)
+			continue
+		}
+		itemIDs[track.RatingKey] = id
 	}
-	return nil
+	if len(itemIDs) != len(keys) {
+		return errors.New("Plex did not return all replacement tracks")
+	}
+
+	// Move only the desired prefix; obsolete items finish at the end.
+	order := make([]string, 0, len(existing))
+	for _, track := range existing {
+		order = append(order, strconv.Itoa(track.PlaylistItemID))
+	}
+	previous := "0"
+	for i, key := range keys {
+		id := itemIDs[key]
+		if order[i] != id {
+			j := i
+			for order[j] != id {
+				j++
+			}
+			if err := client.MovePlaylistItem(playlistID, id, previous); err != nil {
+				return err
+			}
+			copy(order[i+1:j+1], order[i:j])
+			order[i] = id
+		}
+		previous = id
+	}
+	return client.RemoveMultipleFromPlaylist(playlistID, stale)
 }
 
 // accumulateIntoPlaylist adds only the tracks not already present, leaving
@@ -355,17 +562,22 @@ func accumulateIntoPlaylist(client *plex.Client, playlistID string, matched []ma
 	return nil
 }
 
-// executeMixGeneration ports executeMixGenerationSchedules' config.mixType
-// branch - see the package doc for what's not ported (templates, legacy
-// multi-mix array).
+// executeMixGeneration runs one config.mixType schedule - see the package
+// doc for the schedule shapes not supported (templates, multi-mix array).
 func executeMixGeneration(d Deps, s db.Schedule) error {
 	user, err := db.GetUserByID(d.DB, s.UserID)
 	if err != nil || user == nil {
 		return fmt.Errorf("user not found for schedule %d", s.ID)
 	}
-	server, err := db.GetUserMusicServer(d.DB, s.UserID)
-	if err != nil || server == nil || !server.LibraryID.Valid {
-		return fmt.Errorf("no Plex library selected for schedule %d", s.ID)
+	var linkedPlaylist *db.Playlist
+	if s.PlaylistID.Valid {
+		linkedPlaylist, err = db.GetPlaylistByID(d.DB, s.PlaylistID.Int64)
+		if err != nil {
+			return err
+		}
+		if linkedPlaylist == nil || linkedPlaylist.UserID != user.ID {
+			return db.ErrScheduleTargetNotFound
+		}
 	}
 
 	cfg := s.ParsedConfig()
@@ -377,7 +589,10 @@ func executeMixGeneration(d Deps, s db.Schedule) error {
 		playlistName = cfg.MixType + " Mix"
 	}
 
-	executionID, _ := db.CreateScheduleExecution(d.DB, s.ID, s.UserID, playlistName)
+	executionID, err := db.CreateScheduleExecution(d.DB, s.ID, s.UserID, playlistName)
+	if err != nil {
+		return err
+	}
 	fail := func(err error) error {
 		if executionID != 0 {
 			_ = db.CompleteScheduleExecution(d.DB, executionID, "failed", 0, 0, err.Error())
@@ -385,6 +600,10 @@ func executeMixGeneration(d Deps, s db.Schedule) error {
 		return err
 	}
 
+	server, err := playlistServer(d, user, linkedPlaylist)
+	if err != nil {
+		return fail(err)
+	}
 	token := plex.ResolveToken(user.PlexToken, server.AccessToken.String)
 	serverURL, libraryID := server.ServerURL, server.LibraryID.String
 
@@ -402,17 +621,13 @@ func executeMixGeneration(d Deps, s db.Schedule) error {
 		trackURIs[i] = client.BuildTrackURI(key, server.ServerClientID)
 	}
 
-	var linkedPlaylist *db.Playlist
-	if s.PlaylistID.Valid {
-		linkedPlaylist, _ = db.GetPlaylistByID(d.DB, s.PlaylistID.Int64)
-	}
 	trackedPlexID := ""
 	if linkedPlaylist != nil {
 		trackedPlexID = linkedPlaylist.PlexPlaylistID
 	}
 	targetPlaylistID, err := resolveTargetPlaylistID(client, trackedPlexID, playlistName)
 	if err != nil {
-		slog.Warn("schedule mix: failed to resolve target playlist, will create new", "scheduleId", s.ID, "error", err)
+		return fail(err)
 	}
 
 	var ratingKey string
@@ -432,20 +647,21 @@ func executeMixGeneration(d Deps, s db.Schedule) error {
 
 	if linkedPlaylist != nil {
 		if ratingKey != linkedPlaylist.PlexPlaylistID {
-			_ = db.UpdatePlaylistPlexID(d.DB, linkedPlaylist.ID, ratingKey)
+			if err := db.UpdatePlaylistPlexID(d.DB, linkedPlaylist.ID, ratingKey); err != nil {
+				return fail(err)
+			}
 		}
 	} else {
-		row, err := db.CreatePlaylistRow(d.DB, s.UserID, ratingKey, playlistName, "mix", "")
-		if err == nil {
-			_ = db.LinkSchedulePlaylist(d.DB, s.ID, row.ID)
+		row, err := db.CreatePlaylistRowForServer(d.DB, s.UserID, server.ServerClientID, ratingKey, playlistName, "mix", "")
+		if err != nil {
+			return fail(err)
+		}
+		if err := db.LinkSchedulePlaylist(d.DB, s.ID, row.ID); err != nil {
+			return fail(err)
 		}
 	}
 
-	_ = db.UpdateScheduleLastRun(d.DB, s.ID)
-	if executionID != 0 {
-		_ = db.CompleteScheduleExecution(d.DB, executionID, "success", result.TrackCount, 0, "")
-	}
-	return nil
+	return db.CompleteScheduleExecution(d.DB, executionID, "success", result.TrackCount, 0, "")
 }
 
 // executeCollectionRefresh is the schedule-driven wrapper around
@@ -456,8 +672,8 @@ func executeCollectionRefresh(d Deps, s db.Schedule) error {
 		return fmt.Errorf("schedule %d has no linked collection", s.ID)
 	}
 	coll, err := db.GetCollectionByID(d.DB, s.CollectionID.Int64)
-	if err != nil || coll == nil {
-		return fmt.Errorf("collection not found for schedule %d", s.ID)
+	if err != nil || coll == nil || coll.UserID != s.UserID {
+		return db.ErrScheduleTargetNotFound
 	}
 	user, err := db.GetUserByID(d.DB, s.UserID)
 	if err != nil || user == nil {
@@ -467,26 +683,26 @@ func executeCollectionRefresh(d Deps, s db.Schedule) error {
 	// the user's single default (db.GetUserServer) - it may target any of a
 	// user's connected libraries, not just their default music one.
 	server, err := db.GetUserServerByID(d.DB, coll.ServerID)
-	if err != nil || server == nil {
-		return fmt.Errorf("server not found for collection %d", coll.ID)
+	if err != nil || server == nil || server.UserID != s.UserID || !server.IsOwner {
+		return fmt.Errorf("owned server not found for collection %d", coll.ID)
 	}
 
-	executionID, _ := db.CreateScheduleExecution(d.DB, s.ID, s.UserID, coll.Name)
-	added, removed, err := RefreshCollection(d.DB, buildClient(d, user, server), coll, server)
+	executionID, err := db.CreateScheduleExecution(d.DB, s.ID, s.UserID, coll.Name)
+	if err != nil {
+		return err
+	}
+	// run() already holds the runningTasks lock for this collection.
+	added, removed, err := refreshCollectionLocked(d.DB, buildClient(d, user, server), coll, server)
 	if err != nil {
 		if executionID != 0 {
 			_ = db.CompleteScheduleExecution(d.DB, executionID, "failed", 0, 0, err.Error())
 		}
 		return err
 	}
-	_ = db.UpdateScheduleLastRun(d.DB, s.ID)
-	if executionID != 0 {
-		_ = db.CompleteScheduleExecution(d.DB, executionID, "success", added, removed, "")
-	}
-	return nil
+	return db.CompleteScheduleExecution(d.DB, executionID, "success", added, removed, "")
 }
 
-// RefreshCollection evaluates a collection's definition (DESIGN.md §11.11),
+// RefreshCollection evaluates a collection's definition,
 // resolves or creates its Plex collection, and reconciles membership to
 // match. This is the shared core between the schedule-driven path above and
 // the Collections page's manual "Refresh Now" button, which has no
@@ -495,10 +711,32 @@ func executeCollectionRefresh(d Deps, s db.Schedule) error {
 // that bookkeeping entirely). Persists the collection's plex_collection_id/
 // updated_at itself either way. Returns (added, removed) item counts.
 func RefreshCollection(sqlDB *sql.DB, client *plex.Client, coll *db.Collection, server *db.UserServer) (added, removed int, err error) {
+	key := taskKey{sqlDB, "collection", coll.ID}
+	if _, running := runningTasks.LoadOrStore(key, struct{}{}); running {
+		return 0, 0, ErrScheduleRunning
+	}
+	defer runningTasks.Delete(key)
+	return refreshCollectionLocked(sqlDB, client, coll, server)
+}
+
+func refreshCollectionWithTargets(sqlDB *sql.DB, client *plex.Client, coll *db.Collection, server *db.UserServer, targetKeys []string) (added, removed int, err error) {
+	key := taskKey{sqlDB, "collection", coll.ID}
+	if _, running := runningTasks.LoadOrStore(key, struct{}{}); running {
+		return 0, 0, ErrScheduleRunning
+	}
+	defer runningTasks.Delete(key)
+	return refreshCollectionWithTargetsLocked(sqlDB, client, coll, server, targetKeys)
+}
+
+func refreshCollectionLocked(sqlDB *sql.DB, client *plex.Client, coll *db.Collection, server *db.UserServer) (added, removed int, err error) {
 	targetKeys, err := resolveCollectionTargets(sqlDB, client, coll)
 	if err != nil {
 		return 0, 0, err
 	}
+	return refreshCollectionWithTargetsLocked(sqlDB, client, coll, server, targetKeys)
+}
+
+func refreshCollectionWithTargetsLocked(sqlDB *sql.DB, client *plex.Client, coll *db.Collection, server *db.UserServer, targetKeys []string) (added, removed int, err error) {
 	if len(targetKeys) == 0 {
 		return 0, 0, fmt.Errorf("collection %d matched no items", coll.ID)
 	}
@@ -540,11 +778,11 @@ func RefreshCollection(sqlDB *sql.DB, client *plex.Client, coll *db.Collection, 
 	}
 
 	if plexCollectionID != coll.PlexCollectionID.String {
-		_ = db.UpdateCollectionPlexID(sqlDB, coll.ID, plexCollectionID)
+		err = db.UpdateCollectionPlexID(sqlDB, coll.ID, plexCollectionID)
 	} else {
-		_ = db.TouchCollection(sqlDB, coll.ID)
+		err = db.TouchCollection(sqlDB, coll.ID)
 	}
-	return added, removed, nil
+	return added, removed, err
 }
 
 // itemTypeForLibraryType maps a Plex library section type to the numeric
@@ -557,14 +795,13 @@ func itemTypeForLibraryType(libraryType string) int {
 		return 2
 	default:
 		// "artist" (music) - collections operate at track level in v1,
-		// matching this app's existing track-centric model (DESIGN.md §11.11).
+		// matching this app's existing track-centric model.
 		return 10
 	}
 }
 
-// resolveCollectionTargets evaluates a collection's definition (DESIGN.md
-// §11.11: a flat, AND-combined rule list for "smart", or a plain item list
-// for "manual") into the set of Plex ratingKeys it should currently
+// resolveCollectionTargets evaluates a collection's definition (a flat,
+// AND-combined rule list for "smart", or a plain item list for "manual") into the set of Plex ratingKeys it should currently
 // contain.
 func resolveCollectionTargets(sqlDB *sql.DB, client *plex.Client, coll *db.Collection) ([]string, error) {
 	if coll.BuilderType == "manual" {
@@ -616,7 +853,7 @@ func resolveCollectionTargets(sqlDB *sql.DB, client *plex.Client, coll *db.Colle
 }
 
 // resolveExternalListTargets pulls one provider's list/chart entries
-// (DESIGN.md §11.11 - tmdb/imdb/tvdb/letterboxd, see their packages under
+// (tmdb/imdb/tvdb/letterboxd, see their packages under
 // internal/services) and matches each to a Plex ratingKey via its external
 // Guid (Plex's own guid= filter only matches its internal plex://... guid,
 // confirmed live against a real server - not external agent ids - so the
@@ -625,12 +862,10 @@ func resolveCollectionTargets(sqlDB *sql.DB, client *plex.Client, coll *db.Colle
 // provider normalizes into medialist.Item, whose GuidKey is already the
 // exact string Plex's own Guid array would carry (e.g. "tmdb://11974"), so
 // matching is a single map lookup regardless of provider. Entries with no
-// match are persisted as "missing" (DESIGN.md §11.11's Missing Films/TV
-// Shows list) rather than silently dropped, mirroring missing_tracks.go's
+// match are persisted as "missing" (the Missing Films/TV Shows list) rather than silently dropped, mirroring missing_tracks.go's
 // unmatched-import-track convention but scoped to this collection instead
 // of a playlist. Movie/show level only - a partially-owned TV series is
-// not detected (would need per-episode season data, out of scope, see
-// DESIGN.md §11.11).
+// not detected (would need per-episode season data, out of scope).
 func resolveExternalListTargets(sqlDB *sql.DB, client *plex.Client, coll *db.Collection) ([]string, error) {
 	src := coll.ParsedExternalListSource()
 
@@ -748,6 +983,9 @@ func diffCollectionMembership(current []plex.Track, targetKeys []string, syncMod
 	}
 	targetSet := make(map[string]bool, len(targetKeys))
 	for _, key := range targetKeys {
+		if targetSet[key] {
+			continue
+		}
 		targetSet[key] = true
 		if !currentSet[key] {
 			toAdd = append(toAdd, key)
@@ -782,17 +1020,23 @@ func reconcileCollectionMembership(client *plex.Client, plexCollectionID string,
 			return 0, 0, err
 		}
 	}
+	removedCount := 0
 	for _, key := range toRemove {
 		if err := client.RemoveFromCollection(plexCollectionID, key); err != nil {
-			return len(toAdd), 0, err
+			// Report what actually succeeded before the failure, not 0 -
+			// removals already applied to the live Plex collection must
+			// not be lost from the schedule_executions record just
+			// because a later one in the same batch failed.
+			return len(toAdd), removedCount, err
 		}
+		removedCount++
 	}
-	return len(toAdd), len(toRemove), nil
+	return len(toAdd), removedCount, nil
 }
 
 // generateMixByType dispatches to the mixes.Service method for mixType,
-// using each mix's own documented defaults (ScheduleModal.tsx and this
-// server's quick-mix form don't expose per-mix settings for scheduling, only
+// using each mix's own documented defaults (the schedule and quick-mix
+// forms don't expose per-mix settings for scheduling, only
 // which mix and what to name it).
 func generateMixByType(svc *mixes.Service, mixType, serverURL, token, libraryID string) (mixes.MixResult, error) {
 	switch mixType {

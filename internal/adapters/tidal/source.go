@@ -4,22 +4,21 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
-
-	"github.com/chromedp/chromedp"
+	"time"
 
 	"github.com/drevilish/playlist-lab/internal/adapters"
 	"github.com/drevilish/playlist-lab/internal/services/browser"
 )
 
-// Source ports scrapeTidalWithBrowser (browser-scrapers.ts:609-702): Tidal's
-// web player playlist pages have no public unauthenticated read API, so
-// this follows the same chromedp browser-scrape pattern as apple.Source.
+// Source reads Tidal playlists. Tidal's web player playlist pages have no
+// public unauthenticated read API, so
+// this follows the same browser-scrape pattern as apple.Source.
 type Source struct{}
 
 func NewSource() *Source { return &Source{} }
 
 func (s *Source) Meta() adapters.ServiceMeta {
-	return adapters.ServiceMeta{ID: serviceName, Name: "Tidal", Icon: "tidal"}
+	return adapters.ServiceMeta{ID: "tidal", Name: "Tidal"}
 }
 
 var tidalPlaylistIDPattern = regexp.MustCompile(`playlist/([a-f0-9-]+)`)
@@ -32,8 +31,7 @@ type tidalScrapedPlaylist struct {
 	} `json:"tracks"`
 }
 
-// tidalScrapeJS is a direct port of the page.evaluate() callback body in
-// scrapeTidalWithBrowser.
+// tidalScrapeJS is evaluated against the rendered playlist page.
 const tidalScrapeJS = `(() => {
   const tracks = [];
   let playlistName = '';
@@ -79,10 +77,13 @@ const tidalScrapeJS = `(() => {
 
 func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID int64) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
 	var raw string
-	err := browser.Scrape(ctx, "Tidal Browser", browser.DefaultTimeout,
-		chromedp.Navigate(playlistURLOrID),
-		chromedp.WaitVisible(`body`, chromedp.ByQuery),
-		chromedp.Evaluate(tidalScrapeJS, &raw),
+	err := browser.Scrape(ctx, "Tidal Browser", browser.DefaultTimeout, playlistURLOrID, []string{"tidal.com", "tidalhifi.com"},
+		func(ctx context.Context, p *browser.Page) error {
+			if err := p.WaitSelector(ctx, `body`, 20*time.Second); err != nil {
+				return err
+			}
+			return p.Eval(ctx, tidalScrapeJS, &raw)
+		},
 	)
 	if err != nil {
 		return adapters.PlaylistInfo{}, nil, err

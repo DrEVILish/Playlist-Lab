@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 
 	"github.com/drevilish/playlist-lab/internal/adapters"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/db/dbtest"
 	"github.com/drevilish/playlist-lab/internal/services/importsvc"
 	"github.com/drevilish/playlist-lab/internal/services/plex"
 )
@@ -78,11 +78,7 @@ func TestDeezerImportRoundTrip(t *testing.T) {
 	plexSrv := httptest.NewServer(plexMux)
 	defer plexSrv.Close()
 
-	sqlDB, err := db.Open(filepath.Join(t.TempDir(), "test.db"))
-	if err != nil {
-		t.Fatalf("db.Open: %v", err)
-	}
-	defer sqlDB.Close()
+	sqlDB := dbtest.New(t)
 	user, err := db.CreateUser(sqlDB, "plex-1", "tester", "tok", "")
 	if err != nil {
 		t.Fatalf("CreateUser: %v", err)

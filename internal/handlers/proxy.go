@@ -1,22 +1,17 @@
-// Image proxying, ported from routes/proxy.ts's GET /api/proxy/image.
+// Image proxying: GET /api/proxy/image.
 //
-// The React app needed this because a browser can't attach an X-Plex-Token
-// header to an <img> request. Server-rendered templates could technically
-// sidestep it by baking the token into the URL, and this port originally did
-// exactly that - which put the user's Plex token in the page hundreds of
-// times per render (once per playlist thumb), and only worked for browsers
-// with their own network route to the Plex server. Remote users saw broken
-// cover art, and an HTTPS deployment pointing at an http:// Plex server saw
-// none at all, since browsers block that as mixed content. Relaying the
-// bytes fixes all three.
+// A browser can't attach an X-Plex-Token header to an <img> request.
+// Baking the token into the URL instead would put the user's Plex token in
+// the page hundreds of times per render (once per playlist thumb), and only
+// work for browsers with their own network route to the Plex server. Remote
+// users would see broken cover art, and an HTTPS deployment pointing at an
+// http:// Plex server none at all, since browsers block that as mixed
+// content. Relaying the bytes fixes all three.
 //
-// One deliberate difference from the Node original: that route accepted an
-// arbitrary ?url= and appended the caller's Plex token to whatever host it
-// named, so any logged-in user could have harvested their own token - or
-// pointed the server at an internal address and used it as an SSRF probe.
-// This takes only a server-relative path and pairs it with the server the
-// user already has selected, so there is no attacker-controlled host to
-// validate in the first place.
+// This takes only a server-relative path, never an arbitrary ?url=, and
+// pairs it with the server the user already has selected, so there is no
+// attacker-controlled host to validate - no way to harvest the Plex token
+// or use the server as an SSRF probe.
 package handlers
 
 import (
@@ -26,7 +21,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -56,7 +50,6 @@ var transparentPixel, _ = base64.StdEncoding.DecodeString(
 
 func (h *ProxyHandler) servePixel(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("Cache-Control", "no-store")
 	w.Write(transparentPixel)
 }
 
@@ -64,7 +57,7 @@ func (h *ProxyHandler) servePixel(w http.ResponseWriter) {
 // Plex-relative media path. Empty in, empty out, so callers can keep using
 // `{{if .CoverURL}}` to decide whether to emit the tag at all.
 func ImageProxyURL(path string) string {
-	if path == "" {
+	if !plex.IsImagePath(path) {
 		return ""
 	}
 	return "/proxy/image?path=" + url.QueryEscape(path)
@@ -73,47 +66,46 @@ func ImageProxyURL(path string) string {
 func (h *ProxyHandler) image(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	path := r.URL.Query().Get("path")
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 
-	// Only a path on the user's own Plex server. "//host" would otherwise be
-	// read as scheme-relative by the URL parser and point somewhere else
-	// entirely, so it is rejected alongside anything not rooted at "/".
-	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") {
-		http.Error(w, "path must be a server-relative Plex media path", http.StatusBadRequest)
+	if !plex.IsImagePath(path) {
+		http.Error(w, "path must identify Plex artwork", http.StatusBadRequest)
 		return
 	}
 
-	dbUser, err := db.GetUserByID(h.DB, user.ID)
-	if err != nil {
-		http.Error(w, "user not found", http.StatusNotFound)
-		return
-	}
 	userServer, err := db.GetUserMusicServer(h.DB, user.ID)
 	if err != nil || userServer == nil {
 		h.servePixel(w)
 		return
 	}
 
-	client := plex.NewClient(userServer.ServerURL, plex.ResolveToken(dbUser.PlexToken, userServer.AccessToken.String), h.PlexAuth.ClientID, "Playlist Lab")
-	body, contentType, err := client.FetchMedia(path)
+	client := plexClient(h.PlexAuth.ClientID, user, userServer)
+	body, _, err := client.FetchMedia(path)
 	if err != nil {
 		// Debug, not error: one of these fires per thumb on a page render, and
 		// at a louder level a library with missing composites would bury real
-		// errors in the log - the same reasoning proxy.ts records for its own
-		// per-request logging.
+		// errors in the log.
 		slog.Debug("image proxy: falling back to placeholder", "error", err, "userId", user.ID, "path", path)
 		h.servePixel(w)
 		return
 	}
 	defer body.Close()
 
-	if contentType == "" {
-		contentType = "image/jpeg"
+	var prefix [512]byte
+	n, err := io.ReadFull(body, prefix[:])
+	contentType := plex.RasterContentType(prefix[:n])
+	if contentType == "" || (err != nil && err != io.ErrUnexpectedEOF) {
+		h.servePixel(w)
+		return
 	}
 	w.Header().Set("Content-Type", contentType)
-	// Matches proxy.ts: thumbs are effectively immutable for a given path,
-	// and without this every navigation refetches every cover from Plex.
-	w.Header().Set("Cache-Control", "public, max-age=86400")
-	if _, err := io.Copy(w, body); err != nil {
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	if _, err := w.Write(prefix[:n]); err != nil {
+		return
+	}
+	if _, err := io.Copy(w, io.LimitReader(body, 10<<20)); err != nil {
 		slog.Debug("image proxy: copy failed", "error", err, "userId", user.ID)
 	}
 }

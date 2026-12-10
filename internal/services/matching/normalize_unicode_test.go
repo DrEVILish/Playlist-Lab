@@ -2,11 +2,9 @@ package matching
 
 import "testing"
 
-// Two unicode edge cases from matching-unicode.test.ts that
-// matching_test.go's existing normalize/kana coverage doesn't already
-// exercise (which only covers "non-Latin scripts survive" and kana
-// romanization) - kept in their own file rather than folded into the
-// existing suite, per the task brief not to restructure it.
+// Two unicode edge cases that matching_test.go's normalize/kana coverage
+// doesn't already exercise (which only covers "non-Latin scripts survive"
+// and kana romanization).
 
 // ß has no case-fold decomposition (it lowercases to itself and NFD leaves
 // it alone), so before the explicit "ß"->"ss" replace it was stripped

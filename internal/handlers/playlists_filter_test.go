@@ -2,13 +2,8 @@ package handlers
 
 import "testing"
 
-// TestCleanPlaylistName covers cleanPlaylistName, which ports routes/
-// playlists.ts's inline "clean up duplicate prefixes" cleanup
-// (parts[0] === parts[1].split(' ')[0]) - not playlist-utilities.test.ts
-// (that TS file covers the sort/dedupe routes, which have no Go equivalent
-// yet; see the port report). This was untested on both sides, so the cases
-// below are derived directly from the ported one-liner rather than from an
-// existing test: the prefix must equal the remainder's first *word*, not
+// TestCleanPlaylistName covers cleanPlaylistName's "clean up duplicate
+// prefixes" rule: the prefix must equal the remainder's first *word*, not
 // just be a prefix of it, so e.g. "All out - All out 60s" does NOT clean up
 // (the whole "All out" is not equal to the single word "All").
 func TestCleanPlaylistName(t *testing.T) {

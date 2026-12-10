@@ -35,7 +35,7 @@ func TestAdd_CapsAt50PerUser_DroppingOldest(t *testing.T) {
 }
 
 func TestUpdate_OmittedFieldKeepsLastKnownValue(t *testing.T) {
-	// Pins job-notifications.test.ts: a progress patch that omits a field
+	// A progress patch that omits a field
 	// (e.g. a scraping-phase event with no total to derive a percentage
 	// from) must never blow away a previously reported value.
 	s := NewStore()
@@ -130,4 +130,42 @@ func TestConcurrentAddUpdate_NoRace(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+}
+
+func TestSubscribeUserIsolatedAndProgressCopied(t *testing.T) {
+	s := NewStore()
+	chB, unsubB := s.SubscribeUser(2)
+	defer unsubB()
+
+	// Flood user 1; user 2's channel must remain untouched.
+	for i := 0; i < 30; i++ {
+		s.Add(1, TypeImport, "u1", "", StatusInProgress, ptr(i))
+	}
+	select {
+	case <-chB:
+		t.Fatal("user 2 received notification intended for user 1")
+	default:
+	}
+
+	// Mutating the caller's progress pointer after Add/Update must not affect stored state.
+	p := 25
+	n := s.Add(2, TypeImport, "u2", "", StatusInProgress, &p)
+	p = 99
+	got := s.List(2)[0]
+	if got.Progress == nil || *got.Progress != 25 {
+		t.Fatalf("expected stored progress 25, got %v", got.Progress)
+	}
+	select {
+	case <-chB:
+	default:
+		t.Fatal("user 2 did not receive its own notification")
+	}
+
+	p2 := 50
+	s.Update(2, n.ID, Patch{Progress: &p2})
+	p2 = 88
+	got = s.List(2)[0]
+	if got.Progress == nil || *got.Progress != 50 {
+		t.Fatalf("expected updated progress 50, got %v", got.Progress)
+	}
 }

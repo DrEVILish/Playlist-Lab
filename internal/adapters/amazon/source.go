@@ -4,24 +4,22 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
-
-	"github.com/chromedp/chromedp"
+	"time"
 
 	"github.com/drevilish/playlist-lab/internal/adapters"
 	"github.com/drevilish/playlist-lab/internal/services/browser"
 )
 
-// Source ports scrapeAmazonMusicWithBrowser (browser-scrapers.ts:707-775):
-// Amazon Music has no public read API either (mirroring the CreatePlaylist
-// stub above being write-only-impossible), so reading a public playlist
-// page requires a real rendered DOM, following the same chromedp pattern
+// Source reads a public Amazon Music playlist page. Amazon Music has no
+// public read API, so reading a public playlist page requires a real
+// rendered DOM, following the same browser-scrape pattern
 // as apple.Source/tidal.Source.
 type Source struct{}
 
 func NewSource() *Source { return &Source{} }
 
 func (s *Source) Meta() adapters.ServiceMeta {
-	return adapters.ServiceMeta{ID: "amazon", Name: "Amazon Music", Icon: "amazon"}
+	return adapters.ServiceMeta{ID: "amazon", Name: "Amazon Music"}
 }
 
 var amazonPlaylistIDPattern = regexp.MustCompile(`playlists/([A-Z0-9]+)`)
@@ -34,8 +32,8 @@ type amazonScrapedPlaylist struct {
 	} `json:"tracks"`
 }
 
-// amazonScrapeJS is a direct port of the page.evaluate() callback body in
-// scrapeAmazonMusicWithBrowser.
+// amazonScrapeJS runs in the rendered page and returns the playlist name
+// and tracks.
 const amazonScrapeJS = `(() => {
   const tracks = [];
   let playlistName = (document.querySelector('h1, [data-testid="playlistHeaderTitle"], .playlistHeaderTitle') || {}).textContent;
@@ -59,10 +57,13 @@ const amazonScrapeJS = `(() => {
 
 func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID int64) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
 	var raw string
-	err := browser.Scrape(ctx, "Amazon Music Browser", browser.DefaultTimeout,
-		chromedp.Navigate(playlistURLOrID),
-		chromedp.WaitVisible(`body`, chromedp.ByQuery),
-		chromedp.Evaluate(amazonScrapeJS, &raw),
+	err := browser.Scrape(ctx, "Amazon Music Browser", browser.DefaultTimeout, playlistURLOrID, []string{"amazon.com", "amazon.co.uk", "amazon.de", "amazon.fr", "amazon.ca", "amazon.com.au", "media-amazon.com", "ssl-images-amazon.com"},
+		func(ctx context.Context, p *browser.Page) error {
+			if err := p.WaitSelector(ctx, `body`, 20*time.Second); err != nil {
+				return err
+			}
+			return p.Eval(ctx, amazonScrapeJS, &raw)
+		},
 	)
 	if err != nil {
 		return adapters.PlaylistInfo{}, nil, err

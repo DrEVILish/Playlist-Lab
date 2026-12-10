@@ -1,12 +1,7 @@
-// Package handlers: admin.go ports the user-management + stats slice of
-// routes/admin.ts to HTMX, plus the Deemix ARL and Lidarr URL/API-key admin
-// config (both stored via internal/db/admin_config.go, same as Node's
-// configService did). The log viewer/level control, background-job status,
-// and the all-users schedule list are still TS-only - each is its own
-// separate service integration with its own admin UI surface; they're a
-// natural follow-up pass each, wired through the existing
-// deemixService/lidarrService/scheduler already constructed in
-// cmd/server/main.go.
+// Package handlers: admin.go is the admin user-management + stats panels,
+// plus the Deemix ARL and Lidarr URL/API-key admin config (both stored via
+// internal/db/admin_config.go). The log viewer and the all-users schedule
+// list live in admin_logs.go and admin_schedules.go.
 //
 // There is no standalone /admin page - its tabs live inline on /settings
 // (settings.go/settings.html), shown only to admins, so "settings" isn't
@@ -23,6 +18,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -35,6 +31,7 @@ import (
 	lidarrsvc "github.com/drevilish/playlist-lab/internal/services/lidarr"
 	"github.com/drevilish/playlist-lab/internal/services/matching"
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
+	"github.com/drevilish/playlist-lab/internal/services/plex"
 	"github.com/drevilish/playlist-lab/internal/services/tmdb"
 	"github.com/drevilish/playlist-lab/internal/services/trakt"
 )
@@ -68,6 +65,7 @@ type AdminHandler struct {
 	Deemix        *deemixsvc.Service
 	Lidarr        *lidarrsvc.Service
 	YouTube       *youtubetarget.Target
+	deemixArlMu   sync.Mutex
 }
 
 func RegisterAdmin(r chi.Router, mw *auth.Middleware, h *AdminHandler) {
@@ -80,9 +78,10 @@ func RegisterAdmin(r chi.Router, mw *auth.Middleware, h *AdminHandler) {
 		r.Get("/admin/deemix", h.deemixPanel)
 		r.Get("/admin/lidarr", h.lidarrPanel)
 		r.Get("/admin/youtube", h.youtubePanel)
-		r.Get("/admin/tmdb", h.tmdbPanel)
-		r.Get("/admin/tvdb", h.tvdbPanel)
-		r.Get("/admin/trakt", h.traktPanel)
+		for _, p := range keyPanels {
+			r.Get("/admin/"+p.Slug, func(w http.ResponseWriter, r *http.Request) { h.renderKeyPanel(w, p, "", "") })
+			r.Post("/admin/"+p.Slug+"/config", func(w http.ResponseWriter, r *http.Request) { h.saveKeyConfig(w, r, p) })
+		}
 		r.Post("/admin/users/{userID}/enable", h.enableUser)
 		r.Post("/admin/users/{userID}/disable", h.disableUser)
 		r.Post("/admin/users/{userID}/promote", h.promoteUser)
@@ -95,9 +94,6 @@ func RegisterAdmin(r chi.Router, mw *auth.Middleware, h *AdminHandler) {
 		r.Post("/admin/deemix/settings", h.saveDeemixSettings)
 		r.Post("/admin/lidarr/config", h.saveLidarrConfig)
 		r.Post("/admin/youtube/config", h.saveYouTubeConfig)
-		r.Post("/admin/tmdb/config", h.saveTMDbConfig)
-		r.Post("/admin/tvdb/config", h.saveTVDbConfig)
-		r.Post("/admin/trakt/config", h.saveTraktConfig)
 	})
 }
 
@@ -106,7 +102,7 @@ func RegisterAdmin(r chi.Router, mw *auth.Middleware, h *AdminHandler) {
 // rather than with the page.
 //
 // Each stat tile also gets a small inline-SVG sparkline, plus one larger
-// trend chart lower on the panel (DESIGN.md §11.5, §8.10). Both are built
+// trend chart lower on the panel. Both are built
 // from daily buckets of timestamp columns this app already writes for its
 // own reasons (internal/db/admin_stats.go) - no new metrics tracking was
 // added just to feed a chart.
@@ -151,15 +147,13 @@ func (h *AdminHandler) statsPanel(w http.ResponseWriter, r *http.Request) {
 }
 
 // Sparklines and the one larger trend chart on the Statistics tab are plain
-// inline SVG, not a charting library. DESIGN.md §8.10 specifies TanStack
-// Charts, but this app is server-rendered Go templates + htmx with no JS
-// framework or bundler - TanStack Charts ships only framework adapters
-// (React/Solid/Vue), so adopting it here would mean introducing a full JS
-// framework + build step for one page. A sparkline is a handful of points
-// on an SVG <polyline>, so that's what this renders instead, styled to the
-// same tokens TanStack Charts would have used (--accent-teal/--error series,
-// --border gridlines, --font-mono labels). Revisit as its own scoped effort
-// - see docs/DESIGN.md §17.
+// inline SVG, not a charting library: this app is server-rendered Go
+// templates + htmx with no JS framework or bundler, and charting libraries
+// like TanStack Charts ship only framework adapters (React/Solid/Vue), so
+// adopting one would mean a full JS framework + build step for one page. A
+// sparkline is a handful of points on an SVG <polyline>, styled with the
+// theme tokens (--accent-teal/--error series, --border gridlines,
+// --font-mono labels).
 const (
 	sparklineWidth  = 100
 	sparklineHeight = 28
@@ -183,15 +177,22 @@ func sparklinePoints(series []db.DayCount) string {
 // polylinePoints scales a series of non-negative counts into "x,y x,y ..."
 // SVG polyline points within width x height, oldest point at x=0.
 func polylinePoints(counts []int, width, height float64) string {
+	maxVal := 1
+	for _, c := range counts {
+		if c > maxVal {
+			maxVal = c
+		}
+	}
+	return polylinePointsScaled(counts, maxVal, width, height)
+}
+
+func polylinePointsScaled(counts []int, maxVal int, width, height float64) string {
 	n := len(counts)
 	if n == 0 {
 		return ""
 	}
-	max := 1
-	for _, c := range counts {
-		if c > max {
-			max = c
-		}
+	if maxVal < 1 {
+		maxVal = 1
 	}
 	pts := make([]string, n)
 	for i, c := range counts {
@@ -199,7 +200,7 @@ func polylinePoints(counts []int, width, height float64) string {
 		if n > 1 {
 			x = float64(i) / float64(n-1) * width
 		}
-		y := height - (float64(c)/float64(max))*height
+		y := height - (float64(c)/float64(maxVal))*height
 		pts[i] = fmt.Sprintf("%.1f,%.1f", x, y)
 	}
 	return strings.Join(pts, " ")
@@ -227,8 +228,7 @@ type trendDayLabel struct {
 // buildScheduleTrendChart renders schedule_executions' daily succeeded/
 // failed counts as the two series of the dashboard's sync-activity chart -
 // the most directly useful single trend for an admin here, and the closest
-// existing proxy for the "active syncs"/"error count" example metrics in
-// DESIGN.md §11.5.
+// existing proxy for "active syncs"/"error count" metrics.
 func buildScheduleTrendChart(trend []db.ScheduleExecutionTrend) trendChartData {
 	n := len(trend)
 	succeeded := make([]int, n)
@@ -246,8 +246,8 @@ func buildScheduleTrendChart(trend []db.ScheduleExecutionTrend) trendChartData {
 	}
 
 	data := trendChartData{
-		SucceededPoints: polylinePoints(succeeded, trendChartWidth, trendPlotHeight),
-		FailedPoints:    polylinePoints(failed, trendChartWidth, trendPlotHeight),
+		SucceededPoints: polylinePointsScaled(succeeded, max, trendChartWidth, trendPlotHeight),
+		FailedPoints:    polylinePointsScaled(failed, max, trendChartWidth, trendPlotHeight),
 		Max:             max,
 		HalfY:           trendPlotHeight / 2,
 		LabelY:          trendPlotHeight + 18,
@@ -302,8 +302,8 @@ func (h *AdminHandler) usersPanel(w http.ResponseWriter, r *http.Request) {
 // so the list is always freshly queried rather than patched in place, and
 // only that one panel swaps rather than the whole settings page.
 //
-// The Users tab is cards with filters (DESIGN.md §11.5's one deliberate
-// table->card exception, since a user record carries more per-item context
+// The Users tab is cards with filters (a deliberate table->card
+// exception, since a user record carries more per-item context
 // than a row wants): status (enabled/disabled), role (admin/member) and a
 // username search, all read from the request's query/form values so both
 // the toolbar's hx-get and a plain page load can drive them. A row action
@@ -383,127 +383,78 @@ func (h *AdminHandler) renderLidarrPanel(w http.ResponseWriter, r *http.Request,
 	})
 }
 
-// tmdbPanel/saveTMDbConfig and tvdbPanel/saveTVDbConfig manage the single
-// API key each of Collections' TMDb/TVDb external-list builder providers
-// needs (DESIGN.md §11.11) - unlike Lidarr/YouTube, there's no long-lived
-// service object to update in place, since scheduler.go's
-// resolveExternalListTargets just reads admin_config fresh on every
-// refresh (a client is cheap to construct per-call, no persistent
-// connection to manage). IMDb and Letterboxd need no key at all (scraping
-// only), so they have no admin panel here.
-func (h *AdminHandler) tmdbPanel(w http.ResponseWriter, r *http.Request) {
-	h.renderTMDbPanel(w, r, "")
+// keyPanel is one of Collections' external-list builder providers that needs
+// a single admin-entered key - unlike Lidarr/YouTube,
+// there's no long-lived service object to update in place, since
+// scheduler.go's resolveExternalListTargets just reads admin_config fresh on
+// every refresh. IMDb and Letterboxd need no key at all (scraping only), so
+// they have no admin panel here.
+type keyPanel struct {
+	Slug, Name, ConfigKey string
+	Label, Term, Hint     string // field label, noun used in messages, empty-field placeholder
+	// Validate, when set, tests a saved key against the provider's own API
+	// so an admin finds out right away if it's stale/mistyped instead of
+	// only when a scheduled collection refresh silently fails. TVDb has none.
+	Validate func(key string) error
 }
 
-func (h *AdminHandler) renderTMDbPanel(w http.ResponseWriter, r *http.Request, errMsg string) {
-	h.renderTMDbPanelWithNotice(w, r, errMsg, "")
+var keyPanels = []keyPanel{
+	{"tmdb", "TMDb", configKeyTMDbAPIKey, "API Key", "API key", "Settings > API in your TMDb account",
+		func(k string) error { return tmdb.NewClient(k).ValidateKey() }},
+	{"tvdb", "TVDb", configKeyTVDbAPIKey, "API Key", "API key", "thetvdb.com/api-information", nil},
+	{"trakt", "Trakt", configKeyTraktAPIKey, "Client ID", "Client ID", "trakt.tv/oauth/applications",
+		func(k string) error { return trakt.NewClient(k).ValidateKey() }},
 }
 
-func (h *AdminHandler) renderTMDbPanelWithNotice(w http.ResponseWriter, r *http.Request, errMsg, notice string) {
-	apiKey, _, _ := db.GetAdminConfig(h.DB, configKeyTMDbAPIKey)
-	h.Tmpl.RenderPartial(w, "partials/admin_tmdb_panel.html", map[string]any{
+func (h *AdminHandler) renderKeyPanel(w http.ResponseWriter, p keyPanel, errMsg, notice string) {
+	apiKey, _, _ := db.GetAdminConfig(h.DB, p.ConfigKey)
+	h.Tmpl.RenderPartial(w, "partials/admin_key_panel.html", map[string]any{
+		"Panel":  p,
 		"Error":  errMsg,
 		"Notice": notice,
 		"APIKey": apiKey,
 	})
 }
 
-// saveTMDbConfig persists the key and immediately tests it against TMDb's
-// own auth-check endpoint (tmdb.Client.ValidateKey), so an admin finds out
-// right away if a key is stale/mistyped instead of only discovering it
-// later when a scheduled collection refresh silently fails.
-func (h *AdminHandler) saveTMDbConfig(w http.ResponseWriter, r *http.Request) {
+// submittedSecret reads a secret field. Secrets are never sent back to the
+// browser (masked, no reveal), so a blank field means
+// "keep the saved one"; the panel's Remove button (clear=1) clears it.
+func submittedSecret(r *http.Request, field, saved string) string {
+	if v := strings.TrimSpace(r.FormValue(field)); v != "" || r.FormValue("clear") == "1" {
+		return v
+	}
+	return saved
+}
+
+func (h *AdminHandler) saveKeyConfig(w http.ResponseWriter, r *http.Request, p keyPanel) {
 	admin := auth.CurrentUser(r)
 	_ = r.ParseForm()
-	apiKey := strings.TrimSpace(r.FormValue("apiKey"))
-	if err := db.SetAdminConfig(h.DB, configKeyTMDbAPIKey, apiKey); err != nil {
-		slog.Error("failed to save TMDb config", "error", err, "adminId", admin.ID)
-		h.Notifications.Add(admin.ID, notifications.TypeAction, "Save TMDb API key", err.Error(), notifications.StatusError, nil)
-		h.renderTMDbPanel(w, r, err.Error())
+	title := "Save " + p.Name + " " + p.Term
+	saved, _, _ := db.GetAdminConfig(h.DB, p.ConfigKey)
+	apiKey := submittedSecret(r, "apiKey", saved)
+	if err := db.SetAdminConfig(h.DB, p.ConfigKey, apiKey); err != nil {
+		slog.Error("failed to save "+p.Name+" config", "error", err, "adminId", admin.ID)
+		h.Notifications.Add(admin.ID, notifications.TypeAction, title, err.Error(), notifications.StatusError, nil)
+		h.renderKeyPanel(w, p, err.Error(), "")
+		return
+	}
+	if p.Validate == nil {
+		h.Notifications.Add(admin.ID, notifications.TypeAction, title, "Saved", notifications.StatusSuccess, nil)
+		h.renderKeyPanel(w, p, "", "")
 		return
 	}
 	if apiKey == "" {
-		h.Notifications.Add(admin.ID, notifications.TypeAction, "Save TMDb API key", "Cleared", notifications.StatusSuccess, nil)
-		h.renderTMDbPanelWithNotice(w, r, "", "API key cleared.")
+		h.Notifications.Add(admin.ID, notifications.TypeAction, title, "Cleared", notifications.StatusSuccess, nil)
+		h.renderKeyPanel(w, p, "", p.Term+" cleared.")
 		return
 	}
-	if err := tmdb.NewClient(apiKey).ValidateKey(); err != nil {
-		h.Notifications.Add(admin.ID, notifications.TypeAction, "Save TMDb API key", "Saved, but key failed validation: "+err.Error(), notifications.StatusError, nil)
-		h.renderTMDbPanelWithNotice(w, r, "Saved, but this key doesn't look valid: "+err.Error(), "")
+	if err := p.Validate(apiKey); err != nil {
+		h.Notifications.Add(admin.ID, notifications.TypeAction, title, "Saved, but failed validation: "+err.Error(), notifications.StatusError, nil)
+		h.renderKeyPanel(w, p, "Saved, but this "+p.Term+" doesn't look valid: "+err.Error(), "")
 		return
 	}
-	h.Notifications.Add(admin.ID, notifications.TypeAction, "Save TMDb API key", "Saved and validated", notifications.StatusSuccess, nil)
-	h.renderTMDbPanelWithNotice(w, r, "", "API key saved and validated - it's working.")
-}
-
-func (h *AdminHandler) tvdbPanel(w http.ResponseWriter, r *http.Request) {
-	h.renderTVDbPanel(w, r, "")
-}
-
-func (h *AdminHandler) renderTVDbPanel(w http.ResponseWriter, r *http.Request, errMsg string) {
-	apiKey, _, _ := db.GetAdminConfig(h.DB, configKeyTVDbAPIKey)
-	h.Tmpl.RenderPartial(w, "partials/admin_tvdb_panel.html", map[string]any{
-		"Error":  errMsg,
-		"APIKey": apiKey,
-	})
-}
-
-func (h *AdminHandler) saveTVDbConfig(w http.ResponseWriter, r *http.Request) {
-	admin := auth.CurrentUser(r)
-	_ = r.ParseForm()
-	apiKey := strings.TrimSpace(r.FormValue("apiKey"))
-	if err := db.SetAdminConfig(h.DB, configKeyTVDbAPIKey, apiKey); err != nil {
-		slog.Error("failed to save TVDb config", "error", err, "adminId", admin.ID)
-		h.Notifications.Add(admin.ID, notifications.TypeAction, "Save TVDb API key", err.Error(), notifications.StatusError, nil)
-		h.renderTVDbPanel(w, r, err.Error())
-		return
-	}
-	h.Notifications.Add(admin.ID, notifications.TypeAction, "Save TVDb API key", "Saved", notifications.StatusSuccess, nil)
-	h.renderTVDbPanel(w, r, "")
-}
-
-func (h *AdminHandler) traktPanel(w http.ResponseWriter, r *http.Request) {
-	h.renderTraktPanel(w, r, "")
-}
-
-func (h *AdminHandler) renderTraktPanel(w http.ResponseWriter, r *http.Request, errMsg string) {
-	h.renderTraktPanelWithNotice(w, r, errMsg, "")
-}
-
-func (h *AdminHandler) renderTraktPanelWithNotice(w http.ResponseWriter, r *http.Request, errMsg, notice string) {
-	apiKey, _, _ := db.GetAdminConfig(h.DB, configKeyTraktAPIKey)
-	h.Tmpl.RenderPartial(w, "partials/admin_trakt_panel.html", map[string]any{
-		"Error":  errMsg,
-		"Notice": notice,
-		"APIKey": apiKey,
-	})
-}
-
-// saveTraktConfig mirrors saveTMDbConfig: persist, then immediately test the
-// Client ID against Trakt's own API (trakt.Client.ValidateKey) so a bad/
-// mistyped id is caught at save time.
-func (h *AdminHandler) saveTraktConfig(w http.ResponseWriter, r *http.Request) {
-	admin := auth.CurrentUser(r)
-	_ = r.ParseForm()
-	apiKey := strings.TrimSpace(r.FormValue("apiKey"))
-	if err := db.SetAdminConfig(h.DB, configKeyTraktAPIKey, apiKey); err != nil {
-		slog.Error("failed to save Trakt config", "error", err, "adminId", admin.ID)
-		h.Notifications.Add(admin.ID, notifications.TypeAction, "Save Trakt Client ID", err.Error(), notifications.StatusError, nil)
-		h.renderTraktPanel(w, r, err.Error())
-		return
-	}
-	if apiKey == "" {
-		h.Notifications.Add(admin.ID, notifications.TypeAction, "Save Trakt Client ID", "Cleared", notifications.StatusSuccess, nil)
-		h.renderTraktPanelWithNotice(w, r, "", "Client ID cleared.")
-		return
-	}
-	if err := trakt.NewClient(apiKey).ValidateKey(); err != nil {
-		h.Notifications.Add(admin.ID, notifications.TypeAction, "Save Trakt Client ID", "Saved, but failed validation: "+err.Error(), notifications.StatusError, nil)
-		h.renderTraktPanelWithNotice(w, r, "Saved, but this Client ID doesn't look valid: "+err.Error(), "")
-		return
-	}
-	h.Notifications.Add(admin.ID, notifications.TypeAction, "Save Trakt Client ID", "Saved and validated", notifications.StatusSuccess, nil)
-	h.renderTraktPanelWithNotice(w, r, "", "Client ID saved and validated - it's working.")
+	h.Notifications.Add(admin.ID, notifications.TypeAction, title, "Saved and validated", notifications.StatusSuccess, nil)
+	h.renderKeyPanel(w, p, "", p.Term+" saved and validated - it's working.")
 }
 
 func (h *AdminHandler) youtubePanel(w http.ResponseWriter, r *http.Request) {
@@ -549,113 +500,54 @@ func (h *AdminHandler) notifyUserAction(adminID int64, title, username string, e
 	h.Notifications.Add(adminID, notifications.TypeAction, title, detail, status, nil)
 }
 
-func (h *AdminHandler) enableUser(w http.ResponseWriter, r *http.Request) {
+// userAction runs one user-management action on the {userID} route param and
+// re-renders the users panel. selfMsg, when set, blocks the admin from
+// applying it to their own account.
+func (h *AdminHandler) userAction(w http.ResponseWriter, r *http.Request, title, selfMsg string, act func(*sql.DB, int64) error) {
 	admin := auth.CurrentUser(r)
 	userID, err := userIDParam(r)
 	if err != nil {
 		h.renderUsersPanel(w, r, "Invalid user ID")
 		return
 	}
+	if selfMsg != "" && admin != nil && admin.ID == userID {
+		h.renderUsersPanel(w, r, selfMsg)
+		return
+	}
 	username := h.targetUsername(userID)
-	if err := db.EnableUser(h.DB, userID); err != nil {
-		h.notifyUserAction(admin.ID, "Enable user", username, err)
+	err = act(h.DB, userID)
+	h.notifyUserAction(admin.ID, title, username, err)
+	if err != nil {
 		h.renderUsersPanel(w, r, err.Error())
 		return
 	}
-	// Auto-assign the admin's own server config if the user doesn't have one
-	// yet, same as login-time auto-approval (auth.go's reverifyMembership) -
-	// ports admin.ts's enable route so a manually-enabled user doesn't have
-	// to run the server/library picker themselves.
-	if admin != nil {
-		if servers, _ := db.GetUserServers(h.DB, userID); len(servers) == 0 {
-			_ = db.CopyServerConfig(h.DB, admin.ID, userID)
-		}
-	}
-	h.notifyUserAction(admin.ID, "Enable user", username, nil)
 	h.renderUsersPanel(w, r, "")
+}
+
+// enableUser does not copy a NULL-token server row: shared Plex friends need
+// their own server access_token (resolved during login / /setup), otherwise
+// PMS rejects their account token with 401 and loops back to /login.
+func (h *AdminHandler) enableUser(w http.ResponseWriter, r *http.Request) {
+	h.userAction(w, r, "Enable user", "", db.EnableUser)
 }
 
 func (h *AdminHandler) disableUser(w http.ResponseWriter, r *http.Request) {
-	admin := auth.CurrentUser(r)
-	userID, err := userIDParam(r)
-	if err != nil {
-		h.renderUsersPanel(w, r, "Invalid user ID")
-		return
-	}
-	if admin != nil && admin.ID == userID {
-		h.renderUsersPanel(w, r, "Cannot disable your own account")
-		return
-	}
-	username := h.targetUsername(userID)
-	if err := db.DisableUser(h.DB, userID); err != nil {
-		h.notifyUserAction(admin.ID, "Disable user", username, err)
-		h.renderUsersPanel(w, r, err.Error())
-		return
-	}
-	h.notifyUserAction(admin.ID, "Disable user", username, nil)
-	h.renderUsersPanel(w, r, "")
+	h.userAction(w, r, "Disable user", "Cannot disable your own account", db.DisableUser)
 }
 
 func (h *AdminHandler) promoteUser(w http.ResponseWriter, r *http.Request) {
-	admin := auth.CurrentUser(r)
-	userID, err := userIDParam(r)
-	if err != nil {
-		h.renderUsersPanel(w, r, "Invalid user ID")
-		return
-	}
-	username := h.targetUsername(userID)
-	if err := db.AddAdmin(h.DB, userID); err != nil {
-		h.notifyUserAction(admin.ID, "Promote to admin", username, err)
-		h.renderUsersPanel(w, r, err.Error())
-		return
-	}
-	h.notifyUserAction(admin.ID, "Promote to admin", username, nil)
-	h.renderUsersPanel(w, r, "")
+	h.userAction(w, r, "Promote to admin", "", db.AddAdmin)
 }
 
 func (h *AdminHandler) demoteUser(w http.ResponseWriter, r *http.Request) {
-	admin := auth.CurrentUser(r)
-	userID, err := userIDParam(r)
-	if err != nil {
-		h.renderUsersPanel(w, r, "Invalid user ID")
-		return
-	}
-	if admin != nil && admin.ID == userID {
-		h.renderUsersPanel(w, r, "Cannot revoke your own admin access")
-		return
-	}
-	username := h.targetUsername(userID)
-	if err := db.RemoveAdmin(h.DB, userID); err != nil {
-		h.notifyUserAction(admin.ID, "Revoke admin", username, err)
-		h.renderUsersPanel(w, r, err.Error())
-		return
-	}
-	h.notifyUserAction(admin.ID, "Revoke admin", username, nil)
-	h.renderUsersPanel(w, r, "")
+	h.userAction(w, r, "Revoke admin", "Cannot revoke your own admin access", db.RemoveAdmin)
 }
 
 func (h *AdminHandler) deleteUser(w http.ResponseWriter, r *http.Request) {
-	admin := auth.CurrentUser(r)
-	userID, err := userIDParam(r)
-	if err != nil {
-		h.renderUsersPanel(w, r, "Invalid user ID")
-		return
-	}
-	if admin != nil && admin.ID == userID {
-		h.renderUsersPanel(w, r, "Cannot delete your own account")
-		return
-	}
-	username := h.targetUsername(userID)
-	if err := db.DeleteUser(h.DB, userID); err != nil {
-		h.notifyUserAction(admin.ID, "Delete user", username, err)
-		h.renderUsersPanel(w, r, err.Error())
-		return
-	}
-	h.notifyUserAction(admin.ID, "Delete user", username, nil)
-	h.renderUsersPanel(w, r, "")
+	h.userAction(w, r, "Delete user", "Cannot delete your own account", db.DeleteUser)
 }
 
-// queueDeemixForStat ports admin.ts's queueDeemixForStat: search deemix for
+// queueDeemixForStat searches deemix for
 // one aggregated "most common missing track" row and queue everything that
 // clears the match gate. "Various Artists" is a compilation placeholder,
 // not a real performer, so those rows are searched by title alone and the
@@ -675,6 +567,17 @@ func (h *AdminHandler) queueDeemixForStat(adminID int64, title, artist string) i
 	if err != nil || len(matches) == 0 {
 		return 0
 	}
+	// No single missing_tracks row to resolve, but the admin's library still
+	// needs a scan for the new files to show up in Plex.
+	var scan *matching.ReconcileTarget
+	if admin, _ := db.GetUserByID(h.DB, adminID); admin != nil {
+		if server, _ := db.GetUserMusicServer(h.DB, adminID); server != nil {
+			scan = &matching.ReconcileTarget{
+				ServerURL: server.ServerURL, PlexToken: plex.ResolveToken(admin.PlexToken, server.AccessToken.String),
+				LibraryID: server.LibraryID.String, ServerClientID: server.ServerClientID,
+			}
+		}
+	}
 	queued := 0
 	for _, m := range matches {
 		downloadURL := h.Deemix.ResolveDownloadURL(m.Match)
@@ -690,6 +593,7 @@ func (h *AdminHandler) queueDeemixForStat(adminID int64, title, artist string) i
 		detail += fmt.Sprintf(" · %d%% match", int(m.Score+0.5))
 		h.Deemix.StartDownload(deemixsvc.DownloadRequest{
 			UserID: adminID, Title: title, Detail: detail, UUID: q.UUID, AlreadyQueued: q.AlreadyQueued,
+			Reconcile: scan,
 		})
 		queued++
 	}
@@ -701,7 +605,7 @@ func (h *AdminHandler) matchingSettings(userID int64) matching.Settings {
 	return matching.SettingsFromJSON(raw)
 }
 
-// deemixDownload ports POST /api/admin/missing/deemix-download: search
+// deemixDownload searches
 // deemix for one aggregated missing-track row (identified by title/artist,
 // not a per-user missing_track id, since this stat is aggregated across
 // every user) and queue it for download.
@@ -728,10 +632,10 @@ func (h *AdminHandler) deemixDownload(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 
-	h.Tmpl.RenderPartial(w, "partials/notifications.html", map[string]any{"Notifications": h.Notifications.List(admin.ID)})
+	renderNotifications(w, h.Tmpl, h.Notifications, admin.ID, http.StatusOK)
 }
 
-// deemixAll ports POST /api/admin/missing/deemix-all: queues a whole list
+// deemixAll queues a whole list
 // of "most common missing track" rows as one job, so the notification bell
 // stays "in progress" until every search really is done instead of one
 // misleadingly-instant "queued N" toast.
@@ -764,30 +668,56 @@ func (h *AdminHandler) deemixAll(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 
-	h.Tmpl.RenderPartial(w, "partials/notifications.html", map[string]any{"Notifications": h.Notifications.List(admin.ID)})
+	renderNotifications(w, h.Tmpl, h.Notifications, admin.ID, http.StatusOK)
 }
 
-// saveDeemixArl ports PUT /api/admin/deemix-arl: persists the Deezer ARL
-// deemix-server logs in with, drops the cached session so the next download
-// uses it, and - same as the original - tests it immediately so a mistyped
-// or already-expired ARL is caught here instead of by the next user who
-// clicks Deemix.
 func (h *AdminHandler) saveDeemixArl(w http.ResponseWriter, r *http.Request) {
 	admin := auth.CurrentUser(r)
-	_ = r.ParseForm()
-	arl := strings.TrimSpace(r.FormValue("arl"))
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	clear := r.PostForm.Get("clear") == "1"
+	if !r.PostForm.Has("arl") && !clear {
+		http.Error(w, "missing Deezer credential field", http.StatusBadRequest)
+		return
+	}
+	arl := strings.TrimSpace(r.PostForm.Get("arl"))
+	if clear {
+		arl = ""
+	} else if arl == "" {
+		h.renderDeemixPanel(w, r, "")
+		return
+	}
+	var result *deemixsvc.ArlCheckResult
+	if arl != "" {
+		check := h.Deemix.ValidateARL(arl)
+		if !check.OK {
+			h.notifyArlCheck(admin.ID, "Save Deezer ARL", check)
+			h.renderDeemixPanel(w, r, check.Error)
+			return
+		}
+		result = &check
+	}
+	h.deemixArlMu.Lock()
 	if err := db.SetAdminConfig(h.DB, configKeyDeemixArl, arl); err != nil {
+		h.deemixArlMu.Unlock()
 		slog.Error("failed to save deemix ARL", "error", err, "adminId", admin.ID)
 		h.Notifications.Add(admin.ID, notifications.TypeAction, "Save Deezer ARL", err.Error(), notifications.StatusError, nil)
 		h.renderDeemixPanel(w, r, err.Error())
 		return
 	}
-	h.Deemix.SetARL(arl)
-	h.notifyArlCheck(admin.ID, "Save Deezer ARL", h.Deemix.CheckArl())
+	h.Deemix.SetARL(arl, result)
+	h.deemixArlMu.Unlock()
+	if result != nil {
+		h.notifyArlCheck(admin.ID, "Save Deezer ARL", *result)
+	} else {
+		h.Notifications.Add(admin.ID, notifications.TypeAction, "Save Deezer ARL", "Deezer credential cleared", notifications.StatusSuccess, nil)
+	}
 	h.renderDeemixPanel(w, r, "")
 }
 
-// checkDeemixArl ports POST /api/admin/deemix-arl/check: re-tests the
+// checkDeemixArl re-tests the
 // configured ARL against deemix-server right now, rather than waiting for
 // the daily job.
 func (h *AdminHandler) checkDeemixArl(w http.ResponseWriter, r *http.Request) {
@@ -828,92 +758,81 @@ func formInt(r *http.Request, name string, fallback int) int {
 // keeps its old value) rather than silently.
 func parseDeemixSettingsForm(r *http.Request) deemixsvc.Settings {
 	f := r.PostFormValue
+	overwrite := f("overwriteFile")
+	if overwrite != deemixsvc.OverwriteYes {
+		overwrite = deemixsvc.OverwriteNo
+	}
 	return deemixsvc.Settings{
-		DownloadLocation:          strings.TrimSpace(f("downloadLocation")),
-		TracknameTemplate:         f("tracknameTemplate"),
-		AlbumTracknameTemplate:    f("albumTracknameTemplate"),
-		PlaylistTracknameTemplate: f("playlistTracknameTemplate"),
-		CreatePlaylistFolder:      formBool(r, "createPlaylistFolder"),
-		PlaylistNameTemplate:      f("playlistNameTemplate"),
-		CreateArtistFolder:        formBool(r, "createArtistFolder"),
-		ArtistNameTemplate:        f("artistNameTemplate"),
-		CreateAlbumFolder:         formBool(r, "createAlbumFolder"),
-		AlbumNameTemplate:         f("albumNameTemplate"),
-		CreateCDFolder:            formBool(r, "createCDFolder"),
-		CreateStructurePlaylist:   formBool(r, "createStructurePlaylist"),
-		CreateSingleFolder:        formBool(r, "createSingleFolder"),
-		PadTracks:                 formBool(r, "padTracks"),
-		PaddingSize:               f("paddingSize"),
-		IllegalCharacterReplacer:  f("illegalCharacterReplacer"),
-		QueueConcurrency:          formInt(r, "queueConcurrency", 3),
-		MaxBitrate:                f("maxBitrate"),
-		FeelingLucky:              formBool(r, "feelingLucky"),
-		FallbackBitrate:           formBool(r, "fallbackBitrate"),
-		FallbackSearch:            formBool(r, "fallbackSearch"),
-		FallbackISRC:              formBool(r, "fallbackISRC"),
-		LogErrors:                 formBool(r, "logErrors"),
-		LogSearched:               formBool(r, "logSearched"),
-		OverwriteFile:             f("overwriteFile"),
-		CreateM3U8File:            formBool(r, "createM3U8File"),
-		PlaylistFilenameTemplate:  f("playlistFilenameTemplate"),
-		EmbeddedArtworkSize:       formInt(r, "embeddedArtworkSize", 800),
-		EmbeddedArtworkPNG:        formBool(r, "embeddedArtworkPNG"),
-		LocalArtworkSize:          formInt(r, "localArtworkSize", 1200),
-		LocalArtworkFormat:        f("localArtworkFormat"),
-		SaveArtwork:               formBool(r, "saveArtwork"),
-		CoverImageTemplate:        f("coverImageTemplate"),
-		SaveArtworkArtist:         formBool(r, "saveArtworkArtist"),
-		ArtistImageTemplate:       f("artistImageTemplate"),
-		JpegImageQuality:          formInt(r, "jpegImageQuality", 90),
-		DateFormat:                f("dateFormat"),
-		AlbumVariousArtists:       formBool(r, "albumVariousArtists"),
-		RemoveAlbumVersion:        formBool(r, "removeAlbumVersion"),
-		RemoveDuplicateArtists:    formBool(r, "removeDuplicateArtists"),
-		FeaturedToTitle:           f("featuredToTitle"),
-		TitleCasing:               f("titleCasing"),
-		ArtistCasing:              f("artistCasing"),
-		ExecuteCommand:            f("executeCommand"),
+		DownloadLocation:         strings.TrimSpace(f("downloadLocation")),
+		TracknameTemplate:        f("tracknameTemplate"),
+		AlbumTracknameTemplate:   f("albumTracknameTemplate"),
+		CreateArtistFolder:       formBool(r, "createArtistFolder"),
+		ArtistNameTemplate:       f("artistNameTemplate"),
+		CreateAlbumFolder:        formBool(r, "createAlbumFolder"),
+		AlbumNameTemplate:        f("albumNameTemplate"),
+		CreateCDFolder:           formBool(r, "createCDFolder"),
+		CreateSingleFolder:       formBool(r, "createSingleFolder"),
+		PadTracks:                formBool(r, "padTracks"),
+		PaddingSize:              f("paddingSize"),
+		IllegalCharacterReplacer: f("illegalCharacterReplacer"),
+		QueueConcurrency:         formInt(r, "queueConcurrency", 3),
+		MaxBitrate:               f("maxBitrate"),
+		FallbackBitrate:          formBool(r, "fallbackBitrate"),
+		LogErrors:                formBool(r, "logErrors"),
+		LogSearched:              formBool(r, "logSearched"),
+		OverwriteFile:            overwrite,
+		EmbeddedArtworkSize:      formInt(r, "embeddedArtworkSize", 800),
+		EmbeddedArtworkPNG:       formBool(r, "embeddedArtworkPNG"),
+		LocalArtworkSize:         formInt(r, "localArtworkSize", 1200),
+		LocalArtworkFormat:       f("localArtworkFormat"),
+		SaveArtwork:              formBool(r, "saveArtwork"),
+		CoverImageTemplate:       f("coverImageTemplate"),
+		SaveArtworkArtist:        formBool(r, "saveArtworkArtist"),
+		ArtistImageTemplate:      f("artistImageTemplate"),
+		JpegImageQuality:         formInt(r, "jpegImageQuality", 90),
+		DateFormat:               f("dateFormat"),
+		RemoveAlbumVersion:       formBool(r, "removeAlbumVersion"),
+		RemoveDuplicateArtists:   formBool(r, "removeDuplicateArtists"),
+		FeaturedToTitle:          f("featuredToTitle"),
+		TitleCasing:              f("titleCasing"),
+		ArtistCasing:             f("artistCasing"),
+		ExecuteCommand:           f("executeCommand"),
 		Tags: deemixsvc.TagSettings{
-			Title:                     formBool(r, "tags.title"),
-			Artist:                    formBool(r, "tags.artist"),
-			Artists:                   formBool(r, "tags.artists"),
-			Album:                     formBool(r, "tags.album"),
-			Cover:                     formBool(r, "tags.cover"),
-			TrackNumber:               formBool(r, "tags.trackNumber"),
-			TrackTotal:                formBool(r, "tags.trackTotal"),
-			DiscNumber:                formBool(r, "tags.discNumber"),
-			DiscTotal:                 formBool(r, "tags.discTotal"),
-			AlbumArtist:               formBool(r, "tags.albumArtist"),
-			Genre:                     formBool(r, "tags.genre"),
-			Year:                      formBool(r, "tags.year"),
-			Date:                      formBool(r, "tags.date"),
-			Explicit:                  formBool(r, "tags.explicit"),
-			ISRC:                      formBool(r, "tags.isrc"),
-			Length:                    formBool(r, "tags.length"),
-			Barcode:                   formBool(r, "tags.barcode"),
-			BPM:                       formBool(r, "tags.bpm"),
-			ReplayGain:                formBool(r, "tags.replayGain"),
-			Label:                     formBool(r, "tags.label"),
-			Lyrics:                    formBool(r, "tags.lyrics"),
-			SyncedLyrics:              formBool(r, "tags.syncedLyrics"),
-			Copyright:                 formBool(r, "tags.copyright"),
-			Composer:                  formBool(r, "tags.composer"),
-			InvolvedPeople:            formBool(r, "tags.involvedPeople"),
-			Source:                    formBool(r, "tags.source"),
-			Rating:                    formBool(r, "tags.rating"),
-			SavePlaylistAsCompilation: formBool(r, "tags.savePlaylistAsCompilation"),
-			SaveID3v1:                 formBool(r, "tags.saveID3v1"),
-			MultiArtistSeparator:      f("tags.multiArtistSeparator"),
-			SingleAlbumArtist:         formBool(r, "tags.singleAlbumArtist"),
-			CoverDescriptionUTF8:      formBool(r, "tags.coverDescriptionUTF8"),
+			Title:                formBool(r, "tags.title"),
+			Artist:               formBool(r, "tags.artist"),
+			Artists:              formBool(r, "tags.artists"),
+			Album:                formBool(r, "tags.album"),
+			Cover:                formBool(r, "tags.cover"),
+			TrackNumber:          formBool(r, "tags.trackNumber"),
+			TrackTotal:           formBool(r, "tags.trackTotal"),
+			DiscNumber:           formBool(r, "tags.discNumber"),
+			DiscTotal:            formBool(r, "tags.discTotal"),
+			AlbumArtist:          formBool(r, "tags.albumArtist"),
+			Genre:                formBool(r, "tags.genre"),
+			Year:                 formBool(r, "tags.year"),
+			Date:                 formBool(r, "tags.date"),
+			Explicit:             formBool(r, "tags.explicit"),
+			ISRC:                 formBool(r, "tags.isrc"),
+			Length:               formBool(r, "tags.length"),
+			Barcode:              formBool(r, "tags.barcode"),
+			BPM:                  formBool(r, "tags.bpm"),
+			ReplayGain:           formBool(r, "tags.replayGain"),
+			Label:                formBool(r, "tags.label"),
+			Lyrics:               formBool(r, "tags.lyrics"),
+			Copyright:            formBool(r, "tags.copyright"),
+			Composer:             formBool(r, "tags.composer"),
+			InvolvedPeople:       formBool(r, "tags.involvedPeople"),
+			Source:               formBool(r, "tags.source"),
+			Rating:               formBool(r, "tags.rating"),
+			SaveID3v1:            formBool(r, "tags.saveID3v1"),
+			MultiArtistSeparator: f("tags.multiArtistSeparator"),
+			CoverDescriptionUTF8: formBool(r, "tags.coverDescriptionUTF8"),
 		},
 	}
 }
 
-// saveDeemixSettings ports deemix-gui's Settings page save (POST
-// /api/admin/deemix-settings didn't exist as a separate Node route - the
-// original app's settings lived entirely in deemix-server's own config.json,
-// edited through its own webui) into this app's admin panel: the whole
+// saveDeemixSettings saves the deemix settings form (the equivalent of
+// deemix-gui's Settings page) from this app's admin panel: the whole
 // settings form is one blob, persisted via admin_config same as the ARL,
 // and applied immediately via ReloadSettings so a running download picks up
 // the very next queued track's new config with no restart.
@@ -932,13 +851,16 @@ func (h *AdminHandler) saveDeemixSettings(w http.ResponseWriter, r *http.Request
 	h.renderDeemixPanelWithNotice(w, r, "", "Settings saved.")
 }
 
-// saveLidarrConfig ports PUT /api/admin/lidarr-config: persists the Lidarr
+// saveLidarrConfig persists the Lidarr
 // URL and API key used to find/monitor artists and trigger searches.
 func (h *AdminHandler) saveLidarrConfig(w http.ResponseWriter, r *http.Request) {
 	admin := auth.CurrentUser(r)
 	_ = r.ParseForm()
 	lidarrURL := strings.TrimSuffix(strings.TrimSpace(r.FormValue("url")), "/")
-	apiKey := strings.TrimSpace(r.FormValue("apiKey"))
+	if r.FormValue("clear") == "1" && !r.PostForm.Has("url") {
+		lidarrURL = h.Lidarr.GetConfig().URL
+	}
+	apiKey := submittedSecret(r, "apiKey", h.Lidarr.GetConfig().APIKey)
 	if err := db.SetAdminConfig(h.DB, configKeyLidarrURL, lidarrURL); err != nil {
 		slog.Error("failed to save Lidarr config", "error", err, "adminId", admin.ID)
 		h.Notifications.Add(admin.ID, notifications.TypeAction, "Save Lidarr config", err.Error(), notifications.StatusError, nil)
@@ -956,17 +878,15 @@ func (h *AdminHandler) saveLidarrConfig(w http.ResponseWriter, r *http.Request) 
 	h.renderLidarrPanel(w, r, "")
 }
 
-// saveYouTubeConfig ports routes/youtube-config.ts's POST /credentials:
-// saves the Google OAuth client id/secret/redirect URI YouTube import
-// matching needs. Unlike the Node version (which wrote these into .env and
-// required a restart), they're persisted via admin_config like Deemix/
+// saveYouTubeConfig saves the Google OAuth client id/secret/redirect URI
+// YouTube import matching needs. They're persisted via admin_config like Deemix/
 // Lidarr above and applied to the already-constructed youtube.Target
 // in-place, so the change takes effect on the very next OAuth attempt.
 func (h *AdminHandler) saveYouTubeConfig(w http.ResponseWriter, r *http.Request) {
 	admin := auth.CurrentUser(r)
 	_ = r.ParseForm()
 	clientID := strings.TrimSpace(r.FormValue("clientId"))
-	clientSecret := strings.TrimSpace(r.FormValue("clientSecret"))
+	clientSecret := submittedSecret(r, "clientSecret", h.YouTube.OAuthConfig().ClientSecret)
 	redirectURI := strings.TrimSpace(r.FormValue("redirectUri"))
 	if clientID == "" || clientSecret == "" || redirectURI == "" {
 		h.renderYouTubePanel(w, r, "Missing required fields: Client ID, Client Secret, Redirect URI")
