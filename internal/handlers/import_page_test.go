@@ -57,4 +57,13 @@ func TestImportPagePreloadsChartPanels(t *testing.T) {
 	if !strings.Contains(body, `class="skeleton skeleton-block"`) {
 		t.Error("chart panels should start as skeleton cards")
 	}
+	// Source switcher must scope to radio inputs inside .segmented so hidden
+	// <input name="source"> fields in forms/cards never throw a TypeError.
+	if !strings.Contains(body, `.segmented input[type="radio"][name="source"]`) {
+		t.Error("source switcher script must scope to .segmented radio inputs")
+	}
+	// Non-chart sources (e.g. aria) must have a visible URL-import section.
+	if !strings.Contains(body, `data-show-for="youtube aria listenbrainz lastfm"`) {
+		t.Error("non-chart sources should have a paste-URL import section")
+	}
 }

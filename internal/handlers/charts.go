@@ -92,7 +92,11 @@ func (h *ChartsHandler) chartsFragment(w http.ResponseWriter, r *http.Request) {
 		h.renderCards(w, source, nil, "Unsupported source.")
 		return
 	}
-	h.renderCards(w, source, popular, "This source has no charts to browse. Search by name, or paste a link above.")
+	emptyMsg := "This source has no charts to browse. Search by name, or paste a link."
+	if source == "spotify" {
+		emptyMsg = "No Spotify charts available. Search by name or browse a saved Spotify user above."
+	}
+	h.renderCards(w, source, popular, emptyMsg)
 }
 
 // searchFragment backs the "search by name" box, Deezer/Spotify only (see

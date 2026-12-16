@@ -95,10 +95,11 @@ func (h *ImportHandler) importSource(picked, identifier string) string {
 }
 
 // importSources lists, in display order, the sources offered in the
-// dropdown. Apple/Tidal/Amazon/Qobuz are registered but only reachable by
-// pasting a link (see sourceHosts).
+// browse/import picker. Deezer is first because its public charts load
+// without API credentials. Apple/Tidal/Amazon/Qobuz are registered but
+// only reachable by pasting a link (see sourceHosts).
 var importSources = []string{
-	"spotify", "deezer", "youtube", "billboard", "aria", "listenbrainz", "lastfm",
+	"deezer", "spotify", "billboard", "aria", "youtube", "listenbrainz", "lastfm",
 }
 
 func (h *ImportHandler) page(w http.ResponseWriter, r *http.Request) {

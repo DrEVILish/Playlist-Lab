@@ -107,11 +107,11 @@ func DeezerPopularPlaylists(country string) []PopularPlaylist {
 	// The chart, the country search and one search per genre, fetched at
 	// once (one after another took ~1.4s) and merged in this order.
 	queries := []string{
-		"https://api.deezer.com/chart/0/playlists?limit=5",
-		"https://api.deezer.com/search/playlist?q=" + url.QueryEscape("Top "+name) + "&limit=5",
+		"https://api.deezer.com/chart/0/playlists?limit=10",
+		"https://api.deezer.com/search/playlist?q=" + url.QueryEscape("Top "+name) + "&limit=8",
 	}
 	for _, genre := range []string{"Pop", "Rock", "Hip Hop", "Electronic", "R&B", "Latin"} {
-		queries = append(queries, "https://api.deezer.com/search/playlist?q="+url.QueryEscape(genre+" hits")+"&limit=1")
+		queries = append(queries, "https://api.deezer.com/search/playlist?q="+url.QueryEscape(genre+" hits")+"&limit=2")
 	}
 	pages := make([][]deezerPlaylistEntry, len(queries))
 	var wg sync.WaitGroup

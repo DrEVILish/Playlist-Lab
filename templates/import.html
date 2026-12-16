@@ -1,5 +1,5 @@
-{{define "import-cards-skeleton"}}<div class="grid" aria-busy="true" aria-label="Loading playlists">{{range 6}}
-  <div class="card stack stack-sm"><div class="skeleton skeleton-block"></div><div class="skeleton skeleton-text"></div><div class="skeleton skeleton-text"></div></div>{{end}}
+{{define "import-cards-skeleton"}}<div class="grid is-fill grid-gap-sm" style="--grid-min: 9.5rem; align-items: stretch;" aria-busy="true" aria-label="Loading playlists">{{range 8}}
+  <div class="card stack stack-sm" style="padding: 0.5rem;"><div class="skeleton skeleton-block" style="aspect-ratio: 1; height: auto;"></div><div class="skeleton skeleton-text"></div><div class="skeleton skeleton-text"></div></div>{{end}}
 </div>{{end}}
 {{define "content"}}
 <div class="stack">
@@ -55,13 +55,25 @@
         <button type="submit" class="btn btn-secondary btn-sm" hx-post="/import" hx-target="#notifications" hx-swap="innerHTML" hx-disabled-elt="this">Import</button>
       </div>
     </form>
+    <!-- Paste-a-link import form for sources without a chart/search browser
+         (YouTube, ARIA Charts, ListenBrainz, Last.fm). -->
+    <form class="field stack stack-sm" data-show-for="youtube aria listenbrainz lastfm" hidden>
+      <input type="hidden" id="browse-url-source" name="source" value="">
+      <label class="label" for="browse-url-input">Playlist or chart URL / ID</label>
+      <div class="row is-wrap is-items-center">
+        <input class="input input-sm" style="flex: 1 1 16rem; min-width: 12rem;" type="text" id="browse-url-input" name="identifier" placeholder="Paste a playlist or chart link…" required>
+        <button type="submit" class="btn btn-primary btn-sm" hx-post="/import/preview" hx-target="#modal-root" hx-swap="beforeend" hx-disabled-elt="this">Review matches</button>
+        <button type="submit" class="btn btn-secondary btn-sm" hx-post="/import" hx-target="#notifications" hx-swap="innerHTML" hx-disabled-elt="this">Import</button>
+      </div>
+    </form>
+
     <!-- Search, country charts and saved Spotify users. Each result card
          (partials/import_playlist_cards.html)
          imports straight away through POST /import, like "Import without
          review" above. -->
     <div class="stack" data-show-for="deezer spotify">
     <div class="row is-wrap is-items-end">
-      <form class="field" hx-get="/import/search" hx-include="[name='source']:checked" hx-target="#import-search-results" hx-swap="innerHTML"
+      <form class="field" style="flex: 1 1 14rem;" hx-get="/import/search" hx-include=".segmented [name='source']:checked" hx-target="#import-search-results" hx-swap="innerHTML"
         hx-on::before:request="showCardSkeleton(document.getElementById('import-search-results'))">
         <label class="label" for="import-search-query">Search by name</label>
         <div class="input-group">
@@ -71,7 +83,7 @@
       </form>
       <div class="field">
         <label class="label" for="import-country">Country</label>
-        <select class="select" id="import-country" name="country">
+        <select class="select input-sm is-auto" id="import-country" name="country">
           <option value="global">Global</option>
           {{range .Countries}}<option value="{{.Code}}" {{if eq .Code $.Country}}selected{{end}}>{{.Name}}</option>{{end}}
         </select>
@@ -124,20 +136,33 @@
 </div>
 <script>
   // Source picker: highlight the checked .segmented-item and show only the
-  // sections meant for that source.
+  // sections meant for that source. Scoped to radio inputs inside .segmented
+  // so hidden <input name="source"> fields in forms/cards never match.
   (function () {
+    var placeholders = {
+      youtube: 'https://www.youtube.com/playlist?list=…',
+      aria: 'https://www.aria.com.au/charts/singles-chart',
+      listenbrainz: 'https://listenbrainz.org/playlist/… or MBID',
+      lastfm: 'https://www.last.fm/user/…/playlists/…'
+    };
     function sync() {
-      var picked = document.querySelector('[name="source"]:checked');
+      var radios = document.querySelectorAll('.segmented input[type="radio"][name="source"]');
+      var picked = document.querySelector('.segmented input[type="radio"][name="source"]:checked');
       if (!picked) return;
-      document.querySelectorAll('[name="source"]').forEach(function (r) {
-        r.closest('.segmented-item').classList.toggle('is-active', r.checked);
+      radios.forEach(function (r) {
+        var item = r.closest('.segmented-item');
+        if (item) item.classList.toggle('is-active', r.checked);
       });
       document.querySelectorAll('[data-show-for]').forEach(function (el) {
         el.hidden = el.dataset.showFor.split(' ').indexOf(picked.value) < 0;
       });
+      var urlSource = document.getElementById('browse-url-source');
+      if (urlSource) urlSource.value = picked.value;
+      var urlInput = document.getElementById('browse-url-input');
+      if (urlInput && placeholders[picked.value]) urlInput.placeholder = placeholders[picked.value];
     }
     document.addEventListener('change', function (e) {
-      if (e.target.name !== 'source') return;
+      if (!e.target || e.target.type !== 'radio' || e.target.name !== 'source') return;
       // Search results belong to the source they were searched on.
       var results = document.getElementById('import-search-results');
       if (results) results.innerHTML = '';
