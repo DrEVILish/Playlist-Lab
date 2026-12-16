@@ -102,6 +102,17 @@
          inside it; it also scrolls sideways on a phone. -->
     <div class="table-wrap" tabindex="0" role="region" aria-label="Playlists">
     <table class="table is-sticky is-frozen-2 is-stacked-md playlists-table">
+      <colgroup>
+        <col style="width: 2.5rem">
+        <col style="width: 28%">
+        <col style="width: 11%">
+        <col style="width: 8%">
+        <col style="width: 10%">
+        <col style="width: 9%">
+        <col style="width: 16%">
+        <col style="width: 11%">
+        <col style="width: 5.5rem">
+      </colgroup>
       <thead>
         <tr>
           <th class="col-select"><input type="checkbox" class="checkbox select-all-in-table" aria-label="Select all playlists"></th>
@@ -365,7 +376,6 @@
 {{/* playlistRowActions: the per-playlist actions, rendered as items of the
      row's "⋯" context menu. Takes a playlistRow as its context. */}}
 {{define "playlistRowActions"}}
-<a class="context-menu-item" role="menuitem" href="/playlists/{{.PlexID}}">Edit tracks</a>
 {{if .DBID}}
 <button type="button" class="context-menu-item" role="menuitem" hx-get="/playlists/{{.PlexID}}/schedule" hx-target="#modal-root" hx-swap="innerHTML">{{if .ScheduleID}}Manage schedule&hellip;{{else}}Create schedule&hellip;{{end}}</button>
 {{if .ScheduleID}}

@@ -276,7 +276,7 @@ func buildScheduleTrendChart(trend []db.ScheduleExecutionTrend) trendChartData {
 		}
 		label := trend[i].Day
 		if d, err := time.Parse("2006-01-02", trend[i].Day); err == nil {
-			label = d.Format("Jan 2")
+			label = d.Format("2 Jan")
 		}
 		data.DayLabels = append(data.DayLabels, trendDayLabel{X: x, Label: label, Anchor: anchor})
 	}

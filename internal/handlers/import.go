@@ -53,6 +53,7 @@ func RegisterImport(r chi.Router, mw *auth.Middleware, h *ImportHandler) {
 	r.Group(func(r chi.Router) {
 		r.Use(mw.RequireAuth)
 		r.Get("/import", h.page)
+		r.Get("/browse", h.page)
 		r.Post("/import", h.startImport)
 		r.Post("/import/ai", h.startAIImport)
 		r.Get("/import/billboard/weeks", h.billboardWeeks)
@@ -295,7 +296,7 @@ func (h *ImportHandler) billboardWeeks(w http.ResponseWriter, r *http.Request) {
 		}
 		weeks = append(weeks, billboardWeekOption{
 			URL:   "https://www.billboard.com/charts/hot-100/" + d + "/",
-			Label: t.Format("January 2, 2006"),
+			Label: t.Format("2 January 2006"),
 		})
 	}
 	h.Tmpl.RenderPartial(w, "partials/billboard_weeks.html", map[string]any{"Weeks": weeks})

@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -62,6 +63,26 @@ type AlbumSearchResult struct {
 	Artist     struct {
 		Name string `json:"name"`
 	} `json:"artist"`
+}
+
+type PlaylistSearchResult struct {
+	ID           int    `json:"id"`
+	Title        string `json:"title"`
+	Link         string `json:"link"`
+	PictureSmall string `json:"picture_small"`
+	NbTracks     int    `json:"nb_tracks"`
+	User         struct {
+		Name string `json:"name"`
+	} `json:"user"`
+}
+
+type ArtistSearchResult struct {
+	ID           int    `json:"id"`
+	Name         string `json:"name"`
+	Link         string `json:"link"`
+	PictureSmall string `json:"picture_small"`
+	NbAlbum      int    `json:"nb_album"`
+	NbFan        int    `json:"nb_fan"`
 }
 
 // QueueEntry is a snapshot of one item in the in-memory download queue.
@@ -299,6 +320,38 @@ func (s *Service) SearchAlbum(term string) ([]AlbumSearchResult, error) {
 	return data.Data, nil
 }
 
+// SearchPlaylist searches Deezer's public playlist-search API for "term".
+func (s *Service) SearchPlaylist(term string) ([]PlaylistSearchResult, error) {
+	q := url.Values{}
+	q.Set("q", term)
+	q.Set("index", "0")
+	q.Set("limit", "6")
+
+	var data struct {
+		Data []PlaylistSearchResult `json:"data"`
+	}
+	if err := publicAPIGet("https://api.deezer.com/search/playlist?"+q.Encode(), &data); err != nil {
+		return nil, err
+	}
+	return data.Data, nil
+}
+
+// SearchArtist searches Deezer's public artist-search API for "term".
+func (s *Service) SearchArtist(term string) ([]ArtistSearchResult, error) {
+	q := url.Values{}
+	q.Set("q", term)
+	q.Set("index", "0")
+	q.Set("limit", "5")
+
+	var data struct {
+		Data []ArtistSearchResult `json:"data"`
+	}
+	if err := publicAPIGet("https://api.deezer.com/search/artist?"+q.Encode(), &data); err != nil {
+		return nil, err
+	}
+	return data.Data, nil
+}
+
 // ListQueue returns a snapshot of the in-memory download queue with active
 // downloads listed before completed/failed/cancelled ones.
 func (s *Service) ListQueue() []QueueEntry {
@@ -317,6 +370,8 @@ func (s *Service) ListQueue() []QueueEntry {
 			finished = append(finished, entry)
 		}
 	}
+	sort.Slice(active, func(i, j int) bool { return active[i].UUID < active[j].UUID })
+	sort.Slice(finished, func(i, j int) bool { return finished[i].UUID < finished[j].UUID })
 	return append(active, finished...)
 }
 

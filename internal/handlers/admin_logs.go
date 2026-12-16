@@ -214,7 +214,7 @@ func parseEntry(line string) logEntry {
 		rawTime = v
 		if parsed, err := time.Parse(time.RFC3339Nano, v); err == nil {
 			ts = parsed
-			formatted = parsed.Format("2006-01-02 15:04:05")
+			formatted = parsed.Format("02/01/2006 15:04:05")
 		}
 	}
 	delete(raw, "time")

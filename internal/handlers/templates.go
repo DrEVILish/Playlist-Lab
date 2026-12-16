@@ -170,7 +170,7 @@ var tmplFuncs = template.FuncMap{
 		if ms == 0 {
 			return ""
 		}
-		return time.UnixMilli(ms).Format("Jan 2, 2006")
+		return time.UnixMilli(ms).Format("02/01/2006")
 	},
 	// formatDuration backs the Duration column - ms to "1h 23m"/"45m".
 	// Playlist/sync *total* duration - never used for a single track.
@@ -250,7 +250,7 @@ func dateFromUnix(sec int64) string {
 	if sec == 0 {
 		return ""
 	}
-	return time.Unix(sec, 0).Format("Jan 2, 2006")
+	return time.Unix(sec, 0).Format("02/01/2006")
 }
 
 func formatPlaylistDuration(ms int64) string {
@@ -323,11 +323,11 @@ func LoadTemplates(fsys fs.FS) (*Templates, error) {
 // more useful there than a generic "Playlist Editor").
 var pageTitles = map[string]string{
 	"backup_restore":      "Backup & Restore",
-	"cross_import":        "Export to YouTube",
-	"downloads":           "Downloads",
+	"cross_import":        "Export",
+	"downloads":           "Search",
 	"dynamic_collections": "Dynamic Collections",
 	"home":                "Playlists",
-	"import":              "Import a Playlist",
+	"import":              "Browse",
 	"missing":             "Missing Tracks",
 	"mixes":               "Mixes",
 	"mix_templates":       "Saved Mixes",
@@ -522,9 +522,9 @@ func navSection(path string) string {
 		return "playlists"
 	case strings.HasPrefix(path, "/missing"):
 		return "missing"
-	case strings.HasPrefix(path, "/downloads"):
+	case strings.HasPrefix(path, "/downloads"), strings.HasPrefix(path, "/search"):
 		return "downloads"
-	case strings.HasPrefix(path, "/import"):
+	case strings.HasPrefix(path, "/import"), strings.HasPrefix(path, "/browse"):
 		return "import"
 	case strings.HasPrefix(path, "/mix"):
 		return "mixes"

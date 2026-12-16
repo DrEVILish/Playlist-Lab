@@ -2,60 +2,92 @@
 {{if .Error}}
 <div class="alert alert-danger">{{.Error}}</div>
 {{else if not .Query}}
-<p class="text-muted">Type a song, artist, or album name above to search Deezer.</p>
-{{else if eq .Kind "album"}}
-  {{if not .Albums}}
-  <div class="empty-state"><span class="empty-state-title">No albums found</span><span class="empty-state-hint">Try a different artist or album title.</span></div>
-  {{else}}
-  <div class="list">
-    {{range .Albums}}
-    <div class="list-item row is-items-center is-justify-between is-wrap">
-      <div class="row is-items-center is-gap-s">
-        {{if .CoverSmall}}<img src="{{.CoverSmall}}" alt="" class="avatar avatar-sm" loading="lazy">{{end}}
-        <div class="stack stack-sm">
-          <div class="list-item-title">{{.Title}}</div>
-          <div class="list-item-meta">{{.Artist.Name}} &middot; {{.NbTracks}} track{{if ne .NbTracks 1}}s{{end}}{{with .RecordType}} &middot; {{.}}{{end}}</div>
-        </div>
-      </div>
-      <div class="cluster cluster-sm">
-        <button type="button" class="btn btn-primary btn-sm"
-          hx-post="/downloads/queue"
-          hx-vals='{"url":"https://www.deezer.com/album/{{.ID}}"}'
-          hx-target="#downloads-queue" hx-swap="innerHTML" hx-disabled-elt="this"{{if not $.DeemixReady}} disabled{{end}}>Download album</button>
-      </div>
+<p class="text-muted">Type a track, album, playlist, or artist name &mdash; or paste a link from Deezer, Spotify, Apple Music, YouTube, Billboard, ARIA, ListenBrainz, or Last.fm.</p>
+{{else if .IsURL}}
+<div class="card stack stack-sm">
+  <div class="row is-items-center is-justify-between is-wrap">
+    <div class="stack stack-sm">
+      <strong>{{if .IsDeezerMediaURL}}Deezer download link detected{{else}}Playlist link detected{{end}}</strong>
+      <span class="mono text-muted">{{.Query}}</span>
     </div>
-    {{end}}
+    <div class="cluster cluster-sm">
+      {{if .IsDeezerMediaURL}}
+      <button type="button" class="btn btn-primary btn-sm"
+        hx-post="/downloads/queue"
+        hx-vals='{"url":"{{.Query}}"}'
+        hx-target="#downloads-queue" hx-swap="innerHTML" hx-disabled-elt="this"{{if not .DeemixReady}} disabled{{end}}>Download</button>
+      {{else}}
+      <form class="cluster cluster-sm">
+        <input type="hidden" name="identifier" value="{{.Query}}">
+        <button type="submit" class="btn btn-primary btn-sm" hx-post="/import/preview" hx-target="#modal-root" hx-swap="beforeend" hx-disabled-elt="this">Review matches</button>
+        <button type="submit" class="btn btn-secondary btn-sm" hx-post="/import" hx-target="#notifications" hx-swap="innerHTML" hx-disabled-elt="this">Import without review</button>
+      </form>
+      {{end}}
+    </div>
   </div>
-  {{end}}
+</div>
+{{else if not .Rows}}
+<div class="empty-state">
+  <span class="empty-state-title">No results found</span>
+  <span class="empty-state-hint">Try a different track, album, playlist, or artist name, or paste a direct URL.</span>
+</div>
 {{else}}
-  {{if not .Tracks}}
-  <div class="empty-state"><span class="empty-state-title">No tracks found</span><span class="empty-state-hint">Try a different track or artist name.</span></div>
-  {{else}}
-  <div class="list">
-    {{range .Tracks}}
-    <div class="list-item row is-items-center is-justify-between is-wrap">
-      <div class="row is-items-center is-gap-s">
-        {{if .Album.CoverSmall}}<img src="{{.Album.CoverSmall}}" alt="" class="avatar avatar-sm" loading="lazy">{{end}}
-        <div class="stack stack-sm">
-          <div class="list-item-title">{{.Title}}</div>
-          <div class="list-item-meta">{{.Artist.Name}}{{if .Album.Title}} &middot; {{.Album.Title}}{{end}}{{if gt .Duration 0}} &middot; {{formatSeconds .Duration}}{{end}}</div>
-        </div>
-      </div>
-      <div class="cluster cluster-sm">
-        <button type="button" class="btn btn-primary btn-sm"
-          hx-post="/downloads/queue"
-          hx-vals='{"url":"https://www.deezer.com/track/{{.ID}}"}'
-          hx-target="#downloads-queue" hx-swap="innerHTML" hx-disabled-elt="this"{{if not $.DeemixReady}} disabled{{end}}>Download track</button>
-        {{if gt .Album.ID 0}}
-        <button type="button" class="btn btn-secondary btn-sm"
-          hx-post="/downloads/queue"
-          hx-vals='{"url":"https://www.deezer.com/album/{{.Album.ID}}","fallbackUrl":"https://www.deezer.com/track/{{.ID}}"}'
-          hx-target="#downloads-queue" hx-swap="innerHTML" hx-disabled-elt="this"{{if not $.DeemixReady}} disabled{{end}}>Download album</button>
-        {{end}}
-      </div>
-    </div>
-    {{end}}
-  </div>
-  {{end}}
+<div class="table-wrap">
+  <table class="table is-stacked-md">
+    <colgroup>
+      <col style="width: 14%">
+      <col style="width: 52%">
+      <col style="width: 14%">
+      <col style="width: 20%">
+    </colgroup>
+    <thead>
+      <tr>
+        <th>Type</th>
+        <th>Result</th>
+        <th>Details</th>
+        <th class="col-actions"><span class="visually-hidden">Actions</span></th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Rows}}
+      <tr>
+        <td data-label="Type">
+          <span class="badge{{if eq .Kind "Track"}} badge-accent{{else if eq .Kind "Album"}} badge-success{{else if eq .Kind "Playlist"}} badge-warning{{end}}">{{.Kind}}</span>
+        </td>
+        <td data-label="Result">
+          <div class="row is-items-center is-gap-s">
+            {{if .CoverURL}}<img src="{{.CoverURL}}" alt="" class="avatar avatar-sm" loading="lazy">{{end}}
+            <div class="stack stack-sm">
+              <span>{{.Title}}</span>
+              <span class="text-muted">{{.Subtitle}}</span>
+            </div>
+          </div>
+        </td>
+        <td data-label="Details" class="mono text-muted">{{if .Meta}}{{.Meta}}{{else}}&mdash;{{end}}</td>
+        <td class="col-actions">
+          <div class="cluster cluster-sm">
+            {{if .DownloadURL}}
+            <button type="button" class="btn btn-primary btn-sm"
+              hx-post="/downloads/queue"
+              hx-vals='{"url":"{{.DownloadURL}}"}'
+              hx-target="#downloads-queue" hx-swap="innerHTML" hx-disabled-elt="this"{{if not $.DeemixReady}} disabled{{end}}>Download</button>
+            {{else if .ImportURL}}
+            <form class="cluster cluster-sm">
+              <input type="hidden" name="identifier" value="{{.ImportURL}}">
+              <button type="submit" class="btn btn-primary btn-sm" hx-post="/import/preview" hx-target="#modal-root" hx-swap="beforeend" hx-disabled-elt="this">Review</button>
+              <button type="submit" class="btn btn-secondary btn-sm" hx-post="/import" hx-target="#notifications" hx-swap="innerHTML" hx-disabled-elt="this">Import</button>
+            </form>
+            {{else if .SearchTerm}}
+            <button type="button" class="btn btn-secondary btn-sm"
+              onclick="var el=document.getElementById('downloads-search-input'); if(el){ el.value=this.dataset.term; el.dispatchEvent(new Event('search',{bubbles:true})); }"
+              data-term="{{.SearchTerm}}">Show releases</button>
+            {{end}}
+          </div>
+        </td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
 {{end}}
 {{end}}

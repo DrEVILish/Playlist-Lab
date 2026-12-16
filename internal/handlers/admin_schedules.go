@@ -129,7 +129,7 @@ func buildScheduleTimeline(rows []db.AdminSchedule) []scheduleTimelineGroup {
 		}
 		row.NextRunTime, _ = scheduler.NextRun(s.Schedule, now)
 		if !row.NextRunTime.IsZero() {
-			row.NextRunLabel = row.NextRunTime.Format("2006-01-02 15:04")
+			row.NextRunLabel = row.NextRunTime.Format("02/01/2006 15:04")
 		}
 
 		var bucket string

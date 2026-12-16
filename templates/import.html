@@ -5,8 +5,12 @@
 <div class="stack">
   {{if not .InModal}}<header class="page-heading">
     <div class="page-heading-main">
-      <h1>Import a playlist</h1>
-      <p class="text-muted">Tracks are matched against your Plex library. Anything not found is listed under <a href="/missing">Missing</a>, ready to retry or download.</p>
+      <h1>Browse</h1>
+      <p class="text-muted">Explore charts and curated playlists to import into your Plex library.</p>
+    </div>
+    <div class="page-heading-actions">
+      <button type="button" class="btn btn-secondary btn-sm" hx-get="/import/file/form" hx-target="#modal-root" hx-swap="beforeend" hx-disabled-elt="this">Import file&hellip;</button>
+      <a class="btn btn-secondary btn-sm" href="/downloads">Search / paste link</a>
     </div>
   </header>{{end}}
   {{if not .HasServer}}
@@ -21,65 +25,37 @@
   </div>
   {{else}}
 
-  <!-- Source picker: a native radio group does the "pick one" job with
-       no JS, and its own value doubles as the form's submitted "source"
-       field.
-
-       Preview posts to /import/preview: fetch and match synchronously,
-       show the results, let the user fix
-       anything wrong, then POST /import/confirm/:sessionId (import_review.go)
-       actually creates the playlist. Import posts straight to /import
-       (import.go's startImport) instead - the older fire-and-forget path,
-       skipping the review step for a user who already trusts the match. -->
-
-  <!-- Paste a link: the commonest way in. The server works out the source
-       from the link's host (ImportHandler.importSource); the source picked
-       under Browse is only used for a bare ID. Review shows every match
-       before anything is created (import_review.go); "without review"
-       is the older fire-and-forget path for someone who trusts the match. -->
-  <form id="import-form" class="panel stack form-measure">
-    <div class="panel-header">Paste a link</div>
-    <div class="field">
-      <label class="label" for="import-identifier">Playlist link or ID</label>
-      <input class="input" type="text" id="import-identifier" name="identifier" placeholder="https://open.spotify.com/playlist/…" required>
-      <p class="field-hint">Supports Spotify, Deezer, Apple Music, YouTube, Billboard, ARIA, ListenBrainz, and Last.fm links.</p>
-    </div>
-    <div class="cluster">
-      <button type="submit" class="btn btn-primary btn-sm" hx-post="/import/preview" hx-target="#modal-root" hx-swap="beforeend" hx-disabled-elt="this">Review matches</button>
-      <button type="submit" class="btn btn-secondary btn-sm" hx-post="/import" hx-target="#notifications" hx-swap="innerHTML" hx-disabled-elt="this" title="Create the playlist straight away; unmatched tracks go to Missing">Import without review</button>
-      <button type="button" class="btn btn-tertiary push btn-sm" hx-get="/import/file/form" hx-target="#modal-root" hx-swap="beforeend" hx-disabled-elt="this">Import a file (M3U, CSV&hellip;)</button>
-    </div>
-  </form>
-
   <section class="panel stack">
-    <div class="panel-header">Browse charts and playlists</div>
-    <!-- Source picker: a .segmented control over a native radio group that
-         belongs to #import-form (form=), so a bare ID is read with it. The
+    <div class="panel-header">Charts and playlists</div>
+    <!-- Source picker: a .segmented control over a native radio group. The
          script below marks the checked item .is-active and shows the
          [data-show-for] sections that apply to the chosen source. -->
     <div class="segmented" role="radiogroup" aria-label="Source">
       {{range $i, $s := .Sources}}
       <label class="segmented-item{{if eq $i 0}} is-active{{end}}">
-        <input type="radio" name="source" value="{{$s.ID}}" form="import-form" class="visually-hidden" {{if eq $i 0}}checked{{end}}>
+        <input type="radio" name="source" value="{{$s.ID}}" class="visually-hidden" {{if eq $i 0}}checked{{end}}>
         {{$s.Name}}
       </label>
       {{end}}
     </div>
 
-    <!-- Billboard "browse a chart week" picker: the week <select> just
-         fills in #import-identifier above. -->
-    <div class="field" data-show-for="billboard">
+    <!-- Billboard "browse a chart week" picker. -->
+    <form class="field stack stack-sm" data-show-for="billboard">
+      <input type="hidden" id="import-identifier" name="identifier" value="">
+      <input type="hidden" name="source" value="billboard">
       <label class="label" for="billboard-year-select">Chart week</label>
-      <div class="row is-wrap">
-        <select id="billboard-year-select" class="select is-auto" hx-get="/import/billboard/weeks" hx-target="#billboard-week-select" hx-swap="outerHTML" hx-trigger="change" hx-include="this" name="year" aria-label="Year">
+      <div class="row is-wrap is-items-center">
+        <select id="billboard-year-select" class="select input-sm is-auto" hx-get="/import/billboard/weeks" hx-target="#billboard-week-select" hx-swap="outerHTML" hx-trigger="change" hx-include="this" name="year" aria-label="Year">
           <option value="">Year&hellip;</option>
           {{range .BillboardYears}}<option value="{{.}}">{{.}}</option>{{end}}
         </select>
-        <select id="billboard-week-select" class="select is-auto" disabled aria-label="Week">
+        <select id="billboard-week-select" class="select input-sm is-auto" disabled aria-label="Week">
           <option value="">Pick a year first</option>
         </select>
+        <button type="submit" class="btn btn-primary btn-sm" hx-post="/import/preview" hx-target="#modal-root" hx-swap="beforeend" hx-disabled-elt="this">Review matches</button>
+        <button type="submit" class="btn btn-secondary btn-sm" hx-post="/import" hx-target="#notifications" hx-swap="innerHTML" hx-disabled-elt="this">Import</button>
       </div>
-    </div>
+    </form>
     <!-- Search, country charts and saved Spotify users. Each result card
          (partials/import_playlist_cards.html)
          imports straight away through POST /import, like "Import without

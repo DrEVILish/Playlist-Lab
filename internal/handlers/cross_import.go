@@ -80,10 +80,19 @@ func (h *CrossImportHandler) page(w http.ResponseWriter, r *http.Request) {
 
 	userServer, _ := db.GetUserMusicServer(h.DB, user.ID)
 	jobs, _ := db.GetCrossImportJobs(h.DB, user.ID)
+	var plexPlaylists []adapters.PlaylistInfo
+	if userServer != nil && h.Registry != nil {
+		if src, ok := h.Registry.GetSource("plex"); ok {
+			if lister, ok := src.(adapters.PlaylistLister); ok {
+				plexPlaylists, _ = lister.ListPlaylists(r.Context(), user.ID)
+			}
+		}
+	}
 
 	h.Tmpl.RenderPage(w, r, "cross_import", map[string]any{
 		"User": user, "HasServer": userServer != nil,
 		"TargetConnected": connected, "Jobs": jobs,
+		"PlexPlaylists": plexPlaylists,
 	})
 }
 

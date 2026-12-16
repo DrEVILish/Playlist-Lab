@@ -2,12 +2,60 @@
 <div class="stack">
   <header class="page-heading">
     <div class="page-heading-main">
-      <h1>Export to YouTube</h1>
-      <p class="text-muted">Copy a Plex playlist to your YouTube account. Each track is matched on YouTube first, and you check the matches before anything is created.</p>
+      <h1>Export</h1>
+      <p class="text-muted">Export Plex playlists to files, create JSON backups, download missing tracks as CSV, or copy playlists to YouTube.</p>
     </div>
   </header>
 
-  <div class="stack" id="cross-import-step">
+  {{if not .HasServer}}
+  <div class="alert alert-warning">Pick a Plex server and music library first: <a href="/setup">set up your server</a>.</div>
+  {{else}}
+  <div class="grid">
+    <section class="panel stack">
+      <div class="panel-header">Export playlist to file</div>
+      <p class="text-muted">Download any Plex playlist as M3U8, M3U, PLS, XSPF, CSV, or plain text.</p>
+      {{if not .PlexPlaylists}}
+      <p class="text-muted">No Plex playlists found.</p>
+      {{else}}
+      <form class="stack stack-sm" method="post" onsubmit="var id=this.querySelector('[name=plexId]').value; if(!id) return false; this.action='/playlists/'+encodeURIComponent(id)+'/export';">
+        <div class="field">
+          <label class="label" for="export-file-playlist">Playlist</label>
+          <select id="export-file-playlist" name="plexId" class="select input-sm" required>
+            {{range .PlexPlaylists}}<option value="{{.ID}}">{{.Name}} ({{.TrackCount}} tracks)</option>{{end}}
+          </select>
+        </div>
+        <div class="field">
+          <label class="label" for="export-file-format">Format</label>
+          <select id="export-file-format" name="format" class="select input-sm">
+            <option value="m3u8">M3U8 (most players)</option>
+            <option value="m3u">M3U</option>
+            <option value="pls">PLS</option>
+            <option value="xspf">XSPF</option>
+            <option value="csv">CSV (spreadsheet)</option>
+            <option value="txt">Text (Artist - Title)</option>
+          </select>
+        </div>
+        <div><button type="submit" class="btn btn-primary btn-sm">Download file</button></div>
+      </form>
+      {{end}}
+    </section>
+
+    <section class="panel stack">
+      <div class="panel-header">Backup &amp; CSV exports</div>
+      <p class="text-muted">Back up multiple playlists into a portable JSON file or export your missing tracks list.</p>
+      <div class="stack stack-sm">
+        <div class="cluster cluster-sm">
+          <a class="btn btn-secondary btn-sm" href="/backup" hx-get="/backup" hx-target="#modal-root" hx-swap="innerHTML">Backup playlists (JSON)&hellip;</a>
+          <a class="btn btn-secondary btn-sm" href="/playlists/export">All playlists (CSV)</a>
+          <a class="btn btn-secondary btn-sm" href="/missing/export">Missing tracks (CSV)</a>
+        </div>
+      </div>
+    </section>
+  </div>
+  {{end}}
+
+  <section class="panel stack" id="cross-import-step">
+    <div class="panel-header">Export to YouTube</div>
     <ol class="steps" aria-label="Steps">
       <li{{if .TargetConnected}} class="is-done"{{else}} aria-current="step"{{end}}>Connect</li>
       <li{{if .TargetConnected}} aria-current="step"{{end}}>Choose playlist</li>
@@ -15,34 +63,24 @@
       <li>Review &amp; create</li>
     </ol>
     {{if not .HasServer}}
-    <div class="alert alert-warning">Pick a Plex server and music library first: <a href="/setup">set up your server</a>.</div>
+    <p class="text-muted">Set up a Plex server above to export playlists to YouTube.</p>
     {{else if not .TargetConnected}}
-    <div class="panel stack">
-      <div class="panel-header">Connect to YouTube</div>
-      <p class="text-muted">
-        Connect your YouTube account to export Plex playlists to YouTube.
-      </p>
-      <p class="text-muted">
-        Connecting creates a new YouTube playlist from your selected Plex playlist; matching happens
-        automatically and unmatched tracks are skipped. You'll be asked to grant permission to manage
-        your YouTube playlists.
-      </p>
-      <div><a class="btn btn-primary btn-sm" href="/cross-import/oauth/youtube">Connect YouTube</a></div>
-    </div>
+    <p class="text-muted">Connect your YouTube account to match and copy Plex playlists directly to YouTube.</p>
+    <div><a class="btn btn-primary btn-sm" href="/cross-import/oauth/youtube">Connect YouTube</a></div>
     {{else}}
     <div id="oauth-services" hx-get="/cross-import/oauth/services" hx-trigger="load" hx-swap="innerHTML"></div>
     <div class="section-heading"><h2>Choose a playlist</h2></div>
     <div id="cross-import-playlists" hx-get="/cross-import/playlists" hx-trigger="load" hx-swap="innerHTML">
-      <div class="row is-items-center"><span class="spinner" aria-hidden="true"></span><span class="text-muted">Loading playlists…</span></div>
+      <div class="row is-items-center"><span class="spinner" aria-hidden="true"></span><span class="text-muted">Loading playlists&hellip;</span></div>
     </div>
     <div id="cross-import-progress"></div>
     {{end}}
-  </div>
+  </section>
 
   <section class="stack">
-    <div class="section-heading"><h2>Past exports</h2></div>
+    <div class="section-heading"><h2>Past YouTube exports</h2></div>
     <div id="cross-import-history" hx-get="/cross-import/history" hx-trigger="load" hx-swap="innerHTML">
-      <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading export history…</p>
+      <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading export history&hellip;</p>
     </div>
   </section>
 </div>

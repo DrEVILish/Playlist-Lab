@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/go-chi/chi/v5"
 
@@ -32,6 +33,7 @@ func RegisterDownloads(r chi.Router, mw *auth.Middleware, h *DownloadsHandler) {
 	r.Group(func(r chi.Router) {
 		r.Use(mw.RequireAuth)
 		r.Get("/downloads", h.page)
+		r.Get("/search", h.page)
 		r.Get("/downloads/search", h.search)
 		r.Post("/downloads/queue", h.queue)
 		r.Get("/downloads/queue", h.queueFragment)
@@ -65,50 +67,148 @@ func (h *DownloadsHandler) page(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type unifiedSearchRow struct {
+	Kind       string // "Track", "Album", "Playlist", "Artist"
+	Title      string
+	Subtitle   string
+	CoverURL   string
+	Meta       string
+	DownloadURL string
+	ImportURL  string
+	SearchTerm string
+}
+
+func isURLQuery(q string) bool {
+	lower := strings.ToLower(q)
+	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
+}
+
+func isDeezerMediaURL(q string) bool {
+	lower := strings.ToLower(q)
+	return strings.Contains(lower, "deezer.com/") && (strings.Contains(lower, "/track/") || strings.Contains(lower, "/album/"))
+}
+
 func (h *DownloadsHandler) search(w http.ResponseWriter, r *http.Request) {
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
-	kind := r.URL.Query().Get("type")
-	if kind != "album" {
-		kind = "track"
-	}
 	if query == "" {
 		h.Tmpl.RenderPartial(w, "partials/downloads_results.html", map[string]any{
 			"Query": "",
-			"Kind":  kind,
-		})
-		return
-	}
-	if h.Deemix == nil {
-		h.Tmpl.RenderPartial(w, "partials/downloads_results.html", map[string]any{
-			"Query": query,
-			"Kind":  kind,
-			"Error": "Deemix service is not configured.",
 		})
 		return
 	}
 
 	data := map[string]any{
 		"Query":       query,
-		"Kind":        kind,
 		"DeemixReady": h.deemixReady(),
 	}
-	if kind == "album" {
-		albums, err := h.Deemix.SearchAlbum(query)
-		if err != nil {
-			slog.Warn("manual download album search failed", "component", "downloads", "query", query, "error", err)
-			data["Error"] = "Could not search Deezer right now. Try again."
-		} else {
-			data["Albums"] = albums
-		}
-	} else {
-		tracks, err := h.Deemix.SearchTrack(query)
-		if err != nil {
-			slog.Warn("manual download track search failed", "component", "downloads", "query", query, "error", err)
-			data["Error"] = "Could not search Deezer right now. Try again."
-		} else {
-			data["Tracks"] = tracks
-		}
+
+	// Direct URL pasted in the unified search bar: offer 1-click download for
+	// Deezer track/album URLs, or playlist import/review for any playlist link.
+	if isURLQuery(query) {
+		data["IsURL"] = true
+		data["IsDeezerMediaURL"] = isDeezerMediaURL(query)
+		h.Tmpl.RenderPartial(w, "partials/downloads_results.html", data)
+		return
 	}
+
+	if h.Deemix == nil {
+		data["Error"] = "Deemix service is not configured."
+		h.Tmpl.RenderPartial(w, "partials/downloads_results.html", data)
+		return
+	}
+
+	var (
+		tracks    []deemix.SearchResult
+		albums    []deemix.AlbumSearchResult
+		playlists []deemix.PlaylistSearchResult
+		artists   []deemix.ArtistSearchResult
+		trackErr  error
+		albumErr  error
+		plErr     error
+		artErr    error
+		wg        sync.WaitGroup
+	)
+	wg.Add(4)
+	go func() { defer wg.Done(); tracks, trackErr = h.Deemix.SearchTrack(query) }()
+	go func() { defer wg.Done(); albums, albumErr = h.Deemix.SearchAlbum(query) }()
+	go func() { defer wg.Done(); playlists, plErr = h.Deemix.SearchPlaylist(query) }()
+	go func() { defer wg.Done(); artists, artErr = h.Deemix.SearchArtist(query) }()
+	wg.Wait()
+
+	if trackErr != nil && albumErr != nil && plErr != nil && artErr != nil {
+		slog.Warn("unified deezer search failed", "component", "downloads", "query", query, "error", trackErr)
+		data["Error"] = "Could not search Deezer right now. Try again."
+		h.Tmpl.RenderPartial(w, "partials/downloads_results.html", data)
+		return
+	}
+
+	var rows []unifiedSearchRow
+	for _, a := range artists {
+		meta := ""
+		if a.NbAlbum > 0 {
+			meta = fmt.Sprintf("%d albums", a.NbAlbum)
+		}
+		rows = append(rows, unifiedSearchRow{
+			Kind:       "Artist",
+			Title:      a.Name,
+			Subtitle:   "Deezer artist",
+			CoverURL:   a.PictureSmall,
+			Meta:       meta,
+			SearchTerm: a.Name,
+		})
+	}
+	for _, t := range tracks {
+		sub := t.Artist.Name
+		if t.Album.Title != "" {
+			sub += " · " + t.Album.Title
+		}
+		meta := ""
+		if t.Duration > 0 {
+			meta = fmt.Sprintf("%d:%02d", t.Duration/60, t.Duration%60)
+		}
+		rows = append(rows, unifiedSearchRow{
+			Kind:        "Track",
+			Title:       t.Title,
+			Subtitle:    sub,
+			CoverURL:    t.Album.CoverSmall,
+			Meta:        meta,
+			DownloadURL: fmt.Sprintf("https://www.deezer.com/track/%d", t.ID),
+		})
+	}
+	for _, al := range albums {
+		meta := fmt.Sprintf("%d tracks", al.NbTracks)
+		if al.NbTracks == 1 {
+			meta = "1 track"
+		}
+		sub := al.Artist.Name
+		if al.RecordType != "" {
+			sub += " · " + al.RecordType
+		}
+		rows = append(rows, unifiedSearchRow{
+			Kind:        "Album",
+			Title:       al.Title,
+			Subtitle:    sub,
+			CoverURL:    al.CoverSmall,
+			Meta:        meta,
+			DownloadURL: fmt.Sprintf("https://www.deezer.com/album/%d", al.ID),
+		})
+	}
+	for _, p := range playlists {
+		meta := fmt.Sprintf("%d tracks", p.NbTracks)
+		sub := "Deezer playlist"
+		if p.User.Name != "" {
+			sub = "By " + p.User.Name
+		}
+		rows = append(rows, unifiedSearchRow{
+			Kind:      "Playlist",
+			Title:     p.Title,
+			Subtitle:  sub,
+			CoverURL:  p.PictureSmall,
+			Meta:      meta,
+			ImportURL: fmt.Sprintf("https://www.deezer.com/playlist/%d", p.ID),
+		})
+	}
+	data["Rows"] = rows
 	h.Tmpl.RenderPartial(w, "partials/downloads_results.html", data)
 }
 
