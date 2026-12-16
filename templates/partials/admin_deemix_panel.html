@@ -267,7 +267,7 @@
             <input id="deemix-execute-command" type="text" name="executeCommand" class="input mono" value="{{$s.ExecuteCommand}}" placeholder="e.g. /path/to/a/post-processing/script">
             <p class="field-hint">Runs as the server process, with the downloaded file's path as its one argument. Admin-only, same trust level as the rest of this panel.</p>
           </div>
-          <div class="row">
+          <div class="columns">
             <div class="field">
               <label class="label" for="deemix-folder-perms">Folder creation mode (octal)</label>
               <input id="deemix-folder-perms" type="text" name="folderPermissions" class="input mono" value="{{$s.FolderPermissions}}" placeholder="0755" pattern="0?[0-7]{3}">

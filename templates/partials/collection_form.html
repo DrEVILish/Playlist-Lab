@@ -13,7 +13,7 @@
      field with a caption underneath, so it's immediately legible as "this
      can't change here" rather than looking like a broken input. */}}
 {{define "collectionRuleFieldSelect"}}
-<select name="ruleField" class="select field">
+<select name="ruleField" class="select input-sm flex-1">
   <option value="genre" {{if eq . "genre"}}selected{{end}}>Genre</option>
   <option value="mood" {{if eq . "mood"}}selected{{end}}>Mood (music)</option>
   <option value="style" {{if eq . "style"}}selected{{end}}>Style (music)</option>
@@ -105,26 +105,26 @@
             {{if .Collection}}
               {{range .Collection.ParsedRules}}
                 {{if ne .Field "unwatched"}}
-                <div class="row is-wrap is-items-end card collection-rule-row">
+                <div class="row is-wrap is-items-center card collection-rule-row">
                   {{template "collectionRuleFieldSelect" .Field}}
-                  <input type="text" name="ruleValue" class="input" value="{{.Value}}" placeholder="value">
+                  <input type="text" name="ruleValue" class="input input-sm flex-1" value="{{.Value}}" placeholder="value">
                   <button type="button" class="btn btn-icon btn-sm" data-remove-rule aria-label="Remove rule">&times;</button>
                 </div>
                 {{end}}
               {{end}}
             {{else}}
-            <div class="row is-wrap is-items-end card collection-rule-row">
+            <div class="row is-wrap is-items-center card collection-rule-row">
               {{template "collectionRuleFieldSelect" ""}}
-              <input type="text" name="ruleValue" class="input" placeholder="value">
+              <input type="text" name="ruleValue" class="input input-sm flex-1" placeholder="value">
               <button type="button" class="btn btn-icon btn-sm" data-remove-rule aria-label="Remove rule">&times;</button>
             </div>
             {{end}}
           </div>
           <button type="button" class="btn btn-secondary btn-sm" data-add-rule>Add Rule</button>
           <template id="collection-rule-row-template">
-            <div class="row is-wrap is-items-end card collection-rule-row">
+            <div class="row is-wrap is-items-center card collection-rule-row">
               {{template "collectionRuleFieldSelect" ""}}
-              <input type="text" name="ruleValue" class="input" placeholder="value">
+              <input type="text" name="ruleValue" class="input input-sm flex-1" placeholder="value">
               <button type="button" class="btn btn-icon btn-sm" data-remove-rule aria-label="Remove rule">&times;</button>
             </div>
           </template>
@@ -192,9 +192,9 @@
             <div id="collection-search-results"></div>
             <ul id="collection-manual-items" class="list">
               {{range .ManualItems}}
-              <li>
+              <li class="list-item">
                 <span>{{.Title}}{{if .Artist}} — {{.Artist}}{{end}}</span>
-                <button type="button" class="btn btn-icon btn-sm" title="Remove" aria-label="Remove {{.Title}}"
+                <button type="button" class="btn btn-icon btn-sm push" title="Remove" aria-label="Remove {{.Title}}"
                   hx-delete="/collections/{{$.Collection.ID}}/manual-items/{{.RatingKey}}" hx-target="#collection-manual-items" hx-swap="outerHTML">&times;</button>
               </li>
               {{end}}
@@ -224,8 +224,8 @@
           {{if and .Collection .Collection.PlexCollectionID.Valid}}
           <div class="field">
             <label class="label" for="collection-poster-url">Poster</label>
-            <div class="grid">
-              <input id="collection-poster-url" type="text" class="input" name="imageUrl" placeholder="Image URL">
+            <div class="input-group">
+              <input id="collection-poster-url" type="text" class="input input-sm" name="imageUrl" placeholder="Image URL">
               <button type="button" class="btn btn-secondary btn-sm"
                 hx-post="/collections/{{.Collection.ID}}/poster" hx-include="#collection-poster-url"
                 hx-target="#collection-poster-status" hx-swap="innerHTML">Set Poster</button>

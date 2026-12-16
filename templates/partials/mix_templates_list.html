@@ -12,18 +12,18 @@
     <button type="button" class="btn btn-primary btn-sm" hx-get="/mix-templates/new" hx-target="#modal-root" hx-swap="innerHTML">New saved mix</button>
   </div>
   {{else}}
-  <div class="grid" role="list">
+  <div class="grid is-items-stretch" role="list">
     {{range .Templates}}
     <article class="card stack stack-sm" role="listitem">
       <div class="row is-items-center is-justify-between">
-        <h3 class="field-group-title">{{.Name}}</h3>
+        <strong>{{.Name}}</strong>
         <span class="badge badge-accent">{{.MixType}}</span>
       </div>
       {{if .Description.Valid}}<p>{{.Description.String}}</p>{{end}}
       <p class="text-muted">{{.Metadata}}</p>
       <p class="field-hint">Used {{.UseCount}} {{if eq .UseCount 1}}time{{else}}times{{end}} &middot; {{.DateLabel}}</p>
 
-      <form class="cluster cluster-sm" aria-label="Template actions"
+      <form class="card-footer cluster cluster-sm" aria-label="Template actions"
         hx-post="/mix-templates/{{.ID}}/generate" hx-target="#notifications" hx-swap="innerHTML">
         <input type="hidden" name="playlistName" value="{{.Name}}">
         <button type="submit" class="btn btn-primary btn-sm" aria-label="Generate mix from {{.Name}} template">Generate</button>

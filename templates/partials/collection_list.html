@@ -37,13 +37,13 @@
           <button type="button" class="btn btn-ghost btn-sm" hx-get="{{.Query.SortHref "name"}}" hx-target="#collections-list" hx-swap="innerHTML" hx-push-url="true">Name</button>
           <details class="anchor">
             <summary class="btn btn-ghost btn-icon btn-sm{{if .Filter.Search}} is-active{{end}}" title="Search" aria-label="Search"><svg class="icon" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg></summary>
-            <form class="dropdown is-below th-filter-menu" action="/collections" method="get" hx-get="/collections" hx-target="#collections-list" hx-swap="innerHTML" hx-push-url="true">
+            <form class="dropdown is-below stack stack-sm th-filter-menu" action="/collections" method="get" hx-get="/collections" hx-target="#collections-list" hx-swap="innerHTML" hx-push-url="true">
               <!-- Preserves every OTHER active filter/sort param when
                    submitting this one - fLibrary/fServer can now hold more
                    than one value (multi-select), so every value has to
                    round-trip, not just the first. -->
               {{range $k, $v := .Query}}{{if ne $k "q"}}{{range $val := $v}}<input type="hidden" name="{{$k}}" value="{{$val}}">{{end}}{{end}}{{end}}
-              <input type="search" name="q" value="{{.Filter.Search}}" placeholder="Search collections..." class="input" autofocus>
+              <input type="search" name="q" value="{{.Filter.Search}}" placeholder="Search collections..." class="input input-sm" autofocus>
               <button type="submit" class="btn btn-primary btn-sm">Search</button>
             </form>
           </details>
@@ -147,7 +147,7 @@
           <button type="button" class="btn btn-ghost btn-sm" hx-get="{{.Query.SortHref "lastRun"}}" hx-target="#collections-list" hx-swap="innerHTML" hx-push-url="true">Last Run</button>
           <details class="anchor">
             <summary class="btn btn-ghost btn-icon btn-sm{{if .Filter.LastRun}} is-active{{end}}" title="Filter" aria-label="Filter"><svg class="icon" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg></summary>
-            <div class="dropdown is-below th-filter-menu">
+            <div class="dropdown is-below is-end th-filter-menu">
               <button type="button" class="dropdown-item th-filter-option{{if not .Filter.LastRun}} is-active{{end}}" hx-get="{{.Query.With "fLastRun" ""}}" hx-target="#collections-list" hx-swap="innerHTML" hx-push-url="true">Any</button>
               <button type="button" class="dropdown-item th-filter-option{{if eq .Filter.LastRun "success"}} is-active{{end}}" hx-get="{{.Query.With "fLastRun" "success"}}" hx-target="#collections-list" hx-swap="innerHTML" hx-push-url="true">Succeeded</button>
               <button type="button" class="dropdown-item th-filter-option{{if eq .Filter.LastRun "failed"}} is-active{{end}}" hx-get="{{.Query.With "fLastRun" "failed"}}" hx-target="#collections-list" hx-swap="innerHTML" hx-push-url="true">Failed</button>
@@ -161,7 +161,7 @@
           <button type="button" class="btn btn-ghost btn-sm" hx-get="{{.Query.SortHref "nextRun"}}" hx-target="#collections-list" hx-swap="innerHTML" hx-push-url="true">Next Run</button>
           <details class="anchor">
             <summary class="btn btn-ghost btn-icon btn-sm{{if .Filter.NextRun}} is-active{{end}}" title="Filter" aria-label="Filter"><svg class="icon" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg></summary>
-            <div class="dropdown is-below th-filter-menu">
+            <div class="dropdown is-below is-end th-filter-menu">
               <button type="button" class="dropdown-item th-filter-option{{if not .Filter.NextRun}} is-active{{end}}" hx-get="{{.Query.With "fNextRun" ""}}" hx-target="#collections-list" hx-swap="innerHTML" hx-push-url="true">Any</button>
               <button type="button" class="dropdown-item th-filter-option{{if eq .Filter.NextRun "due"}} is-active{{end}}" hx-get="{{.Query.With "fNextRun" "due"}}" hx-target="#collections-list" hx-swap="innerHTML" hx-push-url="true">Due now</button>
               <button type="button" class="dropdown-item th-filter-option{{if eq .Filter.NextRun "upcoming"}} is-active{{end}}" hx-get="{{.Query.With "fNextRun" "upcoming"}}" hx-target="#collections-list" hx-swap="innerHTML" hx-push-url="true">Upcoming</button>
@@ -176,10 +176,10 @@
           <button type="button" class="btn btn-ghost btn-sm" hx-get="{{.Query.SortHref "dateAdded"}}" hx-target="#collections-list" hx-swap="innerHTML" hx-push-url="true">Date Added</button>
           <details class="anchor">
             <summary class="btn btn-ghost btn-icon btn-sm{{if or .Filter.AddedAfter .Filter.AddedBefore}} is-active{{end}}" title="Filter" aria-label="Filter"><svg class="icon" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg></summary>
-            <form class="dropdown is-below th-filter-menu" action="/collections" method="get" hx-get="/collections" hx-target="#collections-list" hx-swap="innerHTML" hx-push-url="true">
+            <form class="dropdown is-below is-end stack stack-sm th-filter-menu" action="/collections" method="get" hx-get="/collections" hx-target="#collections-list" hx-swap="innerHTML" hx-push-url="true">
               {{range $k, $v := .Query}}{{if and (ne $k "fAddedAfter") (ne $k "fAddedBefore")}}{{range $val := $v}}<input type="hidden" name="{{$k}}" value="{{$val}}">{{end}}{{end}}{{end}}
-              <input type="date" name="fAddedAfter" value="{{.Filter.AddedAfter}}" class="input">
-              <input type="date" name="fAddedBefore" value="{{.Filter.AddedBefore}}" class="input">
+              <input type="date" name="fAddedAfter" value="{{.Filter.AddedAfter}}" class="input input-sm">
+              <input type="date" name="fAddedBefore" value="{{.Filter.AddedBefore}}" class="input input-sm">
               <button type="submit" class="btn btn-primary btn-sm">Apply</button>
             </form>
           </details>
