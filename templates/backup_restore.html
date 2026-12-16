@@ -11,8 +11,8 @@
       existing playlist.
     </p>
     <form class="input-group form-measure" hx-post="/backup/restore" hx-target="#backup-restore-results" hx-swap="innerHTML" hx-encoding="multipart/form-data">
-      <input type="file" name="file" accept=".json" class="input" aria-label="Backup file" required>
-      <button type="submit" class="btn btn-primary">Restore</button>
+      <input type="file" name="file" accept=".json" class="input input-sm" aria-label="Backup file" required>
+      <button type="submit" class="btn btn-primary btn-sm">Restore</button>
     </form>
     <div id="backup-restore-results" class="stack stack-sm"></div>
   </section>

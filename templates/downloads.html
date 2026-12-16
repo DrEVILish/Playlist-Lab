@@ -18,8 +18,8 @@
     </div>
     <form class="input-group" hx-get="/downloads/search" hx-target="#downloads-results" hx-swap="innerHTML"
       hx-trigger="submit, input changed delay:350ms from:#downloads-search-input, search from:#downloads-search-input">
-      <input id="downloads-search-input" class="input" type="search" name="q" value="{{.InitialQuery}}" placeholder="Search tracks, albums, playlists, artists, or paste a link&hellip;" aria-label="Search Deezer or paste a link"{{if not .InitialQuery}} autofocus{{end}}>
-      <button type="submit" class="btn btn-primary">Search</button>
+      <input id="downloads-search-input" class="input input-sm" type="search" name="q" value="{{.InitialQuery}}" placeholder="Search tracks, albums, playlists, artists, or paste a link&hellip;" aria-label="Search Deezer or paste a link"{{if not .InitialQuery}} autofocus{{end}}>
+      <button type="submit" class="btn btn-primary btn-sm">Search</button>
     </form>
     {{if .InitialQuery}}
     <div id="downloads-results" class="stack stack-sm" hx-get="/downloads/search" hx-include="#downloads-search-input" hx-trigger="load" hx-swap="innerHTML">

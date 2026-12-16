@@ -64,8 +64,8 @@
   <form class="field" hx-post="/cross-import/execute/{{$sid}}" hx-target="#notifications" hx-swap="innerHTML">
     <label class="label" for="ci-playlist-name">Playlist name</label>
     <div class="input-group">
-      <input class="input" type="text" id="ci-playlist-name" name="playlistName" value="{{.PlaylistName}}" required>
-      <button type="submit" class="btn btn-primary">Confirm Import ({{.MatchedCount}} tracks)</button>
+      <input class="input input-sm" type="text" id="ci-playlist-name" name="playlistName" value="{{.PlaylistName}}" required>
+      <button type="submit" class="btn btn-primary btn-sm">Confirm Import ({{.MatchedCount}} tracks)</button>
     </div>
   </form>
 </div>
