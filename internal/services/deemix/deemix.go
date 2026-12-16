@@ -353,6 +353,30 @@ func (s *Service) SearchArtist(term string) ([]ArtistSearchResult, error) {
 	return data.Data, nil
 }
 
+// ArtistAlbums returns an artist's releases (albums, EPs, singles) from Deezer.
+func (s *Service) ArtistAlbums(artistID int) ([]AlbumSearchResult, error) {
+	var data struct {
+		Data []AlbumSearchResult `json:"data"`
+	}
+	endpoint := fmt.Sprintf("https://api.deezer.com/artist/%d/albums?limit=25", artistID)
+	if err := publicAPIGet(endpoint, &data); err != nil {
+		return nil, err
+	}
+	return data.Data, nil
+}
+
+// ArtistTopTracks returns an artist's top tracks from Deezer.
+func (s *Service) ArtistTopTracks(artistID int) ([]SearchResult, error) {
+	var data struct {
+		Data []SearchResult `json:"data"`
+	}
+	endpoint := fmt.Sprintf("https://api.deezer.com/artist/%d/top?limit=15", artistID)
+	if err := publicAPIGet(endpoint, &data); err != nil {
+		return nil, err
+	}
+	return data.Data, nil
+}
+
 // ListQueue returns a snapshot of the in-memory download queue with active
 // downloads listed before completed/failed/cancelled ones. Non-admin callers
 // only see their own downloads.

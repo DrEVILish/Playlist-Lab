@@ -32,6 +32,11 @@
   <span class="empty-state-hint">Try a different track, album, playlist, or artist name, or paste a direct URL.</span>
 </div>
 {{else}}
+{{if .ArtistHeading}}
+<div class="row is-items-center is-justify-between is-wrap">
+  <strong>Releases by {{.ArtistHeading}}</strong>
+</div>
+{{end}}
 <div class="cluster cluster-sm" role="group" aria-label="Filter results by type">
   <div class="segmented">
     <button type="button" class="segmented-item is-active" onclick="filterSearchKind(this, '')">All</button>
@@ -86,10 +91,10 @@
               <button type="submit" class="btn btn-primary btn-sm" hx-post="/import/preview" hx-target="#modal-root" hx-swap="beforeend" hx-disabled-elt="this">Review</button>
               <button type="submit" class="btn btn-secondary btn-sm" hx-post="/import" hx-target="#notifications" hx-swap="innerHTML" hx-disabled-elt="this">Import</button>
             </form>
-            {{else if .SearchTerm}}
+            {{else if .ArtistID}}
             <button type="button" class="btn btn-secondary btn-sm"
-              onclick="var el=document.getElementById('downloads-search-input'); if(el){ el.value=this.dataset.term; el.dispatchEvent(new Event('search',{bubbles:true})); }"
-              data-term="{{.SearchTerm}}">Show releases</button>
+              hx-get="/downloads/artist/{{.ArtistID}}?name={{.Title | urlquery}}"
+              hx-target="#downloads-results" hx-swap="innerHTML" hx-disabled-elt="this">Show releases</button>
             {{end}}
           </div>
         </td>

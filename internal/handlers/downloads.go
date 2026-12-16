@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -36,6 +37,7 @@ func RegisterDownloads(r chi.Router, mw *auth.Middleware, h *DownloadsHandler) {
 		r.Get("/downloads", h.page)
 		r.Get("/search", h.page)
 		r.Get("/downloads/search", h.search)
+		r.Get("/downloads/artist/{id}", h.artistReleases)
 		r.Post("/downloads/queue", h.queue)
 		r.Get("/downloads/queue", h.queueFragment)
 		r.Post("/downloads/queue/cancel", h.cancel)
@@ -77,7 +79,7 @@ type unifiedSearchRow struct {
 	Meta        string
 	DownloadURL string
 	ImportURL   string
-	SearchTerm  string
+	ArtistID    int
 	score       int
 }
 
@@ -220,12 +222,12 @@ func (h *DownloadsHandler) search(w http.ResponseWriter, r *http.Request) {
 			meta = fmt.Sprintf("%d albums", a.NbAlbum)
 		}
 		row := unifiedSearchRow{
-			Kind:       "Artist",
-			Title:      a.Name,
-			Subtitle:   "Deezer artist",
-			CoverURL:   a.PictureSmall,
-			Meta:       meta,
-			SearchTerm: a.Name,
+			Kind:     "Artist",
+			Title:    a.Name,
+			Subtitle: "Deezer artist",
+			CoverURL: a.PictureSmall,
+			Meta:     meta,
+			ArtistID: a.ID,
 		}
 		row.score = scoreUnifiedSearchRow(query, row, i)
 		rows = append(rows, row)
@@ -288,6 +290,88 @@ func (h *DownloadsHandler) search(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, row)
 	}
 	data["Rows"] = rankUnifiedSearchRows(query, rows)
+	h.Tmpl.RenderPartial(w, "partials/downloads_results.html", data)
+}
+
+func (h *DownloadsHandler) artistReleases(w http.ResponseWriter, r *http.Request) {
+	artistID, err := strconv.Atoi(chi.URLParam(r, "id"))
+	if err != nil || artistID <= 0 || h.Deemix == nil {
+		h.Tmpl.RenderPartial(w, "partials/downloads_results.html", map[string]any{
+			"Query": "artist",
+			"Error": "Invalid artist.",
+		})
+		return
+	}
+	artistName := strings.TrimSpace(r.URL.Query().Get("name"))
+	var (
+		albums   []deemix.AlbumSearchResult
+		tracks   []deemix.SearchResult
+		albumErr error
+		trackErr error
+		wg       sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() { defer wg.Done(); albums, albumErr = h.Deemix.ArtistAlbums(artistID) }()
+	go func() { defer wg.Done(); tracks, trackErr = h.Deemix.ArtistTopTracks(artistID) }()
+	wg.Wait()
+
+	data := map[string]any{
+		"Query":         artistName,
+		"ArtistHeading": artistName,
+		"DeemixReady":   h.deemixReady(),
+	}
+	if albumErr != nil && trackErr != nil {
+		slog.Warn("artist releases lookup failed", "component", "downloads", "artistId", artistID, "error", albumErr)
+		data["Error"] = "Could not load releases from Deezer right now. Try again."
+		h.Tmpl.RenderPartial(w, "partials/downloads_results.html", data)
+		return
+	}
+
+	var rows []unifiedSearchRow
+	for _, al := range albums {
+		meta := fmt.Sprintf("%d tracks", al.NbTracks)
+		if al.NbTracks == 1 {
+			meta = "1 track"
+		}
+		sub := artistName
+		if al.RecordType != "" {
+			if sub != "" {
+				sub += " · " + al.RecordType
+			} else {
+				sub = al.RecordType
+			}
+		}
+		rows = append(rows, unifiedSearchRow{
+			Kind:        "Album",
+			Title:       al.Title,
+			Subtitle:    sub,
+			CoverURL:    al.CoverSmall,
+			Meta:        meta,
+			DownloadURL: fmt.Sprintf("https://www.deezer.com/album/%d", al.ID),
+		})
+	}
+	for _, t := range tracks {
+		sub := t.Artist.Name
+		if sub == "" {
+			sub = artistName
+		}
+		if t.Album.Title != "" {
+			sub += " · " + t.Album.Title
+		}
+		meta := ""
+		if t.Duration > 0 {
+			meta = fmt.Sprintf("%d:%02d", t.Duration/60, t.Duration%60)
+		}
+		rows = append(rows, unifiedSearchRow{
+			Kind:        "Track",
+			Title:       t.Title,
+			Subtitle:    sub,
+			CoverURL:    t.Album.CoverSmall,
+			Meta:        meta,
+			DownloadURL: fmt.Sprintf("https://www.deezer.com/track/%d", t.ID),
+		})
+	}
+	data["Rows"] = rows
 	h.Tmpl.RenderPartial(w, "partials/downloads_results.html", data)
 }
 
