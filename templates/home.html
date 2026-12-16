@@ -37,6 +37,7 @@
         <a class="segmented-item{{if .Filter.Attention}} is-active{{end}}" href="{{.Query.WithOnly "fAttention" "1" "fSchedule"}}" title="Has missing tracks, or its last refresh failed">Needs attention{{with .TotalAttention}} <span class="badge badge-warning">{{.}}</span>{{end}}</a>
         <a class="segmented-item{{if eq .Filter.Schedule "on"}} is-active{{end}}" href="{{.Query.WithOnly "fSchedule" "on" "fAttention"}}">Scheduled</a>
       </nav>
+      <button type="button" class="btn btn-secondary btn-sm{{if .Filter.Source}} is-active{{end}}" popovertarget="filter-source" aria-label="Filter by source">{{if .Filter.Source}}Source: {{sourceLabel .Filter.Source}}{{else}}Source &#9662;{{end}}</button>
       <form method="get" action="/" class="cluster cluster-sm">
         {{range $k, $v := .Query}}{{if ne $k "sort"}}<input type="hidden" name="{{$k}}" value="{{index $v 0}}">{{end}}{{end}}
         <select name="sort" aria-label="Sort playlists by" class="select input-sm is-auto" onchange="this.form.submit()">
@@ -81,49 +82,24 @@
       {{end}}
     </div>
   {{else}}
-  <!-- Row checkboxes, the bulk bar, and the table share one <form> so a
-       native submit carries every checked "id" along. The column filter
-       forms live outside it (below): a form can't nest in a form. -->
-  <form method="post" class="stack bulk-select-scope">
-    <!-- .bulk-bar before the table shows itself while a row is checked. -->
-    <div class="bulk-bar" role="toolbar" aria-label="Selected playlists">
-      <span class="bulk-bar-count" data-bulk-count aria-live="polite">Selected</span>
-      <button type="submit" formaction="/backup/export" formmethod="get" class="btn btn-secondary btn-sm">Save backup</button>
-      <button type="submit" formaction="/playlists/export" formmethod="get" class="btn btn-secondary btn-sm">Save CSV</button>
-      <span class="cluster cluster-sm">
-        <input type="text" name="targetName" class="input input-sm is-auto" placeholder="Name for merged playlist" aria-label="Name for the merged playlist" onkeydown="if(event.key==='Enter'){event.preventDefault();this.nextElementSibling.click();}">
-        <button type="button" class="btn btn-secondary btn-sm" hx-post="/playlists/merge" hx-include="closest form" hx-swap="none" title="Combine the selected playlists' tracks into one new playlist">Merge</button>
-      </span>
-      <button type="button" class="btn btn-danger btn-sm" hx-post="/playlists/bulk-delete" hx-include="closest form" hx-swap="none" hx-confirm="Delete the selected playlists from Plex? This can't be undone.">Delete</button>
-    </div>
-    <!-- A capped scroller (ftl's --scroll-max) so the sticky header sticks
-         inside it; it also scrolls sideways on a phone. -->
+  <div class="stack">
     <div class="table-wrap" tabindex="0" role="region" aria-label="Playlists">
     <table class="table is-sticky is-stacked-md is-fixed playlists-table">
       <colgroup>
-        <col style="width: 2.5rem">
-        <col style="width: 30%">
-        <col style="width: 11%">
-        <col style="width: 8%">
+        <col style="width: 38%">
         <col style="width: 10%">
-        <col style="width: 9%">
-        <col style="width: 16%">
+        <col style="width: 12%">
         <col style="width: 11%">
+        <col style="width: 16%">
+        <col style="width: 10%">
         <col style="width: 3rem">
       </colgroup>
       <thead>
         <tr>
-          <th class="col-select"><input type="checkbox" class="checkbox select-all-in-table" aria-label="Select all playlists"></th>
           <th{{with ariaSort "name" $.Sort $.Dir}} aria-sort="{{.}}"{{end}} tabindex="0" data-sort-href="{{$.Query.SortHref "name"}}">
             <span class="row is-gap-2xs is-items-center">
               <span>Playlist</span>
               <button type="button" class="btn btn-icon is-clear btn-sm{{if .Filter.Search}} is-active{{end}}"{{if .Filter.Search}} aria-pressed="true"{{end}} popovertarget="filter-name" title="Filter" aria-label="Filter Playlist"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg></button>
-            </span>
-          </th>
-          <th{{with ariaSort "source" $.Sort $.Dir}} aria-sort="{{.}}"{{end}} tabindex="0" data-sort-href="{{$.Query.SortHref "source"}}">
-            <span class="row is-gap-2xs is-items-center">
-              <span>Source</span>
-              <button type="button" class="btn btn-icon is-clear btn-sm{{if .Filter.Source}} is-active{{end}}"{{if .Filter.Source}} aria-pressed="true"{{end}} popovertarget="filter-source" title="Filter" aria-label="Filter Source"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg></button>
             </span>
           </th>
           <th{{with ariaSort "tracks" $.Sort $.Dir}} aria-sort="{{.}}"{{end}} tabindex="0" data-sort-href="{{$.Query.SortHref "tracks"}}">
@@ -167,18 +143,14 @@
         <tr data-row-menu data-plex-id="{{.PlexID}}" tabindex="0" aria-expanded="false"
             hx-on:click="if(!isRowActionTarget(event)) toggleRowPreview(this.dataset.plexId, '/playlists/' + encodeURIComponent(this.dataset.plexId) + '/preview', this)"
             hx-on:keydown="if((event.key==='Enter'||event.key===' ')&&!isRowActionTarget(event)){event.preventDefault(); toggleRowPreview(this.dataset.plexId, '/playlists/' + encodeURIComponent(this.dataset.plexId) + '/preview', this);}">
-          <td><input type="checkbox" name="id" value="{{.PlexID}}" class="checkbox row-select" aria-label="Select {{.Name}}"></td>
           <td data-label="Playlist">
             <span class="row is-gap-s is-items-center">
+              {{template "playlistSource" .}}
               {{if .CoverURL}}<img src="{{.CoverURL}}" alt="" loading="lazy" class="avatar avatar-sm">{{end}}
-              <!-- Plain text, not a link: a link in a selected row takes the
-                   theme's link colour over the selection colour and can
-                   vanish (FTL_ISSUES.md #14). The pencil opens the editor. -->
               <span>{{.Name}}</span>
               {{if .NeedsAttention}}<span class="lamp is-warn" title="{{if .ScheduleFailed}}Last refresh failed{{else}}Has missing tracks{{end}}" aria-label="Needs attention"></span>{{end}}
             </span>
           </td>
-          <td data-label="Source">{{template "playlistSource" .}}</td>
           <td data-label="Tracks" class="mono">{{.TrackCount}}</td>
           <td data-label="Duration" class="mono">{{formatDuration .Duration}}</td>
           <td data-label="Missing">
@@ -210,13 +182,13 @@
         </tr>
         {{if .MissingCount}}
         <tr id="missing-row-{{.DBID}}" hidden>
-          <td colspan="9"><div id="missing-row-{{.DBID}}-content" class="missing-tracks-scope"></div></td>
+          <td colspan="7"><div id="missing-row-{{.DBID}}-content" class="missing-tracks-scope"></div></td>
         </tr>
         {{end}}
         <!-- Read-only track-list preview: lazy-loaded on
              first expand, then just shown/hidden. -->
         <tr id="preview-row-{{.PlexID}}" hidden>
-          <td colspan="9"><div id="preview-row-{{.PlexID}}-content"></div></td>
+          <td colspan="7"><div id="preview-row-{{.PlexID}}-content"></div></td>
         </tr>
         {{end}}
       </tbody>
@@ -311,7 +283,7 @@
       })();
     </script>
 
-  </form>
+  </div>
   <!-- Column filters: popovers (top layer, so the scrolling table can't clip
        them), each opened by its header's funnel button. On a phone the table
        scrolls sideways with the checkbox and name columns frozen. -->
@@ -362,13 +334,47 @@
 </div>
 {{end}}
 
-{{/* playlistSource: the source's name, linking out to it when there is
-     a URL. Plain text, not the brand wordmark: those are drawn for one
-     background and vanish on others across themes. */}}
+{{/* playlistSource: source brand logo icon, placed to the left of the
+     playlist cover & title, linking out to the original source when a URL is
+     present. */}}
+{{define "playlistSourceIcon"}}
+{{- if eq . "spotify" -}}
+<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#1DB954"/><path d="M17.2 10.7c-2.9-1.7-7.7-1.9-10.5-1a.85.85 0 1 1-.5-1.6c3.2-1 8.5-.8 11.9 1.2a.85.85 0 0 1-.9 1.4zm-.1 2.7a.7.7 0 0 1-1 .2c-2.4-1.5-6.1-1.9-8.9-1a.7.7 0 1 1-.4-1.3c3.3-1 7.3-.5 10.1 1.2.3.2.4.6.2.9zm-1.1 2.6a.55.55 0 0 1-.8.2c-2.1-1.3-4.7-1.6-7.8-.9a.55.55 0 1 1-.2-1.1c3.4-.8 6.3-.4 8.6 1 .3.2.4.5.2.8z" fill="#fff"/></svg>
+{{- else if eq . "deezer" -}}
+<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#A238FF"/><path d="M12 18.2c-2.6-2-6.2-4.6-6.2-7.8 0-2 1.5-3.4 3.3-3.4 1.2 0 2.3.6 2.9 1.6.6-1 1.7-1.6 2.9-1.6 1.8 0 3.3 1.4 3.3 3.4 0 3.2-3.6 5.8-6.2 7.8z" fill="#fff"/></svg>
+{{- else if eq . "apple" -}}
+<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="5" fill="#FA243C"/><path d="M16.5 6.5v8.2a2.3 2.3 0 1 1-1.5-2.1V9.2l-5 1.1v5.9a2.3 2.3 0 1 1-1.5-2.1V8.2l8-1.7z" fill="#fff"/></svg>
+{{- else if or (eq . "youtube") (eq . "youtube-music") -}}
+<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="4" width="22" height="16" rx="4" fill="#FF0000"/><polygon points="10,8.5 16.5,12 10,15.5" fill="#fff"/></svg>
+{{- else if eq . "billboard" -}}
+<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="4" fill="#18181b"/><text x="12" y="16.5" text-anchor="middle" font-size="13" font-weight="800" font-family="sans-serif" fill="#F5A623">B</text></svg>
+{{- else if eq . "aria" -}}
+<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="4" fill="#00B4D8"/><text x="12" y="16.5" text-anchor="middle" font-size="13" font-weight="800" font-family="sans-serif" fill="#fff">A</text></svg>
+{{- else if eq . "listenbrainz" -}}
+<svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="12,1.5 21,6.5 21,17.5 12,22.5" fill="#EB743B"/><polygon points="12,1.5 3,6.5 3,17.5 12,22.5" fill="#353070"/></svg>
+{{- else if eq . "lastfm" -}}
+<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="4" fill="#D51007"/><text x="12" y="16" text-anchor="middle" font-size="11" font-weight="800" font-family="sans-serif" fill="#fff">fm</text></svg>
+{{- else if eq . "tidal" -}}
+<svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="6,7 9,10 6,13 3,10" fill="currentColor"/><polygon points="12,7 15,10 12,13 9,10" fill="currentColor"/><polygon points="18,7 21,10 18,13 15,10" fill="currentColor"/><polygon points="12,13 15,16 12,19 9,16" fill="currentColor"/></svg>
+{{- else if eq . "qobuz" -}}
+<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.5" fill="#2B82D9"/><circle cx="12" cy="12" r="4" fill="none" stroke="#fff" stroke-width="2.2"/><line x1="14.5" y1="14.5" x2="18.5" y2="18.5" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>
+{{- else if eq . "amazon" -}}
+<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="5" fill="#00A8E1"/><path d="M6.5 14.5c3.2 2.4 7.8 2.4 11 0" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/><path d="M16 12.8l2.2 1.2-.8 2.4" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+{{- else if eq . "ai" -}}
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z" fill="var(--accent)"/></svg>
+{{- else if eq . "file" -}}
+<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="var(--muted)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+{{- else -}}
+<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="4" fill="#282A2D"/><polygon points="8,5 13,5 17.5,12 13,19 8,19 12.5,12" fill="#E5A00D"/></svg>
+{{- end -}}
+{{end}}
+
 {{define "playlistSource"}}
-{{if eq .Source "plex"}}<span class="text-muted">&mdash;</span>
-{{else if .SourceURL}}<a href="{{.SourceURL}}" target="_blank" rel="noopener noreferrer" title="Open on {{sourceLabel .Source}}">{{sourceLabel .Source}}&nbsp;&#8599;</a>
-{{else}}{{sourceLabel .Source}}{{end}}
+{{- if .SourceURL -}}
+<a class="source-logo-link" href="{{.SourceURL}}" target="_blank" rel="noopener noreferrer" title="Open on {{sourceLabel .Source}}" aria-label="Open on {{sourceLabel .Source}}">{{template "playlistSourceIcon" .Source}}</a>
+{{- else -}}
+<span class="source-logo" title="{{sourceLabel .Source}}" aria-label="{{sourceLabel .Source}}">{{template "playlistSourceIcon" .Source}}</span>
+{{- end -}}
 {{end}}
 
 {{/* playlistRowActions: the per-playlist actions, rendered as items of the
