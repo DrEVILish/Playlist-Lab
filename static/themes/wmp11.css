@@ -147,6 +147,7 @@ table {
   --z-modal: 1000;
   --z-drawer: 1040;
   --z-dropdown: 1050;
+  --z-popover: 1060;
   --z-toast: 1100;
   --z-tooltip: 1200;
   --z-window: var(--window-focus-z, 1500);
@@ -476,10 +477,11 @@ a { color: var(--link, var(--accent)); }
 /* .input-group — an input with joined addons: a unit label, a static
    prefix, or an attached button. Children share one border; only the
    outer ends keep their radius. */
-.input-group { display: flex; align-items: stretch; width: 100%; }
-.input-group > * { position: relative; }
+.input-group { display: flex; align-items: stretch; width: 100%; max-inline-size: 100%; }
+.input-group > * { position: relative; min-width: 0; }
 .input-group > .input,
 .input-group > .select { flex: 1; min-width: 0; width: auto; }
+.input-group > :is(.btn, .input-addon) { flex-shrink: 0; white-space: nowrap; }
 .input-group > :not(:first-child) {
   border-start-start-radius: 0;
   border-end-start-radius: 0;
@@ -489,7 +491,7 @@ a { color: var(--link, var(--accent)); }
   border-start-end-radius: 0;
   border-end-end-radius: 0;
 }
-.input-group > :focus-visible { z-index: var(--z-raised); }
+.input-group > :is(:hover, :focus, :focus-within, :focus-visible) { z-index: var(--z-raised); }
 .input-addon {
   display: inline-flex;
   align-items: center;
@@ -687,6 +689,10 @@ button.switch:disabled { opacity: 0.5; cursor: var(--cursor-not-allowed, not-all
   padding: var(--surface-pad);
 }
 .panel-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--panel-header-gap, var(--space-2xs) var(--space-xs));
   margin: calc(-1 * var(--surface-pad, 1rem)) calc(-1 * var(--surface-pad, 1rem)) var(--space-m);
   padding: var(--panel-header-pad, var(--space-xs) var(--surface-pad, 1rem));
   background: var(--panel-header-bg, transparent);
@@ -697,6 +703,13 @@ button.switch:disabled { opacity: 0.5; cursor: var(--cursor-not-allowed, not-all
   font-size: 0.85em;
   letter-spacing: var(--label-tracking, normal);
   text-transform: var(--label-transform, none);
+}
+.panel-header > :is(h1, h2, h3, h4, h5, h6, .panel-title) {
+  margin: 0;
+  min-inline-size: 0;
+}
+.panel-header > :is(.btn, .btn-icon, .badge, .cluster, .btn-group) {
+  flex-shrink: 0;
 }
 
 /* Fixed overlay shipped here rather than left to each app: it's the
@@ -723,8 +736,9 @@ button.switch:disabled { opacity: 0.5; cursor: var(--cursor-not-allowed, not-all
   /* width, not just max-width: inside the flex overlay a modal would
      otherwise shrink to its content and change width as it changes. */
   width: min(32rem, calc(100vw - 2rem));
-  max-width: min(32rem, calc(100vw - 2rem));
+  max-width: min(32rem, calc(100vw - 2rem - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
   max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
   overflow: auto;
 }
 .modal-header {
@@ -736,6 +750,15 @@ button.switch:disabled { opacity: 0.5; cursor: var(--cursor-not-allowed, not-all
   background: var(--modal-header-bg, transparent);
   color: var(--modal-header-fg, inherit);
   font-weight: 600;
+}
+.modal-header > :is(h1, h2, h3, h4, h5, h6, .modal-title, span:first-child) {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.modal-header > :is(.btn-min, .btn-max, .btn-close) {
+  flex: none;
 }
 .modal-header > .btn-close {
   /* --btn-close-order: -1 with --btn-close-push: 0 puts it at the start
@@ -1003,10 +1026,14 @@ dialog.modal:modal:not(:where(.is-maximized, .window-max:checked + .modal)) {
   align-items: center;
   flex-wrap: wrap;
   gap: 0.5rem;
+  min-inline-size: 0;
+  max-inline-size: 100%;
   padding: var(--toolbar-pad, var(--space-xs));
   background: var(--toolbar-bg, var(--surface));
   border-bottom: 1px solid var(--border);
 }
+.toolbar > :is(.btn, .btn-icon, .toggle-btn, .badge, .status, .chip, .tag, .btn-group, .segmented, .toggle-group) { flex-shrink: 0; }
+.toolbar > :is(.input, .select, .input-group) { min-inline-size: 0; max-inline-size: 100%; }
 
 /* --- Instrument primitives ---------------------------------------------- *
  * These exist because the themes this library was built for are control
@@ -1134,6 +1161,8 @@ dialog.modal:modal:not(:where(.is-maximized, .window-max:checked + .modal)) {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.75rem;
+  min-inline-size: 0;
+  max-inline-size: 100%;
   padding: var(--transport-padding, 0.6rem 0.9rem);
   background: var(--transport-bg, var(--surface));
   border: var(--transport-border-width, 1px) solid var(--transport-border, var(--border));
@@ -1141,6 +1170,8 @@ dialog.modal:modal:not(:where(.is-maximized, .window-max:checked + .modal)) {
   border-radius: var(--transport-radius, var(--radius));
   box-shadow: var(--transport-shadow, none);
 }
+.transport > :is(.btn, .toggle-btn, .badge, .status, .schedule, .readout, .toggle-group, .segmented, .btn-group) { flex-shrink: 0; }
+.transport > :is(.input, .select) { min-inline-size: 0; max-inline-size: 100%; }
 
 /* Transport state modifiers: a transport codes its machine state in its
  * edge accent — record red, play green, pause amber on the reference
@@ -1260,7 +1291,7 @@ dialog.modal:modal:not(:where(.is-maximized, .window-max:checked + .modal)) {
   flex-wrap: wrap;
   justify-content: center;
   align-items: center;
-  gap: 0.3rem;
+  gap: 0.25rem 0.3rem;
   padding-bottom: calc(0.35rem * var(--density));
   border-bottom: 1px solid var(--strip-rule, var(--hairline));
 }
@@ -1870,6 +1901,12 @@ html.is-dragging-value, html.is-dragging-value * { cursor: var(--cursor-resize-y
 .badge {
   display: inline-flex;
   align-items: center;
+  gap: 0.25em;
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 0;
   padding: 0.15em 0.6em;
   border: 1px solid var(--badge-border, transparent);
   border-radius: var(--badge-radius, 999px);
@@ -1969,6 +2006,8 @@ meter.meter:-moz-meter-sub-sub-optimum::-moz-meter-bar { background: var(--meter
   display: inline-flex;
   align-items: center;
   gap: 0.4em;
+  flex-shrink: 0;
+  white-space: nowrap;
   font-size: 0.85em;
 }
 .status::before {
@@ -2780,6 +2819,7 @@ html[data-motion="reduced"] .scrollspy-body { scroll-behavior: auto; }
 .pagination {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 0.3rem;
 }
 .pagination-item {
@@ -2824,6 +2864,9 @@ html[data-motion="reduced"] .scrollspy-body { scroll-behavior: auto; }
 .alert-success { --alert-border: var(--success); }
 .alert-warning { --alert-border: var(--warning); }
 .alert-danger { --alert-border: var(--danger); }
+
+.alert + .alert { margin-block-start: var(--space-s); }
+:is(.toolbar, .filter-bar) + .table-wrap { margin-block-start: var(--space-s); }
 
 /* .skeleton — loading placeholder shape. */
 .skeleton {
@@ -2876,7 +2919,7 @@ html[data-motion="reduced"] .scrollspy-body { scroll-behavior: auto; }
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
-.stat-trend { font-size: 0.8em; }
+.stat-trend { display: inline-flex; align-items: center; gap: 0.25em; white-space: nowrap; font-size: 0.8em; }
 .stat-trend.is-up { --state-fg: var(--success-text, var(--success)); color: var(--state-fg); }
 .stat-trend.is-down { --state-fg: var(--danger-text, var(--danger)); color: var(--state-fg); }
 
@@ -2886,10 +2929,16 @@ html[data-motion="reduced"] .scrollspy-body { scroll-behavior: auto; }
   border-top: 1px solid var(--hairline);
   margin: 1rem 0;
 }
+:is(.toolbar, .cluster) > .divider {
+  flex-basis: 100%;
+  margin: 0.25rem 0;
+}
 .divider-v {
   border: none;
   border-inline-start: 1px solid var(--hairline);
   align-self: stretch;
+  min-block-size: 1.25em;
+  flex: none;
   margin: 0 0.5rem;
 }
 
@@ -2904,9 +2953,27 @@ html[data-motion="reduced"] .scrollspy-body { scroll-behavior: auto; }
   display: inline-flex;
   align-items: center;
   gap: var(--btn-group-gap, 0.4rem);
+  max-inline-size: 100%;
 }
 .btn-group { flex-wrap: nowrap; }
+.btn-group > * { position: relative; flex-shrink: 0; }
+.btn-group.is-attached { gap: 0; }
+.btn-group.is-attached > :not(:first-child) {
+  margin-inline-start: calc(-1 * var(--btn-border-width, 1px));
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+.btn-group.is-attached > :not(:last-child) {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.btn-group.is-attached > :is(:hover, :focus-visible, :active, :is(.is-active, :where(:has(> input:is([type="radio"], [type="checkbox"]):checked, > td:first-child input[type="checkbox"]:checked))), [aria-pressed="true"]) { z-index: var(--z-raised); }
 .btn-toolbar { flex-wrap: wrap; }
+@media (max-width: 600px) {
+  :is(.toolbar, .transport) > .push { margin-inline-start: 0; }
+  .btn-group:not(.is-attached) { flex-wrap: wrap; }
+  .btn-group.is-attached { overflow-x: auto; scrollbar-width: none; }
+}
 
 /* .toggle-btn — a button-looking checkbox: <label class="toggle-btn">
    <input type="checkbox"><span class="toggle-btn-off">Mute</span>
@@ -2967,6 +3034,8 @@ html[data-motion="reduced"] .scrollspy-body { scroll-behavior: auto; }
   display: inline-flex;
   align-items: center;
   gap: var(--schedule-gap, 0.3em);
+  flex-shrink: 0;
+  white-space: nowrap;
   color: var(--schedule-color, var(--accent-text, var(--accent)));
   font-size: var(--schedule-font-size, 0.8em);
   font-variant-numeric: tabular-nums;
@@ -4018,8 +4087,8 @@ input[type="color"] { min-block-size: var(--tap-min); min-inline-size: var(--tap
   margin: auto;
   width: fit-content;
   height: fit-content;
-  max-width: min(22rem, calc(100vw - 2rem));
-  max-height: calc(100dvh - 2rem);
+  max-width: min(22rem, calc(100vw - 1.5rem - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+  max-height: calc(100dvh - 1.5rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
   overflow: auto;
   color: var(--text);
 }
@@ -4155,8 +4224,10 @@ input[type="color"] { min-block-size: var(--tap-min); min-inline-size: var(--tap
   opacity: 0.7;
 }
 :is(.context-menu, .menubar) .has-submenu > ul { display: none; }
+:is(.context-menu, .menubar) .has-submenu:is(:focus-within, .is-open) > ul,
+:is(.context-menu, .menubar) .has-submenu:has(> [aria-expanded="true"]) > ul { display: block; }
 @media (hover: hover) {
-:is(.context-menu, .menubar) .has-submenu:is(:hover, :focus-within) > ul { display: block; }
+:is(.context-menu, .menubar) .has-submenu:hover > ul { display: block; }
 }
 @media (min-width: 901px) and (hover: hover) {
   .context-menu .has-submenu > ul {
@@ -4172,7 +4243,8 @@ input[type="color"] { min-block-size: var(--tap-min); min-inline-size: var(--tap
     border-radius: var(--context-menu-radius, var(--dropdown-radius, var(--radius)));
     box-shadow: var(--context-menu-shadow, var(--panel-shadow, 0 2px 12px rgba(0, 0, 0, 0.3)));
   }
-  .context-menu.is-flip .has-submenu > ul {
+  .context-menu:is(.is-flip) .has-submenu > ul,
+  .context-menu .has-submenu.is-flip > ul {
     inset-inline-start: auto;
     inset-inline-end: calc(100% + 0.35rem);
   }
@@ -4184,7 +4256,8 @@ input[type="color"] { min-block-size: var(--tap-min); min-inline-size: var(--tap
     inset-inline-start: -0.5rem;
     inline-size: 0.5rem;
   }
-  .context-menu.is-flip .has-submenu > ul::before { inset-inline-start: auto; inset-inline-end: -0.5rem; }
+  .context-menu:is(.is-flip) .has-submenu > ul::before,
+  .context-menu .has-submenu.is-flip > ul::before { inset-inline-start: auto; inset-inline-end: -0.5rem; }
 }
 /* With anchor positioning (not yet Baseline) each submenu anchors to its
    own item and flips to the other side at the screen edge by itself. */
@@ -4210,7 +4283,7 @@ input[type="color"] { min-block-size: var(--tap-min); min-inline-size: var(--tap
     padding-inline-start: 0.35rem;
     border-inline-start: 1px solid var(--context-menu-border, var(--hairline));
   }
-  :is(.context-menu, .menubar) .has-submenu:focus-within > :is(button, a)::after { transform: rotate(90deg); }
+  :is(.context-menu, .menubar) .has-submenu:is(:focus-within, .is-open) > :is(button, a)::after { transform: rotate(90deg); }
 }
 /* A menu popover holding flyouts must not clip them. */
 .context-menu[popover]:has(.has-submenu) { overflow: visible; }
@@ -4765,6 +4838,95 @@ progress.progress:indeterminate::-moz-progress-bar { background: transparent; }
 /* --- .rta.is-area — a filled spectrum without gaps --------------------------
  * The third spectrum style beside bars (default) and .is-line. */
 .rta.is-area { --rta-gap: 0px; --rta-fill: 45%; --rta-fill-top: 75%; }
+
+/* --- .arrangement — multi-track DAW timeline w/ ruler, clips & playhead -- *
+ *   <div class="arrangement" style="--playhead: 35%">
+ *     <div class="arrangement-ruler">...</div>
+ *     <div class="arrangement-lane" style="--clip-color: var(--accent)">
+ *       <div class="arrangement-header">Track 1</div>
+ *       <div class="arrangement-track">
+ *         <div class="arrangement-clip" style="--start: 5%; --span: 28%">Verse</div>
+ *       </div>
+ *     </div>
+ *   </div> */
+.arrangement {
+  --arrangement-header-w: 8.5rem;
+  position: relative;
+  display: grid;
+  gap: 0.35rem;
+  padding: var(--arrangement-pad, 0.65rem);
+  background: var(--arrangement-bg, var(--surface));
+  border: 1px solid var(--arrangement-border, var(--border));
+  border-radius: var(--arrangement-radius, var(--radius));
+  overflow-x: auto;
+}
+.arrangement-ruler {
+  display: grid;
+  grid-template-columns: var(--arrangement-header-w) minmax(24rem, 1fr);
+  align-items: center;
+  gap: 0.5rem;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+.arrangement-ticks {
+  display: flex;
+  justify-content: space-between;
+  padding-inline: 0.25rem;
+  border-block-end: 1px solid var(--hairline);
+}
+.arrangement-lane {
+  display: grid;
+  grid-template-columns: var(--arrangement-header-w) minmax(24rem, 1fr);
+  align-items: center;
+  gap: 0.5rem;
+}
+.arrangement-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  min-inline-size: 0;
+  font-size: 0.85em;
+  font-weight: 600;
+}
+.arrangement-track {
+  position: relative;
+  block-size: 2.3rem;
+  background: var(--arrangement-track-bg, var(--surface-2));
+  border: 1px solid var(--hairline);
+  border-radius: calc(var(--radius) * 0.75);
+  overflow: hidden;
+}
+.arrangement-track::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: var(--playhead, 35%);
+  inline-size: 2px;
+  background: var(--arrangement-playhead, var(--danger));
+  pointer-events: none;
+  z-index: var(--z-raised);
+}
+.arrangement-clip {
+  position: absolute;
+  inset-block: 0.2rem;
+  inset-inline-start: var(--start, 0%);
+  inline-size: var(--span, 20%);
+  display: flex;
+  align-items: center;
+  padding-inline: 0.45rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: color-mix(in srgb, var(--clip-color, var(--accent)) 28%, var(--surface));
+  color: var(--text);
+  border: 1px solid var(--clip-color, var(--accent));
+  border-inline-start-width: 3px;
+  border-radius: calc(var(--radius) * 0.5);
+}
 /* --- v5 console: the parts of a digital mixing desk core didn't have ------
  * Aux send blocks, dynamics transfer curves, colour name tags, an effects
  * rack of faceplates with the assignable-controls panel, a graphic EQ and
@@ -5341,6 +5503,103 @@ progress.progress:indeterminate::-moz-progress-bar { background: transparent; }
 .assignable-nav > :nth-child(4) { grid-area: 3 / 1; }
 .assignable-nav > :nth-child(5) { grid-area: 3 / 3; }
 .assignable-nav > :nth-child(6) { grid-area: 4 / 2; }
+
+/* --- .fx-chain — insert rack of bypassable signal-flow processors ------ *
+ *   <div class="fx-chain" role="group" aria-label="Insert chain">
+ *     <label class="fx-slot"><input type="checkbox" checked><span class="fx-slot-index">1</span><span class="fx-slot-name">HPF 80 Hz</span></label>
+ *     ...
+ *   </div> */
+.fx-chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 1.1rem;
+  padding: var(--fx-chain-pad, 0.55rem 0.7rem);
+  background: var(--fx-chain-bg, var(--surface-2));
+  border: 1px solid var(--fx-chain-border, var(--border));
+  border-radius: var(--fx-chain-radius, var(--radius));
+}
+.fx-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-block-size: var(--tap-min);
+  padding: 0.35rem 0.65rem;
+  background: var(--fx-slot-bg, var(--surface));
+  color: var(--fx-slot-fg, var(--text));
+  border: 1px solid var(--fx-slot-border, var(--border));
+  border-radius: var(--fx-slot-radius, var(--radius));
+  cursor: var(--cursor-pointer, pointer);
+  user-select: none;
+}
+.fx-slot:not(:last-child)::after {
+  content: "\2192";
+  position: absolute;
+  inset-inline-end: -0.88rem;
+  color: var(--muted);
+  font-size: 0.85em;
+  pointer-events: none;
+}
+.fx-slot > input { accent-color: var(--accent); }
+.fx-slot:has(> input:checked) {
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.fx-slot:has(> input:not(:checked)) { opacity: 0.6; }
+.fx-slot-index {
+  font-family: var(--font-mono);
+  font-size: 0.72em;
+  color: var(--muted);
+}
+.fx-slot-name { font-size: 0.85em; font-weight: 600; white-space: nowrap; }
+
+/* --- .routing-matrix — crosspoint grid of channels x buses/sends --------- *
+ *   <div class="routing-matrix"><table><thead><tr><th>Ch</th><th>Aux 1</th>...</tr></thead>
+ *   <tbody><tr><th>1 · Kick</th><td><input class="matrix-point" type="checkbox" checked></td>...</tr></tbody></table></div> */
+.routing-matrix {
+  overflow: auto;
+  max-inline-size: 100%;
+  border: 1px solid var(--routing-border, var(--border));
+  border-radius: var(--routing-radius, var(--radius));
+  background: var(--routing-bg, var(--surface));
+}
+.routing-matrix table {
+  border-collapse: collapse;
+  inline-size: 100%;
+  font-size: 0.82rem;
+}
+.routing-matrix th,
+.routing-matrix td {
+  padding: 0.35rem 0.5rem;
+  text-align: center;
+  border-block-end: 1px solid var(--hairline);
+  border-inline-end: 1px solid var(--hairline);
+}
+.routing-matrix thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: calc(var(--z-raised) + 1);
+  background: var(--table-head-bg, var(--surface-2));
+  color: var(--table-head-fg, var(--text));
+  font-weight: 600;
+  white-space: nowrap;
+}
+.routing-matrix tbody th {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: var(--z-raised);
+  text-align: start;
+  background: var(--routing-bg, var(--surface));
+  white-space: nowrap;
+}
+.matrix-point {
+  inline-size: 1.15rem;
+  block-size: 1.15rem;
+  accent-color: var(--accent);
+  cursor: var(--cursor-pointer, pointer);
+  vertical-align: middle;
+}
 /* ==========================================================================
  * Desktop shell (v5, PLAN.md §23 "Signature navigation per theme")
  *
@@ -5498,6 +5757,23 @@ progress.progress:indeterminate::-moz-progress-bar { background: transparent; }
   cursor: var(--cursor-default, default);
 }
 .desktop-icon:has(input:checked) > .desktop-icon-open { display: block; }
+/* Touch interfaces (phones, foldables, tablets): first tap opens directly
+   without needing a double-tap. Mouse keeps click-select + double-click. */
+@media (pointer: coarse), (hover: none) {
+  .desktop-icon > .desktop-icon-open { display: block; }
+}
+.desktop-icon.is-dragging {
+  opacity: 0.78;
+  z-index: var(--z-modal, 200);
+  touch-action: none;
+  cursor: var(--cursor-grabbing, grabbing);
+}
+.desktop-icon[data-pos] {
+  position: absolute;
+  inset-inline-start: var(--icon-x, 0px);
+  inset-block-start: var(--icon-y, 0px);
+  z-index: var(--z-raised);
+}
 
 /* --- Windows --------------------------------------------------------------- */
 .desktop-window {
@@ -5530,7 +5806,89 @@ progress.progress:indeterminate::-moz-progress-bar { background: transparent; }
   margin: calc(-1 * var(--surface-pad, 0px)) calc(-1 * var(--surface-pad, 0px)) 0;
   gap: var(--window-header-gap, var(--modal-header-gap, 0.35rem));
   padding: var(--window-header-pad, var(--modal-header-pad, 0.2rem 0.3rem));
+  cursor: var(--cursor-grab, grab);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
+.desktop-window.is-dragging > .modal > .modal-header { cursor: var(--cursor-grabbing, grabbing); }
+.desktop-window:is(.is-dragging, .is-resizing) { user-select: none; -webkit-user-select: none; touch-action: none; }
+.desktop-window:is(.is-active, :where(:has(> input:is([type="radio"], [type="checkbox"]):checked, > td:first-child input[type="checkbox"]:checked))) > .modal {
+  box-shadow: var(--window-shadow-active, var(--modal-shadow, var(--panel-shadow, 0 0.75rem 2rem rgba(0, 0, 0, 0.35))));
+}
+.desktop-window.is-snapped-left {
+  inset-inline-start: env(safe-area-inset-left, 0px);
+  inset-block-start: var(--desktop-inset-top, 0px);
+  margin: 0;
+  inline-size: var(--snap-w, calc(50% - env(safe-area-inset-left, 0px)));
+  block-size: calc(100% - var(--desktop-inset-top, 0px) - var(--desktop-inset-bottom, 0px));
+}
+.desktop-window.is-snapped-right {
+  inset-inline-start: auto;
+  inset-inline-end: env(safe-area-inset-right, 0px);
+  inset-block-start: var(--desktop-inset-top, 0px);
+  margin: 0;
+  inline-size: var(--snap-w, calc(50% - env(safe-area-inset-right, 0px)));
+  block-size: calc(100% - var(--desktop-inset-top, 0px) - var(--desktop-inset-bottom, 0px));
+}
+.window-resize {
+  position: absolute;
+  z-index: calc(var(--z-raised) + 2);
+  pointer-events: auto;
+  touch-action: none;
+}
+.desktop-window:has(> .window-minimize:checked, > .window-close:checked, > .window-max:checked) > .window-resize,
+.desktop-window.is-maximized > .window-resize { display: none; }
+.window-resize[data-resize="n"],
+.window-resize[data-resize="s"] { inset-inline: 10px; block-size: 8px; cursor: ns-resize; }
+.window-resize[data-resize="n"] { inset-block-start: -4px; }
+.window-resize[data-resize="s"] { inset-block-end: -4px; }
+.window-resize[data-resize="e"],
+.window-resize[data-resize="w"] { inset-block: 10px; inline-size: 8px; cursor: ew-resize; }
+.window-resize[data-resize="e"] { inset-inline-end: -4px; }
+.window-resize[data-resize="w"] { inset-inline-start: -4px; }
+.window-resize[data-resize="nw"],
+.window-resize[data-resize="ne"],
+.window-resize[data-resize="sw"],
+.window-resize[data-resize="se"] { inline-size: 16px; block-size: 16px; z-index: calc(var(--z-raised) + 3); }
+.window-resize[data-resize="nw"] { inset-block-start: -5px; inset-inline-start: -5px; cursor: nwse-resize; }
+.window-resize[data-resize="ne"] { inset-block-start: -5px; inset-inline-end: -5px; cursor: nesw-resize; }
+.window-resize[data-resize="sw"] { inset-block-end: -5px; inset-inline-start: -5px; cursor: nesw-resize; }
+.window-resize[data-resize="se"] { inset-block-end: -5px; inset-inline-end: -5px; cursor: nwse-resize; }
+.window-resize[data-resize="se"]::after {
+  content: "";
+  position: absolute;
+  inset-block-end: 6px;
+  inset-inline-end: 6px;
+  inline-size: 8px;
+  block-size: 8px;
+  border-inline-end: 2px solid var(--muted);
+  border-block-end: 2px solid var(--muted);
+  opacity: 0.55;
+  pointer-events: none;
+}
+@media (pointer: coarse), (hover: none) {
+  .window-resize[data-resize="n"],
+  .window-resize[data-resize="s"] { block-size: 16px; }
+  .window-resize[data-resize="e"],
+  .window-resize[data-resize="w"] { inline-size: 16px; }
+  .window-resize[data-resize="nw"],
+  .window-resize[data-resize="ne"],
+  .window-resize[data-resize="sw"],
+  .window-resize[data-resize="se"] { inline-size: 26px; block-size: 26px; }
+}
+.desktop-snap-preview {
+  position: absolute;
+  inset-block: var(--desktop-inset-top, 0px) var(--desktop-inset-bottom, 0px);
+  z-index: calc(var(--z-raised) + 1);
+  border: 2px dashed var(--accent);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  pointer-events: none;
+  display: none;
+}
+.desktop-snap-preview[data-side="left"] { display: block; inset-inline-start: 0.35rem; inline-size: var(--snap-w, calc(50% - 0.5rem)); }
+.desktop-snap-preview[data-side="right"] { display: block; inset-inline-end: 0.35rem; inline-size: var(--snap-w, calc(50% - 0.5rem)); }
 .desktop-window .modal-header > .icon { flex: none; width: 1.1em; height: 1.1em; }
 .window-title {
   flex: 1 1 auto;
@@ -5654,8 +6012,9 @@ details.window-task > summary:focus-visible { outline: 2px solid var(--focus, va
 /* Front: the switched-to window, then whichever window holds focus. */
 .desktop-window:has(> .window-app:checked) { z-index: calc(var(--z-raised) + 2); }
 .desktop-window:focus-within { z-index: calc(var(--z-raised) + 3); }
+.desktop-window.is-maximized,
 .desktop-window:has(> .window-max:checked) {
-  inset: var(--desktop-inset-top, 0px) 0 var(--desktop-inset-bottom, 0px);
+  inset: var(--desktop-inset-top, 0px) env(safe-area-inset-right, 0px) var(--desktop-inset-bottom, 0px) env(safe-area-inset-left, 0px);
   margin: 0;
   inline-size: auto;
   block-size: auto;
@@ -6027,7 +6386,8 @@ details.window-task > summary:focus-visible { outline: 2px solid var(--focus, va
   .desktop-bar {
     justify-content: center;
     min-block-size: 0;
-    padding-block: 0 var(--dock-gap-below, 0.35rem);
+    padding-block-start: 0;
+    padding-block-end: calc(var(--dock-gap-below, 0.35rem) + env(safe-area-inset-bottom, 0px));
     border: 0;
   }
   .desktop .desktop-bar { background: transparent; box-shadow: none; }
@@ -6035,7 +6395,7 @@ details.window-task > summary:focus-visible { outline: 2px solid var(--focus, va
   .desktop-bar > .taskbar-start,
   .desktop-bar > .taskbar-tray {
     position: absolute;
-    inset-block-start: var(--app-padding, 0);
+    inset-block-start: calc(var(--app-padding, 0px) + env(safe-area-inset-top, 0px));
     block-size: var(--desktop-menubar-height, 1.6rem);
     min-block-size: 0;
     min-inline-size: var(--tap-min);
@@ -6047,7 +6407,7 @@ details.window-task > summary:focus-visible { outline: 2px solid var(--focus, va
     z-index: calc(var(--z-sticky) + 2);
   }
   .desktop-bar > .taskbar-start {
-    inset-inline-start: var(--app-padding, 0);
+    inset-inline-start: calc(var(--app-padding, 0px) + env(safe-area-inset-left, 0px));
     margin-inline-start: 0.4rem;
     width: auto;
     padding-inline: 0.5rem;
@@ -6058,7 +6418,7 @@ details.window-task > summary:focus-visible { outline: 2px solid var(--focus, va
   .desktop-bar > .taskbar-start > .taskbar-start-label {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
   }
-  .desktop-bar > .taskbar-tray { inset-inline-end: var(--app-padding, 0); margin-inline-end: 0.6rem; }
+  .desktop-bar > .taskbar-tray { inset-inline-end: calc(var(--app-padding, 0px) + env(safe-area-inset-right, 0px)); margin-inline-end: 0.6rem; }
   .start-menu[popover] { inset: var(--desktop-menubar-height, 1.6rem) auto auto 0.4rem; }
   @supports (position-area: block-end) {
     .start-menu[popover] { inset: auto; position-area: block-end span-inline-end; }
@@ -6160,8 +6520,8 @@ details.window-task > summary:focus-visible { outline: 2px solid var(--focus, va
   /* Room in the menu bar for the mark and the tray. */
   .desktop > .app-bar {
     min-block-size: var(--desktop-menubar-height, 1.6rem);
-    padding-inline-start: calc(var(--tap-min) + 1rem);
-    padding-inline-end: var(--desktop-tray-room, 8.5rem);
+    padding-inline-start: calc(var(--tap-min) + 1rem + env(safe-area-inset-left, 0px));
+    padding-inline-end: calc(var(--desktop-tray-room, 8.5rem) + env(safe-area-inset-right, 0px));
   }
   :is(.desktop-launchers, .taskbar-tasks) > li:nth-child(5n + 1) { --_tile: var(--chart-series-1, var(--accent)); }
   :is(.desktop-launchers, .taskbar-tasks) > li:nth-child(5n + 2) { --_tile: var(--chart-series-2, var(--accent)); }
@@ -6296,8 +6656,9 @@ html[data-motion="reduced"] .desktop-dock .icon { transition: none !important; }
   .start-menu[popover] { max-height: calc(100dvh - var(--taskbar-height, 2.5rem) - 1rem); overflow: auto; }
   .desktop-bar > .taskbar-tray {
     position: absolute;
-    inset-block-start: var(--app-padding, 0);
-    inset-inline: var(--app-padding, 0);
+    inset-block-start: calc(var(--app-padding, 0px) + env(safe-area-inset-top, 0px));
+    inset-inline-start: calc(var(--app-padding, 0px) + env(safe-area-inset-left, 0px));
+    inset-inline-end: calc(var(--app-padding, 0px) + env(safe-area-inset-right, 0px));
     block-size: var(--desktop-statusbar-height, 1.6rem);
     min-block-size: 0;
     margin: 0;
@@ -6347,6 +6708,103 @@ html[data-motion="reduced"] .desktop-dock .icon { transition: none !important; }
 @container style(--_shell-theme: dock) and style(--_shell: home) {
   .desktop-bar > .taskbar-start { display: none; }
 }
+
+/* --- .terminal — monospace shell window surface ------------------------ *
+ *   <div class="terminal">
+ *     <div class="terminal-output" aria-live="polite">...</div>
+ *     <label class="terminal-prompt"><span>$</span><input class="terminal-input" ...></label>
+ *   </div> */
+.terminal {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  block-size: 100%;
+  min-block-size: 10rem;
+  padding: var(--terminal-padding, 0.65rem 0.75rem);
+  background: var(--terminal-bg, #0b0e12);
+  color: var(--terminal-fg, #e6edf3);
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+.terminal-output {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow: auto;
+  display: grid;
+  align-content: start;
+  gap: 0.15rem;
+}
+.terminal-line { white-space: pre-wrap; word-break: break-word; }
+.terminal-line.is-cmd { color: var(--terminal-cmd, #6ce0a8); font-weight: 600; }
+.terminal-line.is-muted { opacity: 0.75; }
+.terminal-prompt {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  border-block-start: 1px solid rgba(255, 255, 255, 0.12);
+  padding-block-start: 0.4rem;
+}
+.terminal-prompt:focus-within {
+  outline: 2px solid var(--focus, var(--accent));
+  outline-offset: -2px;
+}
+.terminal-input {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  outline: none;
+}
+
+/* --- .path-bar & .file-toolbar — Explorer location & view chrome --------- */
+.path-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.3rem 0.45rem;
+  background: var(--path-bar-bg, var(--surface-2));
+  border-block-end: 1px solid var(--hairline);
+}
+.path-bar-trail {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.25rem 0.5rem;
+  background: var(--window-pane-bg, var(--input-bg, var(--surface)));
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) * 0.6);
+  overflow-x: auto;
+  scrollbar-width: none;
+  font-size: 0.82rem;
+}
+.path-bar-crumb {
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  font: inherit;
+  padding: 0.1em 0.35em;
+  border-radius: calc(var(--radius) * 0.4);
+  cursor: var(--cursor-pointer, pointer);
+  white-space: nowrap;
+}
+.path-bar-crumb:hover { background: var(--surface-2); }
+.file-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.35rem 0.5rem;
+  background: var(--surface);
+  border-block-end: 1px solid var(--hairline);
+  font-size: 0.82rem;
+}
+.file-toolbar-count { margin-inline-start: auto; color: var(--muted); white-space: nowrap; }
 /* --- v5 experience layer (PLAN.md §10–§14) ---------------------------------
  * User display settings on <html>, forced colours, motion tokens and the
  * theme-switch transition, the .prefs panel with its accent swatches, the
@@ -7097,8 +7555,8 @@ img.splash-art { block-size: auto; background: none; object-fit: contain; }
 /* --- .toggle-group — joined .toggle-btn labels -----------------------------
  * Checkboxes inside = multi-select (bold + italic); radios sharing a name =
  * single-select (align left/centre/right). State is the inputs' own. */
-.toggle-group { display: inline-flex; max-inline-size: 100%; }
-.toggle-group > .toggle-btn { min-inline-size: var(--tap-min); }
+.toggle-group { display: inline-flex; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
+.toggle-group > .toggle-btn { min-inline-size: var(--tap-min); flex-shrink: 0; }
 .toggle-group > .toggle-btn:not(:first-child) {
   margin-inline-start: calc(-1 * var(--toggle-btn-border-width, 1px));
   border-start-start-radius: 0;
@@ -7955,6 +8413,86 @@ button.color-dot:focus-visible { outline: 2px solid var(--focus); outline-offset
   border-radius: 999px;
 }
 
+/* --- .prop-panel — key/value inspector property rows --------------------- *
+ *   <div class="prop-panel">
+ *     <div class="prop-group">
+ *       <h3 class="prop-group-title">Properties</h3>
+ *       <div class="prop-row"><span class="prop-label">Gain</span><span class="prop-value">...</span></div>
+ *     </div>
+ *   </div> */
+.prop-panel {
+  display: grid;
+  gap: var(--prop-gap, 0.75rem);
+  padding: var(--prop-padding, 0.75rem);
+  background: var(--prop-bg, var(--surface));
+  border: 1px solid var(--prop-border, var(--border));
+  border-radius: var(--prop-radius, var(--radius));
+}
+.prop-group {
+  display: grid;
+  gap: 0.4rem;
+}
+.prop-group + .prop-group {
+  padding-block-start: 0.65rem;
+  border-block-start: 1px solid var(--hairline);
+}
+.prop-group-title {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--prop-title-fg, var(--muted));
+}
+.prop-row {
+  display: grid;
+  grid-template-columns: minmax(6.5rem, 0.9fr) minmax(0, 1.4fr);
+  align-items: center;
+  gap: 0.5rem;
+  min-block-size: 1.9rem;
+}
+.prop-label {
+  font-size: 0.85em;
+  color: var(--prop-label-fg, var(--muted));
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.prop-value {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.35rem;
+  min-inline-size: 0;
+  font-variant-numeric: tabular-nums;
+}
+.prop-value > :is(.input, .select) { inline-size: 100%; }
+@media (max-width: 420px) {
+  .prop-row { grid-template-columns: minmax(0, 1fr); gap: 0.2rem; }
+  .prop-value { justify-content: flex-start; }
+}
+
+/* --- .copy-field & .input-secret ----------------------------------------- *
+ *   <div class="input-group copy-field">
+ *     <input class="input mono" readonly value="npx @ftl/themes init">
+ *     <button class="btn" type="button" data-copy>Copy</button>
+ *   </div>
+ *   <div class="input-group input-secret">
+ *     <input class="input mono" type="password" value="sk_live_...">
+ *     <button class="btn" type="button" aria-pressed="false" data-reveal>Show</button>
+ *   </div> */
+.copy-field > .input,
+.input-secret > .input {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+.copy-field > .btn.is-copied {
+  --btn-bg: var(--success);
+  --btn-fg: var(--on-success);
+  --btn-border: var(--success);
+}
+.input-secret > .input[type="password"] { letter-spacing: 0.14em; }
+
 /* --- Motion ------------------------------------------------------------------ */
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-motion="reduced"]) :is(.btn-split-toggle > .icon) { transition: rotate 0.15s ease; }
@@ -8703,6 +9241,175 @@ kbd.hud-pad[data-button="north"] { --hud-pad-ring: var(--hud-pad-north, var(--wa
     animation: hud-achievement-in 0.35s ease-out;
   }
 
+
+/* --- Touch controller primitives: .stick-zone / .stick & .action-btn --------
+ * App-agnostic virtual thumbstick and circular tactile face/trigger buttons
+ * for touch-controller PWAs (phones, foldables, tablets). Zero JS required in
+ * core; apps drive --stick-x / --stick-y (-1..1) and optional floating
+ * --stick-origin-x / --stick-origin-y inline. */
+.stick-zone {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-inline-size: 0;
+  min-block-size: 0;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.stick {
+  position: relative;
+  display: grid;
+  place-items: center;
+  inline-size: var(--stick-size, clamp(7.5rem, 26vmin, 11rem));
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--stick-bg, var(--surface-2));
+  border: var(--stick-border-width, 2px) solid var(--stick-border, var(--border));
+  box-shadow: var(--stick-shadow, inset 0 2px 10px rgb(0 0 0 / 0.25));
+  touch-action: none;
+}
+.stick-zone.is-floating > .stick {
+  position: absolute;
+  left: var(--stick-origin-x, 50%);
+  top: var(--stick-origin-y, 50%);
+  translate: -50% -50%;
+  opacity: var(--stick-idle-opacity, 0.55);
+}
+.stick-zone.is-floating:is(:is(.is-active, :where(:has(> input:is([type="radio"], [type="checkbox"]):checked, > td:first-child input[type="checkbox"]:checked))), :has(> .stick.is-active)) > .stick,
+.stick-zone.is-floating > .stick:is(.is-active, :where(:has(> input:is([type="radio"], [type="checkbox"]):checked, > td:first-child input[type="checkbox"]:checked))) {
+  opacity: 1;
+}
+.stick-ring {
+  position: absolute;
+  inset: var(--stick-ring-inset, 18%);
+  border-radius: 50%;
+  border: 1px dashed var(--stick-ring-color, var(--hairline));
+  pointer-events: none;
+}
+.stick.is-axis-y::before,
+.stick.is-axis-x::before {
+  content: "";
+  position: absolute;
+  background: var(--stick-rail-color, var(--hairline));
+  border-radius: 999px;
+  pointer-events: none;
+}
+.stick.is-axis-y::before { inline-size: 2px; block-size: 72%; }
+.stick.is-axis-x::before { block-size: 2px; inline-size: 72%; }
+.stick.has-overdrive {
+  outline: 2px dashed var(--stick-overdrive-ring, var(--warning));
+  outline-offset: 4px;
+}
+.stick.has-overdrive.is-overdrive {
+  outline-style: solid;
+  outline-color: var(--stick-overdrive-active, var(--danger, var(--flare)));
+  border-color: var(--stick-overdrive-active, var(--danger, var(--flare)));
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--stick-overdrive-active, var(--danger, var(--flare))) 28%, transparent);
+}
+.stick-knob {
+  inline-size: var(--stick-knob-size, 40%);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--stick-knob-bg, var(--accent));
+  color: var(--stick-knob-fg, var(--on-accent));
+  border: 2px solid var(--stick-knob-border, var(--border));
+  box-shadow: var(--stick-knob-shadow, 0 3px 10px rgb(0 0 0 / 0.35));
+  transform: translate(
+    calc(clamp(-1, var(--stick-x, 0), 1) * var(--stick-travel, 34%)),
+    calc(clamp(-1, var(--stick-y, 0), 1) * var(--stick-travel, 34%))
+  );
+  pointer-events: none;
+}
+.stick:is(.is-active, :where(:has(> input:is([type="radio"], [type="checkbox"]):checked, > td:first-child input[type="checkbox"]:checked))) > .stick-knob {
+  box-shadow: var(--stick-knob-active-shadow, 0 0 0 3px color-mix(in srgb, var(--accent) 40%, transparent), 0 4px 12px rgb(0 0 0 / 0.4));
+}
+
+.action-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.2em;
+  min-inline-size: max(3rem, var(--tap-min, 44px));
+  min-block-size: max(3rem, var(--tap-min, 44px));
+  padding: 0.4em;
+  border-radius: 50%;
+  background: var(--action-btn-bg, var(--surface));
+  color: var(--action-btn-fg, var(--text));
+  border: var(--action-btn-border-width, 2px) solid var(--_ab-tone, var(--action-btn-border, var(--border)));
+  box-shadow: var(--action-btn-shadow, 0 2px 6px rgb(0 0 0 / 0.2));
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.1;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: var(--cursor-pointer, pointer);
+}
+.action-btn.is-sm {
+  min-inline-size: max(2.75rem, var(--tap-min, 44px));
+  min-block-size: max(2.75rem, var(--tap-min, 44px));
+  font-size: 0.78rem;
+}
+.action-btn.is-lg {
+  min-inline-size: max(4rem, var(--tap-min, 44px));
+  min-block-size: max(4rem, var(--tap-min, 44px));
+  font-size: 0.95rem;
+}
+.action-btn.is-accent { --_ab-tone: var(--accent); --_ab-on: var(--on-accent); }
+.action-btn.is-success { --_ab-tone: var(--success); --_ab-on: var(--on-success); }
+.action-btn.is-warning { --_ab-tone: var(--warning); --_ab-on: var(--on-accent); }
+.action-btn.is-danger { --_ab-tone: var(--danger); --_ab-on: var(--on-danger); }
+.action-btn:is([aria-pressed="true"], :is(.is-active, :where(:has(> input:is([type="radio"], [type="checkbox"]):checked, > td:first-child input[type="checkbox"]:checked))), .is-held, :active) {
+  background: var(--_ab-tone, var(--accent));
+  color: var(--_ab-on, var(--on-accent));
+  border-color: var(--_ab-tone, var(--accent));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--_ab-tone, var(--accent)) 35%, transparent);
+  font-weight: 700;
+  transform: scale(0.95);
+}
+.action-btn:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 2px; }
+
+.action-cluster {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--action-cluster-gap, var(--space-s));
+}
+.action-cluster.is-arc > .action-btn:first-child,
+.action-cluster.is-arc > .action-btn:last-child {
+  transform: translateY(var(--action-cluster-arc, 0.5rem));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="reduced"], [data-motion="none"]) .stick:not(:is(.is-active, :where(:has(> input:is([type="radio"], [type="checkbox"]):checked, > td:first-child input[type="checkbox"]:checked)))) > .stick-knob {
+    transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  :root:not([data-motion="reduced"], [data-motion="none"]) .stick-zone.is-floating > .stick {
+    transition: opacity 0.15s ease;
+  }
+  :root:not([data-motion="reduced"], [data-motion="none"]) .action-btn {
+    transition: transform 0.08s ease, background-color 0.12s ease, box-shadow 0.12s ease;
+  }
+}
+
+  :root[data-motion="always"]:not([data-motion="reduced"], [data-motion="none"]) .stick:not(:is(.is-active, :where(:has(> input:is([type="radio"], [type="checkbox"]):checked, > td:first-child input[type="checkbox"]:checked)))) > .stick-knob {
+    transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  :root[data-motion="always"]:not([data-motion="reduced"], [data-motion="none"]) .stick-zone.is-floating > .stick {
+    transition: opacity 0.15s ease;
+  }
+  :root[data-motion="always"]:not([data-motion="reduced"], [data-motion="none"]) .action-btn {
+    transition: transform 0.08s ease, background-color 0.12s ease, box-shadow 0.12s ease;
+  }
+
+@media (forced-colors: active) {
+  .stick, .stick-knob, .action-btn { forced-color-adjust: none; border-color: ButtonText; }
+  .stick-knob, .action-btn:is([aria-pressed="true"], :is(.is-active, :where(:has(> input:is([type="radio"], [type="checkbox"]):checked, > td:first-child input[type="checkbox"]:checked))), .is-held) { background: Highlight; color: HighlightText; }
+}
 /* --- v5 instruments and data display (PLAN.md §9 #1–16, §18 Charts) -------
  * Dial, arc and linear gauges, compass and heading strip, map frame and
  * pins, legend, progress ring, sparkline, donut, heatmap, timeline,
@@ -9653,7 +10360,20 @@ kbd.hud-pad[data-button="north"] { --hud-pad-ring: var(--hud-pad-north, var(--wa
   border-radius: 0 1px 1px 0;
   background: var(--battery-border, currentColor);
 }
+.battery.is-warn { --battery-fill: var(--warning); }
 .battery.is-low { --battery-fill: var(--danger); }
+.battery.is-segmented {
+  background-image:
+    repeating-linear-gradient(
+      90deg,
+      transparent 0 calc(100% / var(--battery-segments, 5) - var(--battery-gap, 2px)),
+      var(--surface, var(--bg)) calc(100% / var(--battery-segments, 5) - var(--battery-gap, 2px)) calc(100% / var(--battery-segments, 5))
+    ),
+    linear-gradient(var(--battery-fill, currentColor), var(--battery-fill, currentColor));
+  background-origin: content-box, content-box;
+  background-repeat: no-repeat, no-repeat;
+  background-size: 100% 100%, calc(clamp(0, var(--value, 1), 1) * 100%) 100%;
+}
 .battery.is-charging::before {
   content: "";
   position: absolute;
@@ -10337,6 +11057,70 @@ time.updated::before { content: "\21BB" / ""; font-size: 1.05em; }
 .worker-pip[data-state="busy"] { background: var(--accent); }
 .worker-pip[data-state="idle"] { background: var(--success); }
 .worker-pip[data-state="error"] { background: var(--danger); }
+
+/* --- .metric-tile — compact telemetry KPI tile with unit, trend & bar ---- *
+ *   <article class="metric-tile">
+ *     <span class="metric-tile-label">Grid Frequency</span>
+ *     <div class="metric-tile-value">50.02<span class="metric-tile-unit">Hz</span></div>
+ *     <div class="metric-tile-foot">
+ *       <span class="stat-trend is-up">+0.02%</span>
+ *       <span class="metric-tile-bar" style="--value:0.78"></span>
+ *     </div>
+ *   </article> */
+.metric-tile {
+  display: grid;
+  gap: 0.35rem;
+  padding: var(--metric-tile-padding, 0.75rem 0.9rem);
+  background: var(--metric-tile-bg, var(--surface));
+  border: 1px solid var(--metric-tile-border, var(--border));
+  border-radius: var(--metric-tile-radius, var(--radius));
+  min-inline-size: 0;
+}
+.metric-tile-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.metric-tile-value {
+  display: flex;
+  align-items: baseline;
+  gap: 0.35em;
+  font-family: var(--metric-tile-font, var(--font));
+  font-size: clamp(1.25rem, 2.2vw, 1.7rem);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  color: var(--metric-tile-fg, var(--text));
+}
+.metric-tile-unit {
+  font-size: 0.55em;
+  font-weight: 600;
+  color: var(--muted);
+}
+.metric-tile-foot {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-inline-size: 0;
+}
+.metric-tile-bar {
+  position: relative;
+  flex: 1 1 3rem;
+  block-size: 0.35rem;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.metric-tile-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  inline-size: calc(clamp(0, var(--value, 0.5), 1) * 100%);
+  border-radius: inherit;
+  background: var(--metric-tile-bar-fg, var(--accent));
+}
 /* --- v5 music and media kit (PLAN.md §19 "Music and media") -------------
  * Track rows, the playing equaliser glyph, media toggles (shuffle, repeat,
  * like, mute), the seek scrubber and volume, the now-playing bar and its
@@ -12293,8 +13077,102 @@ html:is([data-motion="reduced"],[data-motion="none"]) :is(:is(.is-paused,.is-pau
   padding-inline-start: 0.75rem;
 }
 
+/* --- .phase-meter — stereo correlation (-1 .. 0 .. +1) ----------------- *
+ *   <div class="phase-meter" style="--phase: 0.82" role="meter" aria-label="Phase correlation" aria-valuemin="-1" aria-valuemax="1" aria-valuenow="0.82">
+ *     <span class="phase-meter-bar"><i class="phase-meter-pin"></i></span>
+ *     <span class="phase-meter-scale"><span>-1</span><span>0</span><span>+1</span></span>
+ *   </div> */
+.phase-meter {
+  display: grid;
+  gap: 0.25rem;
+  padding: var(--phase-meter-pad, 0.45rem 0.6rem);
+  background: var(--phase-meter-bg, var(--meter-track, var(--surface-2)));
+  border: 1px solid var(--phase-meter-border, var(--border));
+  border-radius: var(--phase-meter-radius, var(--radius));
+  min-inline-size: 9rem;
+}
+.phase-meter-bar {
+  position: relative;
+  block-size: 0.65rem;
+  border-radius: 999px;
+  background: linear-gradient(90deg,
+    color-mix(in srgb, var(--danger) 42%, var(--surface-2)) 0 49.5%,
+    var(--hairline) 49.5% 50.5%,
+    color-mix(in srgb, var(--success) 38%, var(--surface-2)) 50.5% 100%);
+  border: 1px solid var(--border);
+}
+.phase-meter-pin {
+  position: absolute;
+  inset-block: -2px;
+  inset-inline-start: calc((clamp(-1, var(--phase, 0.8), 1) + 1) * 50%);
+  inline-size: 0.4rem;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: var(--phase-pin, var(--success));
+  box-shadow: 0 0 0 1px var(--bg);
+}
+.phase-meter.is-inverted .phase-meter-pin { background: var(--danger); }
+.phase-meter-scale {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+/* --- .meter-lufs — broadcast loudness bar + Momentary/Short/Int/TP ------- *
+ *   <div class="meter-lufs" style="--level: 0.76; --target: 0.72">
+ *     <div class="meter-lufs-bar"><i class="meter-lufs-target"></i></div>
+ *     <div class="meter-lufs-stats"><span>M -13.4</span><span>S -14.1</span><span>I -14.0 LUFS</span><span>TP -1.1 dBTP</span></div>
+ *   </div> */
+.meter-lufs {
+  display: grid;
+  gap: 0.4rem;
+  padding: var(--meter-lufs-pad, 0.55rem 0.7rem);
+  background: var(--meter-lufs-bg, var(--surface));
+  border: 1px solid var(--meter-lufs-border, var(--border));
+  border-radius: var(--meter-lufs-radius, var(--radius));
+}
+.meter-lufs-bar {
+  position: relative;
+  block-size: 0.75rem;
+  border-radius: 3px;
+  background: var(--meter-track, var(--surface-2));
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.meter-lufs-bar::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  inline-size: calc(clamp(0, var(--level, 0.7), 1) * 100%);
+  background: linear-gradient(90deg,
+    var(--meter-low, var(--success)) 0 65%,
+    var(--meter-mid, var(--warning)) 65% 86%,
+    var(--meter-high, var(--danger)) 86% 100%);
+}
+.meter-lufs-target {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(clamp(0, var(--target, 0.72), 1) * 100%);
+  inline-size: 2px;
+  background: var(--text);
+  opacity: 0.85;
+}
+.meter-lufs-stats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem 0.6rem;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
 @media (forced-colors: active) {
-  :is(.vu, .ledbar, .ledarc, .rta, .spectrogram) { forced-color-adjust: none; }
+  :is(.vu, .ledbar, .ledarc, .rta, .spectrogram, .phase-meter, .meter-lufs) { forced-color-adjust: none; }
 }
 /* ftl-themes v5: navigation and structure (PLAN.md §9 #37, #39–#46) and
  * the keyboard layer (§20). Built into every bundle after core.css, so it
@@ -12450,7 +13328,7 @@ html:is([data-motion="reduced"],[data-motion="none"]) :is(:is(.is-paused,.is-pau
   border-radius: var(--context-menu-radius, var(--dropdown-radius, var(--radius)));
   box-shadow: var(--context-menu-shadow, var(--panel-shadow, 0 2px 12px rgba(0, 0, 0, 0.3)));
 }
-.menubar > li.is-end > ul { inset-inline-start: auto; inset-inline-end: 0; }
+.menubar > li:is(.is-end, .is-flip) > ul { inset-inline-start: auto; inset-inline-end: 0; }
 /* Nested-menu items reach the tap minimum (core sizes .context-menu-item,
    not yet the ul form's buttons). */
 :is(.menubar, .context-menu) li > :is(button, a) { min-block-size: var(--tap-min); touch-action: manipulation; }
@@ -12470,6 +13348,10 @@ html:is([data-motion="reduced"],[data-motion="none"]) :is(:is(.is-paused,.is-pau
     border-radius: var(--context-menu-radius, var(--dropdown-radius, var(--radius)));
     box-shadow: var(--context-menu-shadow, var(--panel-shadow, 0 2px 12px rgba(0, 0, 0, 0.3)));
   }
+  .menubar ul .has-submenu.is-flip > ul {
+    inset-inline-start: auto;
+    inset-inline-end: calc(100% + 0.35rem);
+  }
   .menubar ul .has-submenu > ul::before {
     content: "";
     position: absolute;
@@ -12477,6 +13359,7 @@ html:is([data-motion="reduced"],[data-motion="none"]) :is(:is(.is-paused,.is-pau
     inset-inline-start: -0.5rem;
     inline-size: 0.5rem;
   }
+  .menubar ul .has-submenu.is-flip > ul::before { inset-inline-start: auto; inset-inline-end: -0.5rem; }
 }
 
 /* Menu item states shared by .menubar and the ul .context-menu: disabled,
@@ -13193,6 +14076,53 @@ kbd kbd { font-size: 0.9em; }
 .list-item[tabindex] { min-block-size: var(--tap-min); }
 .table :is(td, th):focus-visible,
 [role="row"]:focus-visible { outline-offset: -2px; }
+
+/* --- .filter-bar — search + facets + active filter pills + reset -------- *
+ *   <div class="filter-bar" role="search">
+ *     <div class="input-group filter-bar-search">...</div>
+ *     <div class="filter-bar-facets">...selects or toggle buttons...</div>
+ *     <div class="filter-bar-pills"><span class="chip">...</span></div>
+ *     <button class="btn btn-sm btn-ghost filter-bar-reset">Clear</button>
+ *   </div> */
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--filter-bar-gap, 0.5rem);
+  padding: var(--filter-bar-padding, 0.55rem 0.75rem);
+  background: var(--filter-bar-bg, var(--surface));
+  border: 1px solid var(--filter-bar-border, var(--border));
+  border-radius: var(--filter-bar-radius, var(--radius));
+  max-inline-size: 100%;
+}
+.filter-bar-search {
+  flex: 1 1 13rem;
+  min-inline-size: min(100%, 10rem);
+}
+.filter-bar-facets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 0 1 auto;
+}
+.filter-bar-facets > :is(.select, .input) {
+  inline-size: auto;
+  max-inline-size: 100%;
+}
+.filter-bar-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  flex: 1 0 100%;
+}
+.filter-bar-pills:empty { display: none; }
+.filter-bar-reset { margin-inline-start: auto; flex-shrink: 0; }
+@media (max-width: 600px) {
+  .filter-bar > * { max-inline-size: 100%; }
+  .filter-bar-reset { margin-inline-start: 0; }
+}
 /* --- v5 operations kit: status pins, sketch maps, routes, feeds, barcodes ---
  * Small additions the operations pages (smart home, inventory, fleet) need
  * on top of instruments.css and surfaces.css:
@@ -16806,8 +17736,14 @@ html[data-motion="reduced"] .card.has-media > * { animation: none; }
   user-select: none;
   -webkit-user-select: none;
 }
-.modal[data-drag].is-dragging { box-shadow: var(--window-drag-shadow, var(--modal-shadow, var(--panel-shadow, 0 0.75rem 2rem rgba(0, 0, 0, 0.35)))); }
+.modal[data-drag]:is(.is-dragging, .is-resizing) {
+  box-shadow: var(--window-drag-shadow, var(--modal-shadow, var(--panel-shadow, 0 0.75rem 2rem rgba(0, 0, 0, 0.35))));
+  user-select: none;
+  -webkit-user-select: none;
+}
 .modal[data-drag].is-dragging > .modal-header { cursor: var(--cursor-grabbing, grabbing); }
+.modal:is([data-resize], .is-resizable) { position: relative; max-width: none; }
+.modal:is([data-resize], .is-resizable):has(> .window-body) { overflow: hidden; display: flex; flex-direction: column; }
 /* A focusable header (tabindex="0", for Alt+Arrow moves) keeps its ring
    inside the window edge, where overflow can't clip it. */
 .modal[data-drag] > .modal-header:focus-visible {
@@ -17012,7 +17948,7 @@ html[data-motion="reduced"] .card.has-media > * { animation: none; }
   inset-inline-start: 0;
   top: 100%;
   margin-block-start: var(--space-2xs);
-  z-index: var(--z-popover);
+  z-index: var(--z-popover, var(--z-dropdown));
   inline-size: var(--hover-card-width, 18rem);
   max-inline-size: min(90vw, 24rem);
   padding: var(--space-s);
@@ -19289,11 +20225,16 @@ html[data-motion="reduced"] :is(.table-wrap > .table, .table.is-frozen-1, .table
   grid-template-rows: var(--app-rows, auto minmax(0, 1fr) auto);
   gap: var(--app-gap, 0);
   min-height: 100vh;
-  /* dvh tracks the actually-visible viewport on mobile browsers, where vh
-     is the largest possible one and hides content behind the toolbar. */
+  /* svh/dvh track the actually-visible viewport on iOS 27 / mobile browsers
+     with collapsible toolbars; standalone PWAs use 100vh below to avoid
+     WebKit's black-translucent dvh chin gap. */
+  min-height: 100svh;
   min-height: 100dvh;
   padding: var(--app-padding, 0);
   background: var(--app-bg, transparent);
+}
+@media (display-mode: standalone) {
+  .app { min-height: 100vh; }
 }
 
 /* An app that never adds the rail element at all (not even an empty one),
@@ -19337,6 +20278,13 @@ html[data-motion="reduced"] :is(.table-wrap > .table, .table.is-frozen-1, .table
   border-radius: var(--app-bar-radius, 0);
   min-height: var(--app-bar-height, auto);
   font-family: var(--app-bar-font, inherit);
+}
+/* Sticky header bar: works identically in standard browser mode (safe-area-inset-top: 0)
+   and installed iOS PWA mode (background fills behind Dynamic Island / status bar). */
+.app-bar.is-sticky {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: var(--z-sticky);
 }
 /* A nav inside the bar sits on the bar: it does not paint --nav-bg (tuned
    for a free-standing nav) as a second box inside it. Nav text tokens are
@@ -19426,13 +20374,14 @@ html[data-motion="reduced"] :is(.table-wrap > .table, .table.is-frozen-1, .table
  */
 :root { --tier: desktop; }
 
-@media (max-width: 900px) {
+@media (max-width: 900px), (max-width: 1024px) and (pointer: coarse) {
   .app {
     grid-template-columns: minmax(0, 1fr);
   }
-  /* Bar on touch tiers: brand and actions share the first line; the nav
-     takes its own full-width line and scrolls sideways in one row rather
-     than wrapping into a stack of rows. */
+  /* Bar on touch tiers (including iPhone Duo unfolded landscape 951px and
+     iPhone 16/17 Pro Max landscape 932-956px): brand and actions share the
+     first line; the nav takes its own full-width line and scrolls sideways in
+     one row rather than wrapping into a stack of rows. */
   .app-bar { flex-wrap: wrap; row-gap: var(--space-2xs); }
   .app-bar > .nav {
     order: 10;
@@ -19503,11 +20452,12 @@ html[data-motion="reduced"] :is(.table-wrap > .table, .table.is-frozen-1, .table
   }
 }
 
-/* Cover screens (280–360px, e.g. Z Fold / Flip outer displays): keep the bar
-   compact and allow non-tabbar status strips to wrap instead of clipping. */
-@media (max-width: 360px) {
+/* Cover screens, Split View & compact phones (280–390px, e.g. iPhone Duo cover
+   Safari 382px, iPhone Duo Split View 385px, iPhone SE 375px, Z Fold cover):
+   keep the bar compact and allow non-tabbar status strips to wrap cleanly. */
+@media (max-width: 390px) {
   .app-bar {
-    gap: 0.5rem;
+    gap: 0.45rem 0.6rem;
     padding:
       calc(0.45rem + env(safe-area-inset-top, 0px))
       max(0.65rem, env(safe-area-inset-right, 0px))
@@ -19522,6 +20472,28 @@ html[data-motion="reduced"] :is(.table-wrap > .table, .table.is-frozen-1, .table
       max(0.65rem, env(safe-area-inset-right, 0px))
       calc(0.35rem + env(safe-area-inset-bottom, 0px))
       max(0.65rem, env(safe-area-inset-left, 0px));
+  }
+}
+
+/* Short landscape viewports (iPhone Duo folded landscape 594x368 / 678x466,
+   iPhone 16/17 landscape 852x393..956x440) in BOTH standard website mode and
+   PWA standalone mode: compact vertical chrome and preserve left/right
+   Dynamic Island safe-area clearance on .app-bar, .app-main, and .app-status. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .app > .app-bar {
+    gap: 0.4rem 0.65rem;
+    padding-block-start: calc(0.3rem + env(safe-area-inset-top, 0px));
+    padding-block-end: 0.3rem;
+    padding-inline: max(0.75rem, env(safe-area-inset-left, 0px)) max(0.75rem, env(safe-area-inset-right, 0px));
+    min-block-size: auto;
+  }
+  .app > .app-status {
+    padding-block-start: 0.25rem;
+    padding-block-end: calc(0.25rem + env(safe-area-inset-bottom, 0px));
+    padding-inline: max(0.75rem, env(safe-area-inset-left, 0px)) max(0.75rem, env(safe-area-inset-right, 0px));
+  }
+  .app > .app-main {
+    padding-inline: max(var(--space-s), env(safe-area-inset-left, 0px)) max(var(--space-s), env(safe-area-inset-right, 0px));
   }
 }
 
@@ -19635,6 +20607,14 @@ html[data-motion="reduced"] :is(.table-wrap > .table, .table.is-frozen-1, .table
     column-gap: 0;
   }
   .app-rail:not([hidden]):not(:empty) { display: flex; }
+  /* Place .app-status cleanly in segment (1, 0) instead of creating an implicit 6th column. */
+  .app-status {
+    position: fixed;
+    left: env(viewport-segment-left 1 0);
+    inset-block-end: 0;
+    width: env(viewport-segment-width 1 0);
+  }
+  .app-main { padding-block-end: var(--app-fold-status-space, calc(3.25rem + env(safe-area-inset-bottom, 0px))); }
   .app:not(:has(> .app-rail:not([hidden]):not(:empty))) {
     grid-template-areas: var(--app-fold-trifold-areas-no-rail, "bar bar bar bar bar" "main main main main main");
   }
@@ -19673,6 +20653,101 @@ html[data-motion="reduced"] :is(.table-wrap > .table, .table.is-frozen-1, .table
   .drawer {
     top: env(viewport-segment-top 0 2);
     max-block-size: env(viewport-segment-height 0 2);
+  }
+}
+
+/* --- Viewport-locked touch shell & responsive controller deck ---------------
+ * .app.is-locked prevents page scrolling during multi-touch driving/control.
+ * .controller-deck arranges left/center/right zones across landscape phones,
+ * portrait phones, iPads, and dual-segment book/tabletop foldables. */
+.app.is-locked {
+  block-size: 100dvh;
+  max-block-size: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+/* iOS standalone WebKit (Add to Home Screen + black-translucent) can clip or
+   leave a bottom chin gap with 100dvh; 100vh matches the full standalone frame. */
+@media (display-mode: standalone) {
+  .app.is-locked {
+    block-size: 100vh;
+    max-block-size: 100vh;
+  }
+}
+.app.is-locked > .app-main {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  overflow: hidden;
+}
+/* Short landscape phones (e.g. iPhone 667x375..932x430): tighten bar/status
+   vertical chrome while preserving full Dynamic Island / safe-area insets. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .app.is-locked > .app-bar {
+    padding-block-start: calc(0.25rem + env(safe-area-inset-top, 0px));
+    padding-block-end: 0.25rem;
+    padding-inline: max(0.75rem, env(safe-area-inset-left, 0px)) max(0.75rem, env(safe-area-inset-right, 0px));
+    min-block-size: auto;
+    gap: 0.5rem;
+  }
+  .app.is-locked > .app-status {
+    padding-block-start: 0.2rem;
+    padding-block-end: calc(0.2rem + env(safe-area-inset-bottom, 0px));
+    padding-inline: max(0.75rem, env(safe-area-inset-left, 0px)) max(0.75rem, env(safe-area-inset-right, 0px));
+  }
+  .app.is-locked > .app-main {
+    padding-block: 0.35rem;
+    padding-inline: max(0.5rem, env(safe-area-inset-left, 0px)) max(0.5rem, env(safe-area-inset-right, 0px));
+  }
+}
+
+.controller-deck {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr);
+  grid-template-areas: "left center right";
+  align-items: stretch;
+  gap: var(--controller-deck-gap, var(--space-s));
+}
+.controller-left { grid-area: left; display: flex; flex-direction: column; justify-content: center; min-inline-size: 0; min-block-size: 0; }
+.controller-center { grid-area: center; display: flex; flex-direction: column; justify-content: center; align-items: center; min-inline-size: 0; min-block-size: 0; }
+.controller-right { grid-area: right; display: flex; flex-direction: column; justify-content: center; min-inline-size: 0; min-block-size: 0; }
+
+/* Portrait phones: stack telemetry (.controller-center) above twin thumb zones. */
+@media (orientation: portrait) and (max-width: 600px) {
+  .controller-deck {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas:
+      "center center"
+      "left right";
+  }
+}
+
+/* Foldable Book mode: keep left controls in segment (0,0) and right controls
+   in segment (1,0) with --fold-hinge-x clear of interactive controls. */
+@media (horizontal-viewport-segments: 2) {
+  .controller-deck {
+    grid-template-columns: env(viewport-segment-width 0 0) env(viewport-segment-width 1 0);
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas:
+      "center center"
+      "left right";
+    column-gap: var(--fold-hinge-x);
+  }
+}
+
+/* Foldable Tabletop mode: telemetry in upper segment (0,0) and touch controls
+   in lower segment (0,1), separated by the horizontal hinge gap. */
+@media (vertical-viewport-segments: 2) {
+  .controller-deck {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: env(viewport-segment-height 0 0) env(viewport-segment-height 0 1);
+    grid-template-areas:
+      "center center"
+      "left right";
+    row-gap: var(--app-fold-hinge-y);
   }
 }
 /* Optional theme cursor artwork. Every URL has a native CSS fallback. */
@@ -20088,9 +21163,9 @@ html[data-theme="wmp11"] .app-bar .nav-brand { margin-right: 1rem; font-size: 0.
    is a blue glossy box with the small ▼ that drops its menu. */
 html[data-theme="wmp11"] .app-bar :is(.nav-item, .menubar > li > :is(button, a)) {
   position: relative;
-  min-width: 7rem;
+  min-width: clamp(4.5rem, 6.2vw, 6.25rem);
   text-align: center;
-  padding: 0.6em 1em;
+  padding: 0.55em 0.85em;
   border-radius: 4px 4px 0 0;
   font-size: 0.8125em;
   font-weight: 400;
@@ -20183,10 +21258,12 @@ html[data-theme="wmp11"] .app-status.desktop-bar::before { content: none; }
 }
 @media (max-width: 900px) {
   html[data-theme="wmp11"] .app-status::before { content: none; }
-  html[data-theme="wmp11"] .app-bar::before { top: calc(0.25rem + var(--tap-min) / 2); }
+  html[data-theme="wmp11"] .app-bar::before { top: calc(0.25rem + env(safe-area-inset-top, 0px) + var(--tap-min) / 2); }
+  html[data-theme="wmp11"] .app-bar :is(.nav-item, .menubar > li > :is(button, a)) { min-width: 0; top: 0; }
 }
 @media (max-width: 480px) {
   html[data-theme="wmp11"] { --app-bar-pad-top: 0.25rem; --app-bar-pad-right: 0.6rem; --app-bar-pad-bottom: 0.25rem; --app-bar-pad-left: 0.6rem; --app-status-pad-block: 0.9rem; --app-status-pad-inline: 0.5rem; }
+  html[data-theme="wmp11"] .app-bar::before { content: none; }
   /* Picker, search, bell and avatar share one row: the picker gives way. */
   html[data-theme="wmp11"] .app-bar > .cluster { flex: 1 1 100%; flex-wrap: nowrap; min-width: 0; }
   html[data-theme="wmp11"] .app-bar > .cluster > .select { flex: 1 1 0; min-width: 0; }
@@ -20279,6 +21356,60 @@ html[data-theme="wmp11"] {
 html[data-theme="wmp11"] .modal-header > .btn-close {
   --btn-close-bg-hover: linear-gradient(#e88a76, #c62b14);
   --btn-close-fg-hover: #fff;
+}
+
+/* Sound mixer console — Piano-black glossy Vista Media deck, cobalt orb knobs, dark-chrome sliders & cyan silk EQ. */
+html[data-theme="wmp11"] {
+  --mixer-bg: #0b0c10;
+  --mixer-border: #2d3240;
+  --mixer-radius: 8px;
+  --strip-bg: linear-gradient(180deg, #1b1c24, #101116);
+  --strip-border: #333848;
+  --strip-radius: 6px;
+  --strip-selected: #3fa9f5;
+  --strip-rule: #242632;
+  --strip-label-fg: #9aa6bf;
+  --knob-color: radial-gradient(circle at 38% 28%, #5b6b88, #1c2233 70%, #0d1018);
+  --knob-border: #3fa9f5;
+  --knob-pointer: #bfeaff;
+  --knob-arc: #3fa9f5;
+  --knob-track: #1a2030;
+  --knob-glow: 0 0 10px rgba(63, 169, 245, 0.35);
+  --fader-slot: #06080d;
+  --fader-cap-bg: linear-gradient(180deg, #6a7896, #283046 50%, #141926);
+  --fader-cap-border: #7fd1ff;
+  --fader-cap-line: #bfeaff;
+  --fader-cap-radius: 4px;
+  --key-bg: linear-gradient(180deg, #2a2e3d, #161822);
+  --key-fg: #e8ecf5;
+  --key-border: #424a62;
+  --key-radius: 4px;
+  --key-on: #268a3b;
+  --key-on-fg: #ffffff;
+  --key-solo: #ffd24d;
+  --key-solo-fg: #111111;
+  --key-sel-fg: #ffffff;
+  --scribble-bg: #08090d;
+  --scribble-fg: #7fd1ff;
+  --scribble-num-fg: #3fa9f5;
+  --scribble-radius: 4px;
+  --scale-fg: #8888a0;
+  --scale-unity-fg: #7fd1ff;
+  --eq-bg: #070910;
+  --eq-border: #2b4266;
+  --eq-line: #3fa9f5;
+  --eq-fill: rgba(63, 169, 245, 0.28);
+  --eq-grid: rgba(127, 209, 255, 0.14);
+  --vu-face: #0d111a;
+  --vu-bezel: #3fa9f5;
+  --vu-ink: #bfeaff;
+  --vu-needle: #3fa9f5;
+  --vu-zone: #ff5c5c;
+  --vu-glow: 0 0 10px rgba(63, 169, 245, 0.5);
+  --meter-track: #12151f;
+  --meter-low: #2ca3ff;
+  --meter-mid: #7fd1ff;
+  --meter-high: #ff5c5c;
 }
 
 }
