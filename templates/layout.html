@@ -1,6 +1,6 @@
 {{define "base"}}
 <!doctype html>
-<html lang="en" data-theme="{{.Theme}}"{{with .ThemeVariant}} data-variant="{{.}}"{{end}} style="font-size: calc({{.TextScale}} * 100%){{.ThemeTint}}">
+<html lang="en" data-theme="{{.Theme}}"{{with .ThemeVariant}} data-variant="{{.}}"{{end}}{{with .TextSizeAttr}} data-text-size="{{.}}"{{end}}{{with .ThemeTint}} style="{{.}}"{{end}}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -81,17 +81,27 @@
     })();
 
     // Responsive vertical tab rails (e.g. Settings) switch to horizontal
-    // scrollable tabs at <= 900px so iPhone/iPad users don't have to scroll
-    // past 20+ stacked tab buttons to reach the active panel.
+    // scrollable tabs on narrow screens AND unfolded touch landscape devices
+    // (e.g. iPhone Duo unfolded landscape 951px, matching ftl-themes's
+    // (max-width: 1024px) and (pointer: coarse) breakpoint). Touch landscape
+    // viewports also opt into ftl-themes's compact density so more content
+    // fits cleanly without crowding.
     (function () {
-      var mq = window.matchMedia('(max-width: 900px)');
-      function syncOrientation() {
+      var mqTabs = window.matchMedia('(max-width: 900px), (max-width: 1024px) and (pointer: coarse)');
+      var mqTouchLandscape = window.matchMedia('(max-width: 1024px) and (pointer: coarse) and (orientation: landscape)');
+      function syncResponsive() {
         document.querySelectorAll('[data-tabs][data-responsive-orientation]').forEach(function (bar) {
-          bar.setAttribute('aria-orientation', mq.matches ? 'horizontal' : 'vertical');
+          bar.setAttribute('aria-orientation', mqTabs.matches ? 'horizontal' : 'vertical');
         });
+        if (mqTouchLandscape.matches) {
+          document.documentElement.dataset.density = 'compact';
+        } else if (document.documentElement.dataset.density === 'compact') {
+          delete document.documentElement.dataset.density;
+        }
       }
-      document.addEventListener('DOMContentLoaded', syncOrientation);
-      if (mq.addEventListener) mq.addEventListener('change', syncOrientation);
+      document.addEventListener('DOMContentLoaded', syncResponsive);
+      if (mqTabs.addEventListener) mqTabs.addEventListener('change', syncResponsive);
+      if (mqTouchLandscape.addEventListener) mqTouchLandscape.addEventListener('change', syncResponsive);
     })();
 
     // htmx 4 event names (htmx:after:request, htmx:response:error,
@@ -135,22 +145,22 @@
   <a class="visually-hidden" href="#main-content">Skip to main content</a>
   <header class="app-bar">
     <a class="nav-brand" href="/"><img src="/static/logo.svg" alt="" class="icon"> Playlist&nbsp;Lab</a>
-    <!-- Six destinations, each a real page (bookmarkable, Back works).
-         .nav-collapse is the contract's hamburger below 720px. -->
-    <details class="nav-collapse">
-      <summary class="nav-toggle" aria-label="Menu"></summary>
-      <nav class="nav" aria-label="Main">
-        <a class="nav-item{{if eq .Section "playlists"}} is-active{{end}}" href="/"{{if eq .Path "/"}} aria-current="page"{{end}}>Playlists</a>
-        <a class="nav-item is-gap-xs{{if eq .Section "missing"}} is-active{{end}}" href="/missing"{{if eq .Path "/missing"}} aria-current="page"{{end}}>Missing{{with .NavMissingCount}} <span class="badge badge-warning">{{.}}</span>{{end}}</a>
-        <a class="nav-item{{if eq .Section "downloads"}} is-active{{end}}" href="/downloads"{{if eq .Path "/downloads"}} aria-current="page"{{end}}>Downloads</a>
-        <a class="nav-item{{if eq .Section "import"}} is-active{{end}}" href="/import"{{if eq .Path "/import"}} aria-current="page"{{end}}>Import</a>
-        <a class="nav-item{{if eq .Section "mixes"}} is-active{{end}}" href="/mixes"{{if eq .Path "/mixes"}} aria-current="page"{{end}}>Mixes</a>
-        <!-- Collections is gated to the real Plex server owner
-             (IsPlexOwner, injected by Templates.pageData). -->
-        {{if .IsPlexOwner}}<a class="nav-item{{if eq .Section "collections"}} is-active{{end}}" href="/collections"{{if eq .Path "/collections"}} aria-current="page"{{end}}>Collections</a>{{end}}
-        <a class="nav-item{{if eq .Section "export"}} is-active{{end}}" href="/cross-import"{{if eq .Path "/cross-import"}} aria-current="page"{{end}}>Export</a>
-      </nav>
-    </details>
+    <!-- Direct child .app-bar > .nav so ftl-themes's touch-tier rule
+         ((max-width: 900px), (max-width: 1024px) and (pointer: coarse) —
+         including iPhone Duo unfolded landscape 951px) places the nav on its
+         own clean, single-row horizontally scrollable strip below brand +
+         actions instead of wrapping into multiple rows. -->
+    <nav class="nav" aria-label="Main">
+      <a class="nav-item{{if eq .Section "playlists"}} is-active{{end}}" href="/"{{if eq .Path "/"}} aria-current="page"{{end}}>Playlists</a>
+      <a class="nav-item is-gap-xs{{if eq .Section "missing"}} is-active{{end}}" href="/missing"{{if eq .Path "/missing"}} aria-current="page"{{end}}>Missing{{with .NavMissingCount}} <span class="badge badge-warning">{{.}}</span>{{end}}</a>
+      <a class="nav-item{{if eq .Section "downloads"}} is-active{{end}}" href="/downloads"{{if eq .Path "/downloads"}} aria-current="page"{{end}}>Downloads</a>
+      <a class="nav-item{{if eq .Section "import"}} is-active{{end}}" href="/import"{{if eq .Path "/import"}} aria-current="page"{{end}}>Import</a>
+      <a class="nav-item{{if eq .Section "mixes"}} is-active{{end}}" href="/mixes"{{if eq .Path "/mixes"}} aria-current="page"{{end}}>Mixes</a>
+      <!-- Collections is gated to the real Plex server owner
+           (IsPlexOwner, injected by Templates.pageData). -->
+      {{if .IsPlexOwner}}<a class="nav-item{{if eq .Section "collections"}} is-active{{end}}" href="/collections"{{if eq .Path "/collections"}} aria-current="page"{{end}}>Collections</a>{{end}}
+      <a class="nav-item{{if eq .Section "export"}} is-active{{end}}" href="/cross-import"{{if eq .Path "/cross-import"}} aria-current="page"{{end}}>Export</a>
+    </nav>
 
     <div class="cluster cluster-sm push">
       <!-- Notification bell: SSE-fed (internal/handlers/notifications.go).
@@ -342,7 +352,7 @@
       document.addEventListener('keydown', function (e) {
         if (document.querySelector('dialog[open], [popover]:not([popover="manual"]):popover-open')) return;
         if (e.key === 'Escape') {
-          var openDetails = document.querySelectorAll('details.anchor[open], details.nav-collapse[open]');
+          var openDetails = document.querySelectorAll('details.anchor[open]');
           if (openDetails.length) {
             openDetails.forEach(function (d) { d.removeAttribute('open'); });
             return;
@@ -385,11 +395,9 @@
       // item in a .header-menu. Column filters with inputs stay open.
       var menuItem = e.target.closest('details.header-menu :is(.dropdown-item, .context-menu-item)');
       if (menuItem) menuItem.closest('details').removeAttribute('open');
-      document.querySelectorAll('details.anchor[open], details.nav-collapse[open]').forEach(function (d) {
+      document.querySelectorAll('details.anchor[open]').forEach(function (d) {
         if (!d.contains(e.target)) d.removeAttribute('open');
       });
-      var navLink = e.target.closest('details.nav-collapse .nav-item');
-      if (navLink) navLink.closest('details').removeAttribute('open');
     });
 
     // A range slider's sibling <output for="id"> shows its live value.

@@ -223,9 +223,9 @@
       <section class="panel stack" data-tab-panel="appearance" id="settings-pane-appearance" role="tabpanel" aria-labelledby="settings-tab-appearance" tabindex="0" hidden>
         <div class="panel-header">Appearance</div>
         <p class="text-muted">Personalise text size and theme across the app.</p>
-        <!-- Text size is the root font-size (layout.html); applied live here,
-             persisted by the hx-post underneath. -->
-        <form class="field" onchange="document.documentElement.style.fontSize = ({small:0.9,medium:1,large:1.15}[event.target.value] || 1) * 100 + '%'">
+        <!-- Text size uses ftl-themes's data-text-size attribute (layout.html);
+             applied live here, persisted by the hx-post underneath. -->
+        <form class="field" onchange="var s={small:'s',medium:'',large:'l'}[event.target.value]||''; if(s){document.documentElement.dataset.textSize=s;}else{delete document.documentElement.dataset.textSize;}">
           <fieldset class="radio-group is-inline">
             <legend class="label">Text size</legend>
             <label class="check"><input class="radio" type="radio" name="textScale" value="small" {{if eq .TextScaleChoice "small"}}checked{{end}}

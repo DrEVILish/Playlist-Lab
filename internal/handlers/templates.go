@@ -402,14 +402,13 @@ func IsModalRequest(r *http.Request) bool {
 	return r.Header.Get("HX-Request") == "true"
 }
 
-// textScaleMultiplier maps a Settings > Appearance choice to the CSS
-// multiplier templates/layout.html's <html> sets --text-scale to. Kept next
-// to pageData rather than in JS, now that the value is rendered server-side
-// instead of read from localStorage on every page load.
-var textScaleMultiplier = map[string]string{
-	"small":  "0.9",
-	"medium": "1",
-	"large":  "1.15",
+// textSizeAttr maps a Settings > Appearance choice to ftl-themes's
+// <html data-text-size="..."> attribute ("medium" omits the attribute so each
+// theme's own --root-font-size and responsive font-size rules apply natively).
+var textSizeAttr = map[string]string{
+	"small":  "s",
+	"medium": "",
+	"large":  "l",
 }
 
 // pageData ensures data (RenderPage/RenderModal's map[string]any, or nil)
@@ -428,13 +427,13 @@ func (t *Templates) pageData(r *http.Request, data any) map[string]any {
 	if _, exists := m["User"]; !exists {
 		m["User"] = user
 	}
-	if _, exists := m["TextScale"]; !exists {
-		m["TextScale"] = "1"
+	if _, exists := m["TextSizeAttr"]; !exists {
+		m["TextSizeAttr"] = ""
 		if t.DB != nil {
 			if user != nil {
 				if scale, err := db.GetTextScale(t.DB, user.ID); err == nil {
-					if mult, ok := textScaleMultiplier[scale]; ok {
-						m["TextScale"] = mult
+					if attr, ok := textSizeAttr[scale]; ok {
+						m["TextSizeAttr"] = attr
 					}
 				}
 			}
@@ -474,7 +473,7 @@ func (t *Templates) pageData(r *http.Request, data any) map[string]any {
 					// html/template won't interpolate a custom-property
 					// *name* into a style attribute, so the declaration is
 					// built here - safe: both parts are regex-validated.
-					m["ThemeTint"] = template.CSS("; " + th.Tint.Token + ": " + tints[slug])
+					m["ThemeTint"] = template.CSS(th.Tint.Token + ": " + tints[slug])
 				}
 			}
 		}

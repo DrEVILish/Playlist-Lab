@@ -54,8 +54,8 @@ func TestAppearanceTextScale_DefaultsRendersAndSaves(t *testing.T) {
 	if !strings.Contains(body, `value="medium" checked`) {
 		t.Fatalf("expected 'medium' checked by default with no saved preference, body=%s", body)
 	}
-	if !strings.Contains(body, "font-size: calc(1 * 100%)") {
-		t.Fatalf("expected default root font-size calc(1 * 100%%) on <html>, body=%s", body)
+	if strings.Contains(body, "data-text-size=") {
+		t.Fatalf("expected no data-text-size override on <html> for default medium, body=%s", body)
 	}
 
 	postRec := authedRequest(t, sqlDB, router, user, http.MethodPost, "/settings/appearance", "textScale=large", "application/x-www-form-urlencoded")
@@ -73,8 +73,8 @@ func TestAppearanceTextScale_DefaultsRendersAndSaves(t *testing.T) {
 	if !strings.Contains(body2, `value="large" checked`) {
 		t.Fatalf("expected 'large' checked after save, body=%s", body2)
 	}
-	if !strings.Contains(body2, "font-size: calc(1.15 * 100%)") {
-		t.Fatalf("expected root font-size calc(1.15 * 100%%) on <html> after save, body=%s", body2)
+	if !strings.Contains(body2, `data-text-size="l"`) {
+		t.Fatalf("expected data-text-size=\"l\" on <html> after save, body=%s", body2)
 	}
 }
 
