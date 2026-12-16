@@ -1,5 +1,5 @@
-{{define "import-cards-skeleton"}}<div class="grid is-fill grid-gap-sm" style="--grid-min: 9.5rem; align-items: stretch;" aria-busy="true" aria-label="Loading playlists">{{range 8}}
-  <div class="card stack stack-sm" style="padding: 0.5rem;"><div class="skeleton skeleton-block" style="aspect-ratio: 1; height: auto;"></div><div class="skeleton skeleton-text"></div><div class="skeleton skeleton-text"></div></div>{{end}}
+{{define "import-cards-skeleton"}}<div class="grid grid-xs is-fill grid-gap-sm is-items-stretch" aria-busy="true" aria-label="Loading playlists">{{range 8}}
+  <div class="card has-media is-square is-compact"><div class="card-media" aria-busy="true"><div class="skeleton skeleton-block"></div></div><div class="card-body"><div class="skeleton skeleton-text"></div><div class="skeleton skeleton-text"></div></div></div>{{end}}
 </div>{{end}}
 {{define "content"}}
 <div class="stack">
@@ -61,7 +61,7 @@
       <input type="hidden" id="browse-url-source" name="source" value="">
       <label class="label" for="browse-url-input">Playlist or chart URL / ID</label>
       <div class="row is-wrap is-items-center">
-        <input class="input input-sm" style="flex: 1 1 16rem; min-width: 12rem;" type="text" id="browse-url-input" name="identifier" placeholder="Paste a playlist or chart link…" required>
+        <input class="input input-sm flex-grow" type="text" id="browse-url-input" name="identifier" placeholder="Paste a playlist or chart link…" required>
         <button type="submit" class="btn btn-primary btn-sm" hx-post="/import/preview" hx-target="#modal-root" hx-swap="beforeend" hx-disabled-elt="this">Review matches</button>
         <button type="submit" class="btn btn-secondary btn-sm" hx-post="/import" hx-target="#notifications" hx-swap="innerHTML" hx-disabled-elt="this">Import</button>
       </div>
@@ -73,7 +73,7 @@
          review" above. -->
     <div class="stack" data-show-for="deezer spotify">
     <div class="row is-wrap is-items-end">
-      <form class="field" style="flex: 1 1 14rem;" hx-get="/import/search" hx-include=".segmented [name='source']:checked" hx-target="#import-search-results" hx-swap="innerHTML"
+      <form class="field flex-grow" hx-get="/import/search" hx-include=".segmented [name='source']:checked" hx-target="#import-search-results" hx-swap="innerHTML"
         hx-on::before:request="showCardSkeleton(document.getElementById('import-search-results'))">
         <label class="label" for="import-search-query">Search by name</label>
         <div class="input-group">

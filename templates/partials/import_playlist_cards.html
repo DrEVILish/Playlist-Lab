@@ -7,26 +7,28 @@
 {{if not .Playlists}}
 <p class="field-hint">{{.EmptyMessage}}</p>
 {{else}}
-<div class="grid is-fill grid-gap-sm" style="--grid-min: 9.5rem; align-items: stretch;">
+<div class="grid grid-xs is-fill grid-gap-sm is-items-stretch">
   {{$source := .Source}}
   {{range .Playlists}}
-  <form class="card stack stack-sm" style="padding: 0.5rem;" hx-post="/import" hx-target="#notifications" hx-swap="innerHTML"
+  <form class="card has-media is-square is-compact" hx-post="/import" hx-target="#notifications" hx-swap="innerHTML"
     hx-on::before:request="var b=this.querySelector('button'); b.disabled=true; b.textContent='Importing…'"
     hx-on::after:request="var r=event.detail.ctx&&event.detail.ctx.response, b=this.querySelector('button'); if(!r||r.status>=400){b.disabled=false; b.textContent='Import'}else{b.textContent='Queued'}">
     <input type="hidden" name="source" value="{{$source}}">
     <input type="hidden" name="identifier" value="{{.URL}}">
-    {{if .Image}}
-    <img src="{{.Image}}" alt="" loading="lazy" style="width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--radius-sm, 4px);">
-    {{else}}
-    <div style="width: 100%; aspect-ratio: 1; border-radius: var(--radius-sm, 4px); background: var(--surface-2, rgba(128,128,128,0.12)); display: flex; align-items: center; justify-content: center;" aria-hidden="true">
-      <svg class="icon" style="opacity: 0.4; width: 2rem; height: 2rem;" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+    <div class="card-media">
+      {{if .Image}}
+      <img src="{{.Image}}" alt="" loading="lazy">
+      {{else}}
+      <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+      {{end}}
     </div>
-    {{end}}
-    <div class="stack" style="gap: 0.2rem; min-width: 0;">
-      <div class="list-item-title" title="{{.Name}}" style="font-size: 0.88em; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;">{{.Name}}</div>
-      {{if .Description}}<div class="text-muted" style="font-size: 0.78em; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;">{{.Description}}</div>{{end}}
+    <div class="card-body">
+      <div class="list-item-title clamp-2" title="{{.Name}}">{{.Name}}</div>
+      {{if .Description}}<div class="text-muted clamp-2">{{.Description}}</div>{{end}}
+      <div class="card-footer">
+        <button type="submit" class="btn btn-secondary btn-sm flex-1">Import</button>
+      </div>
     </div>
-    <button type="submit" class="btn btn-secondary btn-sm" style="margin-top: auto; width: 100%;">Import</button>
   </form>
   {{end}}
 </div>
