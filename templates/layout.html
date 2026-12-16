@@ -23,6 +23,44 @@
        hash ("Cache-busting"). Text size (Settings > Appearance) is the root
        font-size above - everything in the bundles is rem/em-sized. -->
   <link id="theme-stylesheet" rel="stylesheet" href="/static/themes/{{.Theme}}.css?v={{.ThemeVersion}}">
+  <style>
+    /* Responsive app-bar & iPhone Duo PWA ergonomics across Folded Portrait
+       (<=540px), Folded Landscape (541-640px), Unfolded Portrait (641-760px),
+       Unfolded Landscape (761-1024px), Tablet, and Desktop. */
+    @media (max-width: 640px) {
+      .app-bar .account-username { display: none; }
+    }
+    @media (max-width: 540px) {
+      .app-bar > .nav-brand { margin-inline-end: auto; }
+      .app-bar > .app-bar-search { order: 5; flex: 1 0 100%; }
+    }
+    @media (max-width: 760px) {
+      .app-bar > .app-bar-search { --app-bar-search-min: 8rem; }
+    }
+    /* Keep notification popover title from breaking mid-word on narrow screens */
+    .notifications-header > h3 { white-space: nowrap; flex-shrink: 0; }
+    /* Center fallback music icon inside empty .card-media cover boxes */
+    .card-media:not(:has(img, video, .skeleton)) {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .card-media:not(:has(img, video, .skeleton)) > .icon {
+      width: 2rem;
+      height: 2rem;
+      opacity: 0.4;
+    }
+    /* Align Settings section divider inline when responsive tabs go horizontal */
+    .tabs[aria-orientation="horizontal"] > .field-group-title {
+      margin: 0;
+      align-self: center;
+      padding-inline: 0.5rem;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    /* Fit 2 chart columns on 360px cover screens and 4 columns on 678px unfolded Duo */
+    .grid-xs { --grid-min: 8.75rem; }
+  </style>
   <script src="/static/js/htmx.min.js?v={{appVersion}}"></script>
   <script src="/static/js/htmx-sse.min.js?v={{appVersion}}"></script>
   <script>
@@ -170,7 +208,7 @@
            me open as modals; each is still a real page at its URL. -->
       <button type="button" class="btn btn-ghost btn-sm" popovertarget="account-menu" aria-label="Account menu for {{.User.PlexUsername}}">
         {{with .User.PlexThumb.String}}<img src="{{.}}" alt="" class="avatar avatar-sm">{{else}}<span class="avatar avatar-sm">{{initials $.User.PlexUsername}}</span>{{end}}
-        <span>{{.User.PlexUsername}}</span>
+        <span class="account-username">{{.User.PlexUsername}}</span>
       </button>
       <div class="context-menu" popover id="account-menu" role="menu">
         <a class="context-menu-item{{if eq .Path "/settings"}} is-active{{end}}" role="menuitem" href="/settings">Settings</a>

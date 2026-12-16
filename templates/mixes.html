@@ -16,7 +16,7 @@
         </div>
         <button type="button" class="btn btn-secondary btn-sm" hx-post="/mixes/generate" hx-vals='{"mixType":"all"}' hx-target="#notifications" hx-swap="innerHTML" hx-confirm="Create all four starter mixes (Weekly, Daily, Time Capsule, New Music) with their default settings?">Generate starter mixes (4)</button>
       </div>
-      <div class="grid">
+      <div class="grid grid-sm is-items-stretch">
         <button type="button" class="card stack stack-sm" hx-get="/mixes/quick-settings/weekly" hx-target="#modal-root" hx-swap="innerHTML">
           <strong>Weekly Mix</strong>
           <span class="text-muted">Your most-played artists right now</span>
@@ -51,7 +51,7 @@
           <p class="text-muted">Built from genres, eras, moods and artists, not play history.</p>
         </div>
       </div>
-      <div class="grid">
+      <div class="grid grid-sm is-items-stretch">
         <button type="button" class="card stack stack-sm" hx-get="/mixes/quick-settings/newmusic" hx-target="#modal-root" hx-swap="innerHTML">
           <strong>New Music Mix</strong>
           <span class="text-muted">Recently added albums</span>
