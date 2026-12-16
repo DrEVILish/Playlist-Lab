@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 
@@ -68,14 +69,83 @@ func (h *DownloadsHandler) page(w http.ResponseWriter, r *http.Request) {
 }
 
 type unifiedSearchRow struct {
-	Kind       string // "Track", "Album", "Playlist", "Artist"
-	Title      string
-	Subtitle   string
-	CoverURL   string
-	Meta       string
+	Kind        string // "Track", "Album", "Playlist", "Artist"
+	Title       string
+	Subtitle    string
+	CoverURL    string
+	Meta        string
 	DownloadURL string
-	ImportURL  string
-	SearchTerm string
+	ImportURL   string
+	SearchTerm  string
+	score       int
+}
+
+// scoreUnifiedSearchRow ranks a Deezer result against the user's query so the
+// best matches (exact/prefix title or artist+title hits, plus Deezer's own
+// popularity/relevance rank) always appear at the top of the integrated table.
+func scoreUnifiedSearchRow(query string, row unifiedSearchRow, deezerPos int) int {
+	q := strings.ToLower(strings.TrimSpace(query))
+	title := strings.ToLower(strings.TrimSpace(row.Title))
+	sub := strings.ToLower(strings.TrimSpace(row.Subtitle))
+	combined := title + " " + sub
+
+	score := 0
+	if q != "" {
+		switch {
+		case title == q:
+			score += 100
+		case strings.HasPrefix(title, q):
+			score += 65
+		case strings.Contains(title, q):
+			score += 45
+		}
+
+		// Reward matching every query token across title + artist/subtitle
+		// (e.g. "queen bohemian rhapsody" or "daft punk discovery").
+		words := strings.Fields(q)
+		if len(words) > 0 {
+			matched := 0
+			for _, w := range words {
+				if strings.Contains(combined, w) {
+					matched++
+				}
+			}
+			if matched == len(words) {
+				score += 40
+			} else {
+				score += (matched * 25) / len(words)
+			}
+		}
+	}
+
+	// Preserve Deezer's own popularity/relevance ordering within each type.
+	if deezerPos < 10 {
+		score += (10 - deezerPos) * 3
+	}
+
+	// Slight tie-breaker: direct catalog items (Track/Album/Artist) beat
+	// user-made playlists when text match and rank are equal.
+	switch row.Kind {
+	case "Track":
+		score += 8
+	case "Album":
+		score += 6
+	case "Artist":
+		score += 5
+	case "Playlist":
+		score += 1
+	}
+	return score
+}
+
+func rankUnifiedSearchRows(query string, rows []unifiedSearchRow) []unifiedSearchRow {
+	sort.SliceStable(rows, func(i, j int) bool {
+		return rows[i].score > rows[j].score
+	})
+	if len(rows) > 25 {
+		rows = rows[:25]
+	}
+	return rows
 }
 
 func isURLQuery(q string) bool {
@@ -143,21 +213,23 @@ func (h *DownloadsHandler) search(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var rows []unifiedSearchRow
-	for _, a := range artists {
+	for i, a := range artists {
 		meta := ""
 		if a.NbAlbum > 0 {
 			meta = fmt.Sprintf("%d albums", a.NbAlbum)
 		}
-		rows = append(rows, unifiedSearchRow{
+		row := unifiedSearchRow{
 			Kind:       "Artist",
 			Title:      a.Name,
 			Subtitle:   "Deezer artist",
 			CoverURL:   a.PictureSmall,
 			Meta:       meta,
 			SearchTerm: a.Name,
-		})
+		}
+		row.score = scoreUnifiedSearchRow(query, row, i)
+		rows = append(rows, row)
 	}
-	for _, t := range tracks {
+	for i, t := range tracks {
 		sub := t.Artist.Name
 		if t.Album.Title != "" {
 			sub += " · " + t.Album.Title
@@ -166,16 +238,18 @@ func (h *DownloadsHandler) search(w http.ResponseWriter, r *http.Request) {
 		if t.Duration > 0 {
 			meta = fmt.Sprintf("%d:%02d", t.Duration/60, t.Duration%60)
 		}
-		rows = append(rows, unifiedSearchRow{
+		row := unifiedSearchRow{
 			Kind:        "Track",
 			Title:       t.Title,
 			Subtitle:    sub,
 			CoverURL:    t.Album.CoverSmall,
 			Meta:        meta,
 			DownloadURL: fmt.Sprintf("https://www.deezer.com/track/%d", t.ID),
-		})
+		}
+		row.score = scoreUnifiedSearchRow(query, row, i)
+		rows = append(rows, row)
 	}
-	for _, al := range albums {
+	for i, al := range albums {
 		meta := fmt.Sprintf("%d tracks", al.NbTracks)
 		if al.NbTracks == 1 {
 			meta = "1 track"
@@ -184,31 +258,35 @@ func (h *DownloadsHandler) search(w http.ResponseWriter, r *http.Request) {
 		if al.RecordType != "" {
 			sub += " · " + al.RecordType
 		}
-		rows = append(rows, unifiedSearchRow{
+		row := unifiedSearchRow{
 			Kind:        "Album",
 			Title:       al.Title,
 			Subtitle:    sub,
 			CoverURL:    al.CoverSmall,
 			Meta:        meta,
 			DownloadURL: fmt.Sprintf("https://www.deezer.com/album/%d", al.ID),
-		})
+		}
+		row.score = scoreUnifiedSearchRow(query, row, i)
+		rows = append(rows, row)
 	}
-	for _, p := range playlists {
+	for i, p := range playlists {
 		meta := fmt.Sprintf("%d tracks", p.NbTracks)
 		sub := "Deezer playlist"
 		if p.User.Name != "" {
 			sub = "By " + p.User.Name
 		}
-		rows = append(rows, unifiedSearchRow{
+		row := unifiedSearchRow{
 			Kind:      "Playlist",
 			Title:     p.Title,
 			Subtitle:  sub,
 			CoverURL:  p.PictureSmall,
 			Meta:      meta,
 			ImportURL: fmt.Sprintf("https://www.deezer.com/playlist/%d", p.ID),
-		})
+		}
+		row.score = scoreUnifiedSearchRow(query, row, i)
+		rows = append(rows, row)
 	}
-	data["Rows"] = rows
+	data["Rows"] = rankUnifiedSearchRows(query, rows)
 	h.Tmpl.RenderPartial(w, "partials/downloads_results.html", data)
 }
 

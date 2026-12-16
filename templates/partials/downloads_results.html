@@ -32,8 +32,17 @@
   <span class="empty-state-hint">Try a different track, album, playlist, or artist name, or paste a direct URL.</span>
 </div>
 {{else}}
+<div class="cluster cluster-sm" role="group" aria-label="Filter results by type">
+  <div class="segmented">
+    <button type="button" class="segmented-item is-active" onclick="filterSearchKind(this, '')">All</button>
+    <button type="button" class="segmented-item" onclick="filterSearchKind(this, 'Track')">Tracks</button>
+    <button type="button" class="segmented-item" onclick="filterSearchKind(this, 'Album')">Albums</button>
+    <button type="button" class="segmented-item" onclick="filterSearchKind(this, 'Playlist')">Playlists</button>
+    <button type="button" class="segmented-item" onclick="filterSearchKind(this, 'Artist')">Artists</button>
+  </div>
+</div>
 <div class="table-wrap">
-  <table class="table is-stacked-md">
+  <table class="table is-stacked-md" id="search-results-table">
     <colgroup>
       <col style="width: 14%">
       <col style="width: 52%">
@@ -50,7 +59,7 @@
     </thead>
     <tbody>
       {{range .Rows}}
-      <tr>
+      <tr data-kind="{{.Kind}}">
         <td data-label="Type">
           <span class="badge{{if eq .Kind "Track"}} badge-accent{{else if eq .Kind "Album"}} badge-success{{else if eq .Kind "Playlist"}} badge-warning{{end}}">{{.Kind}}</span>
         </td>
@@ -89,5 +98,16 @@
     </tbody>
   </table>
 </div>
+<script>
+  function filterSearchKind(btn, kind) {
+    var group = btn.closest('.segmented');
+    if (group) {
+      group.querySelectorAll('.segmented-item').forEach(function (b) { b.classList.toggle('is-active', b === btn); });
+    }
+    document.querySelectorAll('#search-results-table tbody tr').forEach(function (tr) {
+      tr.hidden = !!(kind && tr.dataset.kind !== kind);
+    });
+  }
+</script>
 {{end}}
 {{end}}
