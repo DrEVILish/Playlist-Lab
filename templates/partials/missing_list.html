@@ -3,10 +3,9 @@
 <div class="empty-state"><span class="empty-state-title">Nothing missing</span><span class="empty-state-hint">Every imported track was found in your Plex library.</span></div>
 {{else}}
 {{if not .Scope}}
-<div class="cluster cluster-sm text-muted">
-  <span class="mono">{{.TotalCount}} missing</span>
-  <span>&middot;</span>
-  <span>{{len .Groups}} playlist{{if ne (len .Groups) 1}}s{{end}}</span>
+<div class="cluster cluster-sm" style="font-size: 0.95rem;">
+  <strong>{{.TotalCount}} missing track{{if ne .TotalCount 1}}s{{end}}</strong>
+  <span class="text-muted">across {{len .Groups}} playlist{{if ne (len .Groups) 1}}s{{end}}</span>
 </div>
 {{end}}
 {{$scope := .Scope}}{{$deemix := .DeemixReady}}{{$lidarr := .LidarrReady}}
@@ -14,9 +13,14 @@
 {{$defaultOpen := le (len .Tracks) 10}}
 {{if $scope}}<div class="missing-tracks-panel stack stack-sm">
   <div id="retry-status-{{$scope}}" aria-live="polite"></div>
-{{else}}<details class="missing-tracks-panel accordion-item" data-default-open="{{$defaultOpen}}"{{if $defaultOpen}} open{{end}}>
-  <summary class="accordion-trigger">{{.PlaylistName}} <span class="badge badge-warning">{{len .Tracks}}</span></summary>
-  <div class="accordion-panel stack stack-sm">
+{{else}}<details class="missing-tracks-panel panel missing-group" data-default-open="{{$defaultOpen}}"{{if $defaultOpen}} open{{end}}>
+  <summary class="missing-group-header">
+    <svg class="icon missing-group-chevron" aria-hidden="true" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>
+    <span class="missing-group-title">{{.PlaylistName}}</span>
+    <span class="badge badge-warning missing-group-count">{{len .Tracks}} missing</span>
+    <span class="missing-group-toggle-hint" aria-hidden="true"></span>
+  </summary>
+  <div class="missing-group-body stack stack-sm">
 {{end}}
   <div class="toolbar is-plain">
     <div class="cluster cluster-sm">
@@ -32,13 +36,15 @@
   <table class="table is-stacked-md is-fixed">
     <colgroup>
       <col style="width: 2.5rem">
-      <col>
-      <col style="width: 13rem">
+      <col style="width: 44%">
+      <col style="width: 30%">
+      <col style="width: 26%">
     </colgroup>
     <thead>
       <tr>
         <th class="col-select"><input type="checkbox" class="checkbox select-all-in-table" aria-label="Select all missing tracks in {{$playlistName}}"></th>
-        <th>Track</th>
+        <th>Track &amp; Artist</th>
+        <th>Album</th>
         <th class="col-actions"><span class="visually-hidden">Actions</span></th>
       </tr>
     </thead>
@@ -47,15 +53,16 @@
       <tr class="missing-track-row" id="missing-track-{{.ID}}" data-row-menu data-search="{{lower .Title}} {{lower .Artist}} {{lower $playlistName}}">
         <td class="col-select"><input type="checkbox" name="missingId" value="{{.ID}}" class="checkbox row-select" aria-label="Select {{.Title}}"></td>
         <td data-label="Track">
-          <div class="stack stack-sm">
-            <span>{{.Title}}</span>
-            <span class="text-muted">{{.Artist}}{{if .Album.Valid}} &middot; {{.Album.String}}{{end}}</span>
+          <div class="stack" style="gap: 0.15rem;">
+            <span class="missing-track-title">{{.Title}}</span>
+            <span class="text-muted missing-track-meta">{{.Artist}}</span>
           </div>
         </td>
+        <td data-label="Album" class="text-muted missing-track-meta">{{if .Album.Valid}}{{.Album.String}}{{else}}&mdash;{{end}}</td>
         <td class="col-actions">
           <div class="cluster cluster-sm">
-            <button type="button" class="btn btn-ghost btn-sm" title="Search your Plex library for the right track" hx-get="/missing/{{.ID}}/match{{if $scope}}?listScope={{$scope}}{{end}}" hx-target="#modal-root" hx-swap="innerHTML">Match&hellip;</button>
-            {{if $deemix}}<button type="button" class="btn btn-ghost btn-sm" title="Find this track on Deezer and download it with deemix" hx-post="/missing/{{.ID}}/deemix-download" hx-target="#notifications" hx-swap="innerHTML">Download</button>{{end}}
+            <button type="button" class="btn btn-secondary btn-sm" title="Search your Plex library for the right track" hx-get="/missing/{{.ID}}/match{{if $scope}}?listScope={{$scope}}{{end}}" hx-target="#modal-root" hx-swap="innerHTML">Match&hellip;</button>
+            {{if $deemix}}<button type="button" class="btn btn-primary btn-sm" title="Find this track on Deezer and download it with deemix" hx-post="/missing/{{.ID}}/deemix-download" hx-target="#notifications" hx-swap="innerHTML">Download</button>{{end}}
             <button type="button" class="btn btn-ghost btn-icon btn-sm" data-row-menu-trigger popovertarget="missing-menu-{{$scope}}-{{.ID}}" title="More actions" aria-label="More actions for {{.Title}}">
               <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
             </button>

@@ -8,17 +8,9 @@
   {{end}}
 
   <section class="panel stack">
-    <div class="row is-items-center is-justify-between is-wrap">
-      <div class="cluster cluster-sm">
-        {{with .BitrateLabel}}<span class="badge">{{.}}</span>{{end}}
-      </div>
-      {{if .IsAdmin}}
-      <a class="btn btn-secondary btn-sm push" href="/settings#admin-deemix">Deemix settings</a>
-      {{end}}
-    </div>
     <form class="input-group" hx-get="/downloads/search" hx-target="#downloads-results" hx-swap="innerHTML"
       hx-trigger="submit, input changed delay:350ms from:#downloads-search-input, search from:#downloads-search-input">
-      <input id="downloads-search-input" class="input input-sm" type="search" name="q" value="{{.InitialQuery}}" placeholder="Search tracks, albums, playlists, artists, or paste a link&hellip;" aria-label="Search Deezer or paste a link"{{if not .InitialQuery}} autofocus{{end}}>
+      <input id="downloads-search-input" class="input input-sm" type="search" name="q" value="{{.InitialQuery}}" placeholder="Search&hellip; or URL&hellip;" aria-label="Search or paste a URL"{{if not .InitialQuery}} autofocus{{end}}>
       <button type="submit" class="btn btn-primary btn-sm">Search</button>
     </form>
     {{if .InitialQuery}}
