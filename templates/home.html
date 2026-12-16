@@ -1,17 +1,15 @@
 {{define "content"}}
 <script src="/static/js/data-table.js?v={{appVersion}}"></script>
 <div class="stack">
-  <header class="page-heading">
-    <div class="page-heading-main">
-      <h1>Playlists</h1>
-      <p class="page-heading-meta">
-        <span>{{.TotalPlaylists}} on Plex</span>
-        <span>{{.TotalScheduled}} refreshed on a schedule</span>
-        {{if .TotalMissing}}<a href="/missing">{{.TotalMissing}} tracks still missing</a>{{end}}
-      </p>
-    </div>
-    <div class="page-heading-actions">
-      <a class="btn btn-primary btn-sm" href="/import">Import playlist</a>
+  <h1 class="visually-hidden">Playlists</h1>
+  <div class="toolbar is-plain">
+    <p class="page-heading-meta">
+      <span>{{.TotalPlaylists}} on Plex</span>
+      <span>{{.TotalScheduled}} scheduled</span>
+      {{if .TotalMissing}}<a href="/missing">{{.TotalMissing}} missing</a>{{end}}
+    </p>
+    <div class="cluster cluster-sm push">
+      <a class="btn btn-primary btn-sm" href="/import">Browse charts</a>
       <a class="btn btn-secondary btn-sm" href="/mixes">Generate mix</a>
       <button type="button" class="btn btn-ghost btn-icon btn-sm" popovertarget="playlists-page-menu" title="More" aria-label="More playlist actions">
         <svg class="icon" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
@@ -22,7 +20,7 @@
         <a class="context-menu-item" role="menuitem" href="/playlists/shared-with-me" hx-get="/playlists/shared-with-me" hx-target="#modal-root" hx-swap="innerHTML">Shared with me&hellip;</a>
       </div>
     </div>
-  </header>
+  </div>
 
   {{if .PlexError}}
     <div class="alert alert-danger">Couldn't reach your Plex server. Check it's running, then <a href="/">reload</a>. Server settings are in <a href="/settings#servers">Settings</a>.</div>
@@ -248,11 +246,16 @@
         // permutation of these original positions, so it composes across
         // repeated drags and survives being re-applied from a fresh (i.e.
         // original-order) reload.
+        var colgroup = table.querySelector("colgroup");
+        var originalCols = colgroup ? Array.from(colgroup.children) : null;
         var originalCells = Array.from(table.rows).map(function (row) {
           return Array.from(row.cells);
         });
 
         function applyOrder(order) {
+          if (colgroup && originalCols && originalCols.length === order.length) {
+            order.forEach(function (i) { colgroup.appendChild(originalCols[i]); });
+          }
           Array.from(table.rows).forEach(function (row, r) {
             var cells = originalCells[r];
             if (!cells || cells.length !== order.length) return;

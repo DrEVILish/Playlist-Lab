@@ -1,11 +1,6 @@
 {{define "content"}}
 <div class="stack">
-  <header class="page-heading">
-    <div class="page-heading-main">
-      <h1>Export</h1>
-      <p class="text-muted">Export Plex playlists to files, create JSON backups, download missing tracks as CSV, or copy playlists to YouTube.</p>
-    </div>
-  </header>
+  <h1 class="visually-hidden">Export</h1>
 
   {{if not .HasServer}}
   <div class="alert alert-warning">Pick a Plex server and music library first: <a href="/setup">set up your server</a>.</div>

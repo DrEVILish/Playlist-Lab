@@ -65,6 +65,7 @@ func (h *DownloadsHandler) page(w http.ResponseWriter, r *http.Request) {
 		"DeemixReady":  h.deemixReady(),
 		"IsAdmin":      isAdmin,
 		"BitrateLabel": bitrateLabel,
+		"InitialQuery": strings.TrimSpace(r.URL.Query().Get("q")),
 	})
 }
 

@@ -145,12 +145,13 @@
   <a class="visually-hidden" href="#main-content">Skip to main content</a>
   <header class="app-bar">
     <a class="nav-brand" href="/"><img src="/static/logo.svg" alt="" class="icon"> Playlist&nbsp;Lab</a>
-    <!-- Direct child .app-bar > .nav so ftl-themes's touch-tier rule
-         ((max-width: 900px), (max-width: 1024px) and (pointer: coarse) —
-         including iPhone Duo unfolded landscape 951px) places the nav on its
-         own clean, single-row horizontally scrollable strip below brand +
-         actions instead of wrapping into multiple rows. -->
-    <nav class="nav" aria-label="Main">
+    <form method="get" action="/downloads" role="search" class="cluster cluster-sm">
+      <input type="search" name="q" value="{{.InitialQuery}}" placeholder="Search&hellip;" aria-label="Search Deezer or paste a link" class="input input-sm is-auto">
+    </form>
+    <!-- Direct child .app-bar > .nav with tight gap & zero side padding so all
+         nav items fit cleanly within iPhone Duo Unfolded Portrait width
+         without horizontal scrolling. -->
+    <nav class="nav is-gap-xs" style="--nav-pad: 0.25rem 0" aria-label="Main">
       <a class="nav-item{{if eq .Section "playlists"}} is-active{{end}}" href="/"{{if eq .Path "/"}} aria-current="page"{{end}}>Playlists</a>
       <a class="nav-item is-gap-xs{{if eq .Section "missing"}} is-active{{end}}" href="/missing"{{if eq .Path "/missing"}} aria-current="page"{{end}}>Missing{{with .NavMissingCount}} <span class="badge badge-warning">{{.}}</span>{{end}}</a>
       <a class="nav-item{{if eq .Section "downloads"}} is-active{{end}}" href="/downloads"{{if or (eq .Path "/downloads") (eq .Path "/search")}} aria-current="page"{{end}}>Search</a>
@@ -510,18 +511,12 @@
      mixesHeading: the Mixes section's title and its two views - make a
      mix now, or re-run a saved one. */}}
 {{define "mixesHeading"}}
-<header class="page-heading">
-  <div class="page-heading-main">
-    <h1>Mixes</h1>
-    <p class="text-muted">Each mix becomes a Plex playlist. Generation runs in the background; follow it under the bell.</p>
-  </div>
-  <div class="page-heading-actions">
-    <nav class="segmented" aria-label="Mix views">
-      <a class="segmented-item{{if eq . "generate"}} is-active{{end}}" href="/mixes"{{if eq . "generate"}} aria-current="page"{{end}}>Generate</a>
-      <a class="segmented-item{{if eq . "saved"}} is-active{{end}}" href="/mix-templates"{{if eq . "saved"}} aria-current="page"{{end}}>Saved mixes</a>
-    </nav>
-  </div>
-</header>
+<div class="toolbar is-plain">
+  <nav class="segmented" aria-label="Mix views">
+    <a class="segmented-item{{if eq . "generate"}} is-active{{end}}" href="/mixes"{{if eq . "generate"}} aria-current="page"{{end}}>Generate</a>
+    <a class="segmented-item{{if eq . "saved"}} is-active{{end}}" href="/mix-templates"{{if eq . "saved"}} aria-current="page"{{end}}>Saved mixes</a>
+  </nav>
+</div>
 {{end}}
 
 {{/* collectionsHeading: Collections and Dynamic collections are two kinds

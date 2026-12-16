@@ -1,18 +1,6 @@
 {{define "content"}}
 <div class="stack">
-  <header class="page-heading">
-    <div class="page-heading-main">
-      <h1>Search</h1>
-      <p class="text-muted">Search Deezer for tracks, albums, playlists, or artists &mdash; or paste any playlist or Deezer link{{with .BitrateLabel}} <span class="badge">{{.}}</span>{{end}}.</p>
-    </div>
-    <div class="page-heading-actions">
-      <button type="button" class="btn btn-secondary btn-sm" hx-get="/import/file/form" hx-target="#modal-root" hx-swap="beforeend" hx-disabled-elt="this">Import file&hellip;</button>
-      {{if .IsAdmin}}
-      <a class="btn btn-secondary btn-sm" href="/settings#admin-deemix">Deemix settings</a>
-      {{end}}
-    </div>
-  </header>
-
+  <h1 class="visually-hidden">Search</h1>
   {{if not .DeemixReady}}
   <div class="alert alert-warning">
     Deemix is not configured yet — you can still search and import playlists, or {{if .IsAdmin}}add a Deezer ARL token in <a href="/settings#admin-deemix">Settings &rarr; Deemix</a>{{else}}ask an admin to configure Deemix{{end}} to enable direct downloads.
@@ -20,14 +8,28 @@
   {{end}}
 
   <section class="panel stack">
+    <div class="row is-items-center is-justify-between is-wrap">
+      <div class="cluster cluster-sm">
+        {{with .BitrateLabel}}<span class="badge">{{.}}</span>{{end}}
+      </div>
+      {{if .IsAdmin}}
+      <a class="btn btn-secondary btn-sm push" href="/settings#admin-deemix">Deemix settings</a>
+      {{end}}
+    </div>
     <form class="input-group" hx-get="/downloads/search" hx-target="#downloads-results" hx-swap="innerHTML"
       hx-trigger="submit, input changed delay:350ms from:#downloads-search-input, search from:#downloads-search-input">
-      <input id="downloads-search-input" class="input" type="search" name="q" placeholder="Search tracks, albums, playlists, artists, or paste a link&hellip;" aria-label="Search Deezer or paste a link" autofocus>
+      <input id="downloads-search-input" class="input" type="search" name="q" value="{{.InitialQuery}}" placeholder="Search tracks, albums, playlists, artists, or paste a link&hellip;" aria-label="Search Deezer or paste a link"{{if not .InitialQuery}} autofocus{{end}}>
       <button type="submit" class="btn btn-primary">Search</button>
     </form>
+    {{if .InitialQuery}}
+    <div id="downloads-results" class="stack stack-sm" hx-get="/downloads/search" hx-include="#downloads-search-input" hx-trigger="load" hx-swap="innerHTML">
+      <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Searching for &ldquo;{{.InitialQuery}}&rdquo;&hellip;</p>
+    </div>
+    {{else}}
     <div id="downloads-results" class="stack stack-sm">
       <p class="text-muted">Type a track, album, playlist, or artist name &mdash; or paste a link from Deezer, Spotify, Apple Music, YouTube, Billboard, ARIA, ListenBrainz, or Last.fm.</p>
     </div>
+    {{end}}
   </section>
 
   <section class="panel stack">

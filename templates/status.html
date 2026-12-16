@@ -1,12 +1,6 @@
 {{define "content"}}
 <div class="stack">
-  {{if not .InModal}}
-  <header class="page-heading">
-    <div class="page-heading-main">
-      <h1>Status and reports</h1>
-    </div>
-  </header>
-  {{end}}
+  {{if not .InModal}}<h1 class="visually-hidden">Status and reports</h1>{{end}}
 
   {{if not .HasPlexServer}}
   <div class="empty-state"><span class="empty-state-title">No Plex server linked</span><span class="empty-state-hint">Link a <a href="/settings#servers">Plex server and music library</a> to see reports.</span></div>

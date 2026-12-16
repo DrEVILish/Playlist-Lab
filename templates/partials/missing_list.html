@@ -1,44 +1,44 @@
 {{define "partials/missing_list.html"}}
 {{if not .Groups}}
-<div class="empty-state"><span class="empty-state-title">Nothing missing.</span><span class="empty-state-hint">Every imported track was found in your Plex library.</span></div>
+<div class="empty-state"><span class="empty-state-title">Nothing missing</span><span class="empty-state-hint">Every imported track was found in your Plex library.</span></div>
 {{else}}
-{{if not .Scope}}<p class="text-muted">{{.TotalCount}} missing across {{len .Groups}} playlist{{if ne (len .Groups) 1}}s{{end}}.</p>{{end}}
+{{if not .Scope}}
+<div class="cluster cluster-sm text-muted">
+  <span class="mono">{{.TotalCount}} missing</span>
+  <span>&middot;</span>
+  <span>{{len .Groups}} playlist{{if ne (len .Groups) 1}}s{{end}}</span>
+</div>
+{{end}}
 {{$scope := .Scope}}{{$deemix := .DeemixReady}}{{$lidarr := .LidarrReady}}
 {{range .Groups}}
 {{$defaultOpen := le (len .Tracks) 10}}
-<!-- Scoped to one playlist (embedded inline under a Playlists-table row,
-     via the row's own Missing-Tracks-count button) - the playlist's name
-     is already showing one row up and the row itself is the thing the user
-     just clicked to open this, so a second collapsible <details><summary>
-     repeating that same name read as "two things to open" for one action.
-     Scoped renders straight into a plain wrapper instead; unscoped (the
-     standalone /missing page, listing every playlist) keeps the
-     collapsible summary heading, which is what makes a multi-playlist list
-     scannable there. -->
 {{if $scope}}<div class="missing-tracks-panel stack stack-sm">
   <div id="retry-status-{{$scope}}" aria-live="polite"></div>
 {{else}}<details class="missing-tracks-panel accordion-item" data-default-open="{{$defaultOpen}}"{{if $defaultOpen}} open{{end}}>
-  <summary class="accordion-trigger">{{.PlaylistName}} <span class="badge badge-warning">{{len .Tracks}} missing</span></summary>
+  <summary class="accordion-trigger">{{.PlaylistName}} <span class="badge badge-warning">{{len .Tracks}}</span></summary>
   <div class="accordion-panel stack stack-sm">
 {{end}}
-  <div class="cluster">
-    <!-- Plain buttons (hx-vals/hx-include, no wrapping <form>) - see
-         missing.html. -->
-      <button type="button" class="btn btn-secondary btn-sm" hx-post="/missing/retry" hx-vals='{"playlistId": "{{.PlaylistID}}"}' hx-target="{{if $scope}}#retry-status-{{$scope}}{{else}}#retry-status{{end}}" hx-swap="innerHTML">Retry this playlist</button>
+  <div class="toolbar is-plain">
+    <div class="cluster cluster-sm">
+      <button type="button" class="btn btn-secondary btn-sm" hx-post="/missing/retry" hx-vals='{"playlistId": "{{.PlaylistID}}"}' hx-target="{{if $scope}}#retry-status-{{$scope}}{{else}}#retry-status{{end}}" hx-swap="innerHTML">Retry playlist</button>
       {{if $deemix}}<button type="button" class="btn btn-secondary btn-sm" hx-post="/missing/deemix-all" hx-vals='{"playlistId": "{{.PlaylistID}}"}' hx-target="#notifications" hx-swap="innerHTML" hx-confirm="Retry matching, then download every missing track in &quot;{{.PlaylistName}}&quot; with deemix?">Download all</button>{{end}}
-      <button type="button" class="btn btn-tertiary btn-sm" hx-delete="/missing/playlist/{{.PlaylistID}}{{if $scope}}?listScope={{$scope}}{{end}}" hx-target="{{if $scope}}closest .missing-tracks-scope{{else}}#missing-list{{end}}" hx-swap="innerHTML" hx-confirm="Stop tracking every missing track in this playlist?">Clear list</button>
+    </div>
+    <button type="button" class="btn btn-ghost btn-sm push" hx-delete="/missing/playlist/{{.PlaylistID}}{{if $scope}}?listScope={{$scope}}{{end}}" hx-target="{{if $scope}}closest .missing-tracks-scope{{else}}#missing-list{{end}}" hx-swap="innerHTML" hx-confirm="Stop tracking every missing track in this playlist?">Clear list</button>
   </div>
 
   {{$playlistName := .PlaylistName}}
   {{if $scope}}<div class="stack bulk-select-scope">{{end}}
   <div class="table-wrap">
   <table class="table is-stacked-md">
+    <colgroup>
+      <col style="width: 2.5rem">
+      <col>
+      <col style="width: 13rem">
+    </colgroup>
     <thead>
       <tr>
         <th class="col-select"><input type="checkbox" class="checkbox select-all-in-table" aria-label="Select all missing tracks in {{$playlistName}}"></th>
         <th>Track</th>
-        <th>Artist</th>
-        <th>Album</th>
         <th class="col-actions"><span class="visually-hidden">Actions</span></th>
       </tr>
     </thead>
@@ -46,13 +46,14 @@
       {{range .Tracks}}
       <tr class="missing-track-row" id="missing-track-{{.ID}}" data-row-menu data-search="{{lower .Title}} {{lower .Artist}} {{lower $playlistName}}">
         <td class="col-select"><input type="checkbox" name="missingId" value="{{.ID}}" class="checkbox row-select" aria-label="Select {{.Title}}"></td>
-        <td data-label="Track">{{.Title}}</td>
-        <td data-label="Artist">{{.Artist}}</td>
-        <td data-label="Album">{{if .Album.Valid}}{{.Album.String}}{{else}}—{{end}}</td>
+        <td data-label="Track">
+          <div class="stack stack-sm">
+            <span>{{.Title}}</span>
+            <span class="text-muted">{{.Artist}}{{if .Album.Valid}} &middot; {{.Album.String}}{{end}}</span>
+          </div>
+        </td>
         <td class="col-actions">
-          <!-- The two actions that resolve a track sit in the row; the rest
-               are in its menu (a popover, so no scroller clips it). -->
-          <span class="row is-gap-2xs is-items-center">
+          <div class="cluster cluster-sm">
             <button type="button" class="btn btn-ghost btn-sm" title="Search your Plex library for the right track" hx-get="/missing/{{.ID}}/match{{if $scope}}?listScope={{$scope}}{{end}}" hx-target="#modal-root" hx-swap="innerHTML">Match&hellip;</button>
             {{if $deemix}}<button type="button" class="btn btn-ghost btn-sm" title="Find this track on Deezer and download it with deemix" hx-post="/missing/{{.ID}}/deemix-download" hx-target="#notifications" hx-swap="innerHTML">Download</button>{{end}}
             <button type="button" class="btn btn-ghost btn-icon btn-sm" data-row-menu-trigger popovertarget="missing-menu-{{$scope}}-{{.ID}}" title="More actions" aria-label="More actions for {{.Title}}">
@@ -65,7 +66,7 @@
               <div class="context-menu-divider" role="separator"></div>
               <button type="button" class="context-menu-item is-danger" role="menuitem" hx-delete="/missing/{{.ID}}{{if $scope}}?listScope={{$scope}}{{end}}" hx-target="{{if $scope}}closest .missing-tracks-scope{{else}}#missing-list{{end}}" hx-swap="innerHTML" hx-confirm="Stop tracking this track as missing?">Remove from list</button>
             </div>
-          </span>
+          </div>
         </td>
       </tr>
       {{end}}
@@ -73,8 +74,8 @@
   </table>
   </div>
   {{if $scope}}
-  <div class="toolbar sticky-bottom" data-bulk-bar hidden>
-    <strong data-bulk-count>Selected</strong>
+  <div class="bulk-bar sticky-bottom" data-bulk-bar hidden>
+    <span class="bulk-bar-count" data-bulk-count aria-live="polite">Selected</span>
     <button type="button" class="btn btn-danger btn-sm" hx-post="/missing/bulk-remove?listScope={{$scope}}" hx-include="closest .bulk-select-scope" hx-target="closest .missing-tracks-scope" hx-swap="innerHTML" hx-confirm="Stop tracking the selected tracks as missing?">Remove from list</button>
   </div>
   </div>

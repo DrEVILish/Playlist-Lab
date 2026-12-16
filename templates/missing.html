@@ -1,32 +1,32 @@
 {{define "content"}}
 <script src="/static/js/data-table.js?v={{appVersion}}"></script>
 <div class="stack">
-  <header class="page-heading">
-    <div class="page-heading-main">
-      <h1>Missing tracks</h1>
-      <p class="text-muted">Tracks an import couldn't find in your Plex library. Retry once new music is added, pick the right track yourself, or download it{{if not .DeemixReady}} (set up deemix in <a href="/settings#admin-deemix">Settings</a> to download){{end}}.</p>
+  <h1 class="visually-hidden">Missing tracks</h1>
+
+  <div class="filter-bar">
+    <div class="filter-bar-search">
+      <input type="search" id="missing-search" class="input input-sm" placeholder="Filter by track, artist, or playlist&hellip;" aria-label="Filter missing tracks" oninput="filterMissingTracks(this.value)">
     </div>
-    <!-- Plain buttons, not <form>s: the actions use hx-post/hx-include
-         directly, so .bulk-select-scope below can wrap #missing-list without
-         nesting a <form> inside another. -->
-    <div class="page-heading-actions">
+    <div class="filter-bar-facets">
       <button type="button" class="btn btn-primary btn-sm" hx-post="/missing/retry" hx-target="#retry-status" hx-swap="innerHTML" title="Match every missing track against your library again">Retry all</button>
       {{if .DeemixReady}}<button type="button" class="btn btn-secondary btn-sm" hx-post="/missing/deemix-all" hx-target="#notifications" hx-swap="innerHTML" hx-confirm="Retry matching, then download every track that's still missing with deemix?">Download all</button>{{end}}
-      <a class="btn btn-tertiary btn-sm" href="/missing/export">Save list as CSV</a>
+      <a class="btn btn-secondary btn-sm" href="/missing/export">Export CSV</a>
+      <button type="button" class="btn btn-ghost btn-sm" id="missing-toggle-all" onclick="toggleAllMissingGroups(this)">Collapse all</button>
     </div>
-  </header>
+  </div>
 
   <!-- Loads once; partials/missing_retry_status.html only keeps polling
        while a retry is actually running. -->
   <div id="retry-status" aria-live="polite" hx-get="/missing/retry-status" hx-trigger="load" hx-swap="innerHTML"></div>
 
-  <input type="search" id="missing-search" class="input" placeholder="Filter by track, artist or playlist" aria-label="Filter missing tracks" oninput="filterMissingTracks(this.value)">
-
   <div class="stack bulk-select-scope">
-    <div id="missing-list" class="stack stack-sm" hx-get="/missing/list" hx-trigger="load" hx-swap="innerHTML" hx-on::after:swap="var q=document.getElementById('missing-search'); if(q && q.value) filterMissingTracks(q.value)">
+    <div id="missing-list" class="stack stack-sm" hx-get="/missing/list" hx-trigger="load" hx-swap="innerHTML" hx-on::after:swap="var q=document.getElementById('missing-search'); if(q && q.value) filterMissingTracks(q.value); syncMissingToggleLabel();">
       <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading missing tracks&hellip;</p>
     </div>
-    <p id="missing-filter-empty" class="text-muted" hidden>No missing tracks match your filter.</p>
+    <div id="missing-filter-empty" class="empty-state" hidden>
+      <span class="empty-state-title">No matching tracks</span>
+      <span class="empty-state-hint">Try a different track, artist, or playlist name.</span>
+    </div>
     <!-- Shown while something is checked (data-table.js). -->
     <div class="bulk-bar sticky-bottom" role="toolbar" aria-label="Selected missing tracks" data-bulk-bar hidden>
       <span class="bulk-bar-count" data-bulk-count aria-live="polite">Selected</span>
@@ -36,6 +36,19 @@
   </div>
 </div>
 <script>
+  function syncMissingToggleLabel() {
+    var btn = document.getElementById('missing-toggle-all');
+    if (!btn) return;
+    var panels = Array.from(document.querySelectorAll('details.missing-tracks-panel'));
+    var anyOpen = panels.some(function (p) { return p.open; });
+    btn.textContent = anyOpen ? 'Collapse all' : 'Expand all';
+  }
+  function toggleAllMissingGroups(btn) {
+    var panels = Array.from(document.querySelectorAll('details.missing-tracks-panel'));
+    var anyOpen = panels.some(function (p) { return p.open; });
+    panels.forEach(function (p) { p.open = !anyOpen; });
+    btn.textContent = anyOpen ? 'Expand all' : 'Collapse all';
+  }
   // ponytail: plain client-side filter - 566 rows is a display-side problem,
   // not worth a server round trip or a query-param filter pattern for.
   function filterMissingTracks(query) {
@@ -58,6 +71,7 @@
     });
     var empty = document.getElementById('missing-filter-empty');
     if (empty) empty.hidden = !query || anyPanelVisible;
+    syncMissingToggleLabel();
   }
 </script>
 {{end}}
