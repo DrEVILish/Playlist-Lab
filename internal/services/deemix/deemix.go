@@ -100,6 +100,7 @@ type queueError struct {
 // QueueItem is one in-progress or finished download's state, keyed by uuid
 // in Service.queue. Status is one of inQueue|downloading|completed|withErrors|failed.
 type QueueItem struct {
+	UserID     int64        `json:"-"`
 	Status     string       `json:"status"`
 	Progress   int          `json:"progress"`
 	Title      string       `json:"title"`
@@ -353,13 +354,17 @@ func (s *Service) SearchArtist(term string) ([]ArtistSearchResult, error) {
 }
 
 // ListQueue returns a snapshot of the in-memory download queue with active
-// downloads listed before completed/failed/cancelled ones.
-func (s *Service) ListQueue() []QueueEntry {
+// downloads listed before completed/failed/cancelled ones. Non-admin callers
+// only see their own downloads.
+func (s *Service) ListQueue(userID int64, isAdmin bool) []QueueEntry {
 	s.queueMu.Lock()
 	defer s.queueMu.Unlock()
 	active := make([]QueueEntry, 0, len(s.queue))
 	finished := make([]QueueEntry, 0, len(s.queue))
 	for uuid, item := range s.queue {
+		if !isAdmin && item.UserID != userID {
+			continue
+		}
 		entry := QueueEntry{UUID: uuid, Item: item, Active: item.active()}
 		if len(item.Errors) > 0 {
 			entry.Error = item.Errors[0].Message
@@ -396,11 +401,12 @@ func (s *Service) registerCancel(uuid string) (context.Context, func()) {
 	}
 }
 
-// CancelDownload aborts an in-progress or queued download by UUID.
-func (s *Service) CancelDownload(uuid string) bool {
+// CancelDownload aborts an in-progress or queued download by UUID if the
+// caller owns it or is an admin.
+func (s *Service) CancelDownload(uuid string, userID int64, isAdmin bool) bool {
 	s.queueMu.Lock()
 	item, ok := s.queue[uuid]
-	if !ok || !item.active() {
+	if !ok || !item.active() || (!isAdmin && item.UserID != userID) {
 		s.queueMu.Unlock()
 		return false
 	}
@@ -417,6 +423,11 @@ func (s *Service) CancelDownload(uuid string) bool {
 			s.downloadsIdle = nil
 		}
 	}
+	time.AfterFunc(pollMax, func() {
+		s.queueMu.Lock()
+		delete(s.queue, uuid)
+		s.queueMu.Unlock()
+	})
 	s.queueMu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -426,13 +437,14 @@ func (s *Service) CancelDownload(uuid string) bool {
 }
 
 // ClearCompletedQueue removes all finished (completed, failed, withErrors,
-// cancelled) items from the in-memory queue and returns how many were cleared.
-func (s *Service) ClearCompletedQueue() int {
+// cancelled) items belonging to userID (or all items for admins) and returns
+// how many were cleared.
+func (s *Service) ClearCompletedQueue(userID int64, isAdmin bool) int {
 	s.queueMu.Lock()
 	defer s.queueMu.Unlock()
 	cleared := 0
 	for uuid, item := range s.queue {
-		if !item.active() {
+		if !item.active() && (isAdmin || item.UserID == userID) {
 			delete(s.queue, uuid)
 			delete(s.cancels, uuid)
 			cleared++
@@ -614,6 +626,9 @@ func (s *Service) setQueueItem(uuid string, item QueueItem) {
 		s.queueMu.Unlock()
 		return
 	}
+	if item.UserID == 0 {
+		item.UserID = previous.UserID
+	}
 	s.queue[uuid] = item
 	if previous.active() && !item.active() {
 		delete(s.cancels, uuid)
@@ -746,10 +761,23 @@ func (s *Service) QueueDownload(trackURL, fallbackURL string) (QueuedTrack, erro
 	return QueuedTrack{}, fmt.Errorf("unsupported deezer URL: %s", trackURL)
 }
 
+func (s *Service) setQueueOwner(uuid string, userID int64) {
+	if userID == 0 {
+		return
+	}
+	s.queueMu.Lock()
+	if item, ok := s.queue[uuid]; ok && item.UserID == 0 {
+		item.UserID = userID
+		s.queue[uuid] = item
+	}
+	s.queueMu.Unlock()
+}
+
 // StartDownload is the one entry point for tracking a queued download:
 // opens a notification, records the work for startup interruption reporting,
 // and starts the progress poller.
 func (s *Service) StartDownload(req DownloadRequest) {
+	s.setQueueOwner(req.UUID, req.UserID)
 	notification := s.notifications.Add(req.UserID, notifications.TypeDeemix, req.Title, req.Detail, notifications.StatusInProgress, nil)
 	var missingTrackID *int64
 	if req.Reconcile != nil {

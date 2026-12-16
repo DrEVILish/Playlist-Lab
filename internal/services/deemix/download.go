@@ -606,6 +606,7 @@ func (s *Service) runAlbumDownload(uuid string, tracks []gwTrack, bitrate string
 	}
 	sem := make(chan struct{}, concurrency)
 	var wg sync.WaitGroup
+	trackLoop:
 	for _, track := range tracks {
 		if ctx.Err() != nil {
 			break
@@ -623,11 +624,11 @@ func (s *Service) runAlbumDownload(uuid string, tracks []gwTrack, bitrate string
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
-			break
+			break trackLoop
 		}
 		if ctx.Err() != nil {
 			<-sem
-			break
+			break trackLoop
 		}
 		wg.Add(1)
 		go func(track gwTrack) {

@@ -5,10 +5,12 @@
 package billboard
 
 import (
-	"encoding/json"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"time"
 
@@ -36,7 +38,11 @@ var (
 // available (that's all the GitHub data source publishes), optionally for a
 // specific Saturday date embedded in the URL.
 func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID int64) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
-	chartMatch := chartTypePattern.FindStringSubmatch(playlistURLOrID)
+	pathToMatch := playlistURLOrID
+	if parsed, err := url.Parse(playlistURLOrID); err == nil && parsed.Path != "" {
+		pathToMatch = parsed.Path
+	}
+	chartMatch := chartTypePattern.FindStringSubmatch(pathToMatch)
 	if chartMatch == nil {
 		return adapters.PlaylistInfo{}, nil, fmt.Errorf("invalid Billboard chart URL")
 	}
@@ -46,7 +52,7 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 	}
 
 	dataURL := "https://raw.githubusercontent.com/mhollingshead/billboard-hot-100/main/recent.json"
-	if dateMatch := datePattern.FindStringSubmatch(playlistURLOrID); dateMatch != nil {
+	if dateMatch := datePattern.FindStringSubmatch(pathToMatch); dateMatch != nil {
 		dataURL = "https://raw.githubusercontent.com/mhollingshead/billboard-hot-100/main/date/" + dateMatch[1] + ".json"
 	}
 
@@ -75,7 +81,7 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 			Artist string `json:"artist"`
 		} `json:"data"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&chart); err != nil || chart.Data == nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 10<<20)).Decode(&chart); err != nil || chart.Data == nil {
 		return adapters.PlaylistInfo{}, nil, fmt.Errorf("invalid response from Billboard data source")
 	}
 

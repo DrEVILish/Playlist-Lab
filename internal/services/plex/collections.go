@@ -186,6 +186,16 @@ func (c *Client) moveCollectionItem(collectionRatingKey, itemRatingKey, afterRat
 // source ranking does. Call after reconcileCollectionMembership, once every
 // targetKeys entry is actually a member.
 func (c *Client) ReorderCollection(collectionRatingKey string, targetKeys []string) error {
+	deduped := make([]string, 0, len(targetKeys))
+	seen := make(map[string]bool, len(targetKeys))
+	for _, k := range targetKeys {
+		if k == "" || seen[k] {
+			continue
+		}
+		seen[k] = true
+		deduped = append(deduped, k)
+	}
+	targetKeys = deduped
 	current, err := c.GetCollectionItems(collectionRatingKey)
 	if err != nil {
 		return err

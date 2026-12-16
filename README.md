@@ -32,7 +32,7 @@ Open `http://localhost:3001` and sign in with your Plex account. The first user 
 
 ## Configuration
 
-See [`.env.example`](.env.example) for all environment variables (including `PORT`, `DB_PATH`, `LOG_DIR`, `LOG_LEVEL`, `SESSION_SECRET`, and `TRUST_PROXY`).
+See [`.env.example`](.env.example) for all environment variables (including `PORT`, `DATABASE_PATH`, `LOG_DIR`, `LOG_LEVEL`, `SESSION_SECRET`, and `TRUST_PROXY`).
 
 Optional integrations — Deemix ARL, Lidarr, YouTube OAuth, Spotify OAuth, TMDb, TVDb, Trakt, and AI providers — can be configured live in **Settings → Admin**.
 

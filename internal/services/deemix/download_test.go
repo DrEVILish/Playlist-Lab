@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestDownloadRejectsEmptyOrTruncatedTrack(t *testing.T) {
@@ -175,13 +176,22 @@ func TestCancelDownloadAndClearCompletedQueue(t *testing.T) {
 
 	ctx, cleanup := svc.registerCancel("active_1")
 	defer cleanup()
-	svc.setQueueItem("active_1", QueueItem{Title: "Song A", Status: "downloading"})
-	svc.setQueueItem("queued_1", QueueItem{Title: "Song B", Status: "inQueue"})
-	svc.setQueueItem("done_1", QueueItem{Title: "Song C", Status: "completed", Progress: 100})
-	svc.setQueueItem("failed_1", QueueItem{Title: "Song D", Status: "failed"})
+	svc.setQueueItem("active_1", QueueItem{UserID: 1, Title: "Song A", Status: "downloading"})
+	svc.setQueueItem("queued_1", QueueItem{UserID: 1, Title: "Song B", Status: "inQueue"})
+	svc.setQueueItem("done_1", QueueItem{UserID: 1, Title: "Song C", Status: "completed", Progress: 100})
+	svc.setQueueItem("failed_2", QueueItem{UserID: 2, Title: "Song D", Status: "failed"})
 
-	if !svc.CancelDownload("active_1") {
-		t.Fatalf("expected CancelDownload(active_1) to return true")
+	// User 2 must not see or cancel User 1's downloads.
+	if got := svc.ListQueue(2, false); len(got) != 1 || got[0].UUID != "failed_2" {
+		t.Fatalf("user 2 ListQueue = %+v, want only failed_2", got)
+	}
+	if svc.CancelDownload("active_1", 2, false) {
+		t.Fatalf("expected user 2 CancelDownload(active_1) to return false")
+	}
+
+	// Owner can cancel their own active download.
+	if !svc.CancelDownload("active_1", 1, false) {
+		t.Fatalf("expected CancelDownload(active_1) by owner to return true")
 	}
 	if ctx.Err() != context.Canceled {
 		t.Fatalf("expected active_1 context to be canceled, got %v", ctx.Err())
@@ -192,19 +202,77 @@ func TestCancelDownloadAndClearCompletedQueue(t *testing.T) {
 	if item == nil || item.Status != "cancelled" {
 		t.Fatalf("active_1 = %+v, want status=cancelled", item)
 	}
-	if svc.CancelDownload("done_1") {
+	if svc.CancelDownload("done_1", 1, false) {
 		t.Fatalf("expected CancelDownload on completed item to return false")
 	}
-	if svc.CancelDownload("missing") {
+	if svc.CancelDownload("missing", 1, true) {
 		t.Fatalf("expected CancelDownload on unknown uuid to return false")
 	}
 
-	removed := svc.ClearCompletedQueue()
-	if removed != 3 {
-		t.Fatalf("ClearCompletedQueue() removed %d, want 3 (completed, failed, cancelled)", removed)
+	// User 1 clearing completed removes only their own finished items, leaving user 2's intact.
+	removed := svc.ClearCompletedQueue(1, false)
+	if removed != 2 {
+		t.Fatalf("ClearCompletedQueue(1, false) removed %d, want 2 (done_1, active_1)", removed)
 	}
-	remaining := svc.ListQueue()
+	if got := svc.ListQueue(2, false); len(got) != 1 || got[0].UUID != "failed_2" {
+		t.Fatalf("user 2 item should remain after user 1 clear, got %+v", got)
+	}
+	// Admin sees all remaining items and can clear user 2's finished item.
+	if removedAdmin := svc.ClearCompletedQueue(99, true); removedAdmin != 1 {
+		t.Fatalf("ClearCompletedQueue(admin) removed %d, want 1", removedAdmin)
+	}
+	remaining := svc.ListQueue(1, true)
 	if len(remaining) != 1 || remaining[0].UUID != "queued_1" {
 		t.Fatalf("remaining queue = %+v, want only queued_1", remaining)
+	}
+}
+
+func TestRunAlbumDownloadCancelDoesNotDeadlock(t *testing.T) {
+	svc := New(Config{ARL: "test"}, nil, nil)
+	svc.settings.DownloadLocation = t.TempDir()
+	svc.settings.QueueConcurrency = 1
+
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	gwServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-firstStarted:
+		default:
+			close(firstStarted)
+		}
+		select {
+		case <-releaseFirst:
+		case <-r.Context().Done():
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"GATEWAY_ERROR": "aborted"}})
+	}))
+	defer gwServer.Close()
+	svc.dz.gwLightURL = gwServer.URL
+
+	tracks := []gwTrack{
+		{SNG_ID: "1", SNG_TITLE: "One", ART_NAME: "Artist", ALB_TITLE: "Album", TRACK_TOKEN: "t1"},
+		{SNG_ID: "2", SNG_TITLE: "Two", ART_NAME: "Artist", ALB_TITLE: "Album", TRACK_TOKEN: "t2"},
+		{SNG_ID: "3", SNG_TITLE: "Three", ART_NAME: "Artist", ALB_TITLE: "Album", TRACK_TOKEN: "t3"},
+	}
+	svc.setQueueItem("album_cancel_1", QueueItem{UserID: 1, Status: "inQueue", Title: "Album", Size: len(tracks)})
+
+	done := make(chan struct{})
+	go func() {
+		svc.runAlbumDownload("album_cancel_1", tracks, "3")
+		close(done)
+	}()
+
+	<-firstStarted
+	// Cancel while track 1 holds the single concurrency slot and track 2 is waiting on sem.
+	if !svc.CancelDownload("album_cancel_1", 1, false) {
+		t.Fatalf("expected CancelDownload to succeed")
+	}
+	close(releaseFirst)
+
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("runAlbumDownload deadlocked after cancellation")
 	}
 }

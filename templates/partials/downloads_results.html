@@ -12,10 +12,10 @@
     </div>
     <div class="cluster cluster-sm">
       {{if .IsDeezerMediaURL}}
-      <button type="button" class="btn btn-primary btn-sm"
-        hx-post="/downloads/queue"
-        hx-vals='{"url":"{{.Query}}"}'
-        hx-target="#downloads-queue" hx-swap="innerHTML" hx-disabled-elt="this"{{if not .DeemixReady}} disabled{{end}}>Download</button>
+      <form hx-post="/downloads/queue" hx-target="#downloads-queue" hx-swap="innerHTML">
+        <input type="hidden" name="url" value="{{.Query}}">
+        <button type="submit" class="btn btn-primary btn-sm" hx-disabled-elt="this"{{if not .DeemixReady}} disabled{{end}}>Download</button>
+      </form>
       {{else}}
       <form class="cluster cluster-sm">
         <input type="hidden" name="identifier" value="{{.Query}}">

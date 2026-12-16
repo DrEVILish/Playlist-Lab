@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"html/template"
 	"log/slog"
 	"net/http"
@@ -14,13 +15,16 @@ func execute(w http.ResponseWriter, tmpl *template.Template, name string, data a
 }
 
 func executeStatus(w http.ResponseWriter, status int, tmpl *template.Template, name string, data any) {
+	var buf bytes.Buffer
+	if err := tmpl.ExecuteTemplate(&buf, name, data); err != nil {
+		slog.Error("template render failed", "template", name, "error", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	if status > 0 && status != http.StatusOK {
 		w.WriteHeader(status)
 	}
-	if err := tmpl.ExecuteTemplate(w, name, data); err != nil {
-		slog.Error("template render failed", "template", name, "error", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
-	}
+	_, _ = buf.WriteTo(w)
 }

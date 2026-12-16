@@ -89,7 +89,11 @@ func filterLibraryPage(items []Track, opts LibraryFilterOptions) []Track {
 	if len(opts.Studios) > 0 {
 		studios := lowerAll(opts.Studios)
 		items = filterSlice(items, func(t Track) bool {
-			return containsAnySubstring(studios, strings.ToLower(t.Studio))
+			studio := t.Studio
+			if studio == "" {
+				studio = t.ParentStudio
+			}
+			return containsAnySubstring(studios, strings.ToLower(studio))
 		})
 	}
 	return items

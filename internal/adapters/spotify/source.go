@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -93,13 +94,13 @@ func (s *Source) getJSON(ctx context.Context, url, token string, out any) (statu
 				Message string `json:"message"`
 			} `json:"error"`
 		}
-		_ = json.NewDecoder(resp.Body).Decode(&errBody)
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&errBody)
 		if errBody.Error.Message != "" {
 			return resp.StatusCode, fmt.Errorf("%s", errBody.Error.Message)
 		}
 		return resp.StatusCode, fmt.Errorf("Spotify request failed: status %d", resp.StatusCode)
 	}
-	return resp.StatusCode, json.NewDecoder(resp.Body).Decode(out)
+	return resp.StatusCode, json.NewDecoder(io.LimitReader(resp.Body, 10<<20)).Decode(out)
 }
 
 // fetchWithToken fetches a playlist's metadata and every track page using
@@ -152,7 +153,7 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 		if err == nil {
 			return playlist, tracks, nil
 		}
-		if status != http.StatusUnauthorized && status != http.StatusForbidden {
+		if status != http.StatusUnauthorized && status != http.StatusForbidden && status != http.StatusNotFound {
 			return adapters.PlaylistInfo{}, nil, err
 		}
 		// Falls through to the client-credentials attempt below.

@@ -158,10 +158,11 @@ type AdminSchedule struct {
 func GetAllSchedules(sqlDB *sql.DB) ([]AdminSchedule, error) {
 	rows, err := sqlDB.Query(`
 		SELECT s.id, s.user_id, s.playlist_id, s.collection_id, s.schedule_type, s.frequency,
-		       s.start_date, s.last_run, s.last_attempt, s.config, COALESCE(s.created_at, 0), u.plex_username, p.name
+		       s.start_date, s.last_run, s.last_attempt, s.config, COALESCE(s.created_at, 0), u.plex_username, COALESCE(p.name, c.name)
 		FROM schedules s
 		JOIN users u ON u.id = s.user_id
 		LEFT JOIN playlists p ON p.id = s.playlist_id AND p.user_id = s.user_id
+		LEFT JOIN collections c ON c.id = s.collection_id AND c.user_id = s.user_id
 		ORDER BY s.created_at DESC`)
 	if err != nil {
 		return nil, err

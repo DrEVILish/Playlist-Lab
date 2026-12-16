@@ -6,6 +6,7 @@ package youtube
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"time"
@@ -100,7 +101,7 @@ func (c OAuthConfig) requestToken(form url.Values) (*GoogleTokens, error) {
 			Code             string `json:"error"`
 			ErrorDescription string `json:"error_description"`
 		}
-		_ = json.NewDecoder(resp.Body).Decode(&errBody)
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&errBody)
 		msg := fmt.Sprintf("token request failed: status %d", resp.StatusCode)
 		if errBody.ErrorDescription != "" {
 			msg = errBody.ErrorDescription
@@ -108,7 +109,7 @@ func (c OAuthConfig) requestToken(form url.Values) (*GoogleTokens, error) {
 		return nil, &TokenError{StatusCode: resp.StatusCode, Err: fmt.Errorf("%s", msg)}
 	}
 	var tokens GoogleTokens
-	if err := json.NewDecoder(resp.Body).Decode(&tokens); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&tokens); err != nil {
 		return nil, err
 	}
 	if tokens.AccessToken == "" {
@@ -122,6 +123,7 @@ func (c OAuthConfig) Revoke(accessToken string) {
 	// the DB row is deleted regardless.
 	resp, err := oauthHTTPClient.PostForm(revokeURL, url.Values{"token": {accessToken}})
 	if err == nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 		resp.Body.Close()
 	}
 }

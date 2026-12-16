@@ -580,6 +580,15 @@ func (h *MissingHandler) deemixAll(w http.ResponseWriter, r *http.Request) {
 				detail := fmt.Sprintf("Matching %d track(s) against Plex first...", len(stillMissing))
 				h.Notifications.Update(user.ID, notificationID, notifications.Patch{Detail: &detail})
 				h.startRetryChain(user.ID, user, userServer, stillMissing)
+				h.mu.Lock()
+				var retryErr string
+				if prog := h.activeRetries[user.ID]; prog != nil {
+					retryErr = prog.Err
+				}
+				h.mu.Unlock()
+				if retryErr != "" {
+					return fmt.Errorf("Plex pre-check failed (%s); skipping downloads", retryErr)
+				}
 				stillMissing, err = h.missingForPlaylist(user.ID, playlistID)
 				if err != nil {
 					return fmt.Errorf("reloading missing tracks: %w", err)

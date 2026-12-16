@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -467,7 +468,7 @@ func (t *Target) CreatePlaylist(ctx context.Context, name string, matches []adap
 	var created struct {
 		ID string `json:"id"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&created); err != nil {
 		return "", "", 0, err
 	}
 	if created.ID == "" {
@@ -485,7 +486,10 @@ func (t *Target) CreatePlaylist(ctx context.Context, name string, matches []adap
 		if err != nil {
 			return 0, 0, err
 		}
-		defer itemResp.Body.Close()
+		defer func() {
+			_, _ = io.Copy(io.Discard, io.LimitReader(itemResp.Body, 64<<10))
+			itemResp.Body.Close()
+		}()
 		if itemResp.StatusCode == http.StatusTooManyRequests {
 			if secs, parseErr := strconv.Atoi(itemResp.Header.Get("Retry-After")); parseErr == nil {
 				retryAfter = time.Duration(secs) * time.Second
@@ -540,6 +544,9 @@ func (t *Target) CreatePlaylist(ctx context.Context, name string, matches []adap
 
 func (t *Target) GetOAuthURL(ctx context.Context, userID int64, redirectURI string) (string, error) {
 	oauth := t.OAuthConfig()
+	if oauth.RedirectURI == "" {
+		oauth.RedirectURI = redirectURI
+	}
 	if !oauth.IsConfigured() {
 		return "", fmt.Errorf("YouTube OAuth not configured. Set YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET, and YOUTUBE_REDIRECT_URI")
 	}
@@ -548,6 +555,9 @@ func (t *Target) GetOAuthURL(ctx context.Context, userID int64, redirectURI stri
 
 func (t *Target) HandleOAuthCallback(ctx context.Context, code string, userID int64, redirectURI string) error {
 	oauth := t.OAuthConfig()
+	if oauth.RedirectURI == "" {
+		oauth.RedirectURI = redirectURI
+	}
 	if !oauth.IsConfigured() {
 		return fmt.Errorf("YouTube OAuth not configured")
 	}

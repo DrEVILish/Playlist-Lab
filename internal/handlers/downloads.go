@@ -293,14 +293,15 @@ func (h *DownloadsHandler) search(w http.ResponseWriter, r *http.Request) {
 
 func (h *DownloadsHandler) queue(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
+	isAdmin, _ := db.IsAdmin(h.DB, user.ID)
 	if !h.deemixReady() {
-		h.renderQueue(w, "", "Deemix is not configured yet. Add a Deezer ARL in Settings > Admin > Deemix.")
+		h.renderQueue(w, user.ID, isAdmin, "", "Deemix is not configured yet. Add a Deezer ARL in Settings > Admin > Deemix.")
 		return
 	}
 	_ = r.ParseForm()
 	rawURL := strings.TrimSpace(r.FormValue("url"))
 	if rawURL == "" {
-		h.renderQueue(w, "", "Paste a Deezer track or album URL to download.")
+		h.renderQueue(w, user.ID, isAdmin, "", "Paste a Deezer track or album URL to download.")
 		return
 	}
 	fallbackURL := strings.TrimSpace(r.FormValue("fallbackUrl"))
@@ -308,7 +309,7 @@ func (h *DownloadsHandler) queue(w http.ResponseWriter, r *http.Request) {
 	queued, err := h.Deemix.QueueDownload(rawURL, fallbackURL)
 	if err != nil {
 		slog.Warn("manual download queue failed", "component", "downloads", "userId", user.ID, "url", rawURL, "error", err)
-		h.renderQueue(w, "", err.Error())
+		h.renderQueue(w, user.ID, isAdmin, "", err.Error())
 		return
 	}
 
@@ -342,45 +343,51 @@ func (h *DownloadsHandler) queue(w http.ResponseWriter, r *http.Request) {
 		AlreadyQueued: queued.AlreadyQueued,
 		Reconcile:     reconcile,
 	})
-	h.renderQueue(w, fmt.Sprintf("Queued: %s", title), "")
+	h.renderQueue(w, user.ID, isAdmin, fmt.Sprintf("Queued: %s", title), "")
 }
 
 func (h *DownloadsHandler) queueFragment(w http.ResponseWriter, r *http.Request) {
-	h.renderQueue(w, "", "")
+	user := auth.CurrentUser(r)
+	isAdmin, _ := db.IsAdmin(h.DB, user.ID)
+	h.renderQueue(w, user.ID, isAdmin, "", "")
 }
 
 func (h *DownloadsHandler) cancel(w http.ResponseWriter, r *http.Request) {
+	user := auth.CurrentUser(r)
+	isAdmin, _ := db.IsAdmin(h.DB, user.ID)
 	_ = r.ParseForm()
 	uuid := strings.TrimSpace(r.FormValue("uuid"))
 	if uuid == "" || h.Deemix == nil {
-		h.renderQueue(w, "", "Download not found in queue.")
+		h.renderQueue(w, user.ID, isAdmin, "", "Download not found in queue.")
 		return
 	}
-	if h.Deemix.CancelDownload(uuid) {
-		h.renderQueue(w, "Download cancelled.", "")
+	if h.Deemix.CancelDownload(uuid, user.ID, isAdmin) {
+		h.renderQueue(w, user.ID, isAdmin, "Download cancelled.", "")
 		return
 	}
-	h.renderQueue(w, "", "")
+	h.renderQueue(w, user.ID, isAdmin, "", "")
 }
 
 func (h *DownloadsHandler) clearCompleted(w http.ResponseWriter, r *http.Request) {
+	user := auth.CurrentUser(r)
+	isAdmin, _ := db.IsAdmin(h.DB, user.ID)
 	if h.Deemix == nil {
-		h.renderQueue(w, "", "")
+		h.renderQueue(w, user.ID, isAdmin, "", "")
 		return
 	}
-	n := h.Deemix.ClearCompletedQueue()
+	n := h.Deemix.ClearCompletedQueue(user.ID, isAdmin)
 	if n > 0 {
-		h.renderQueue(w, fmt.Sprintf("Cleared %d finished item(s).", n), "")
+		h.renderQueue(w, user.ID, isAdmin, fmt.Sprintf("Cleared %d finished item(s).", n), "")
 		return
 	}
-	h.renderQueue(w, "", "")
+	h.renderQueue(w, user.ID, isAdmin, "", "")
 }
 
-func (h *DownloadsHandler) renderQueue(w http.ResponseWriter, notice, errMsg string) {
+func (h *DownloadsHandler) renderQueue(w http.ResponseWriter, userID int64, isAdmin bool, notice, errMsg string) {
 	var items []deemix.QueueEntry
 	hasActive, hasFinished := false, false
 	if h.Deemix != nil {
-		items = h.Deemix.ListQueue()
+		items = h.Deemix.ListQueue(userID, isAdmin)
 		for _, it := range items {
 			if it.Active {
 				hasActive = true

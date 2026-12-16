@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -71,7 +72,7 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 			} `json:"extension"`
 		} `json:"playlist"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 10<<20)).Decode(&data); err != nil {
 		return adapters.PlaylistInfo{}, nil, err
 	}
 	if data.Playlist.Title == "" && len(data.Playlist.Track) == 0 {

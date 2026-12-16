@@ -241,10 +241,18 @@ func GetAllUsers(sqlDB *sql.DB) ([]AdminUserRow, error) {
 	return out, rows.Err()
 }
 
-// DeleteUser removes a user and every row that references them - every
-// referencing table's foreign key is declared ON DELETE CASCADE, so one
-// DELETE here is enough.
+// DeleteUser removes a user, their sessions, and every row referencing them.
 func DeleteUser(sqlDB *sql.DB, userID int64) error {
-	_, err := sqlDB.Exec("DELETE FROM users WHERE id = ?", userID)
-	return err
+	tx, err := sqlDB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("DELETE FROM sessions WHERE user_id = ?", userID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM users WHERE id = ?", userID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
