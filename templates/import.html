@@ -42,7 +42,7 @@
     <div class="field">
       <label class="label" for="import-identifier">Playlist link or ID</label>
       <input class="input" type="text" id="import-identifier" name="identifier" placeholder="https://open.spotify.com/playlist/…" required>
-      <p class="field-hint">Links from Spotify, Deezer, Apple Music, YouTube, Billboard, ARIA, ListenBrainz and Last.fm are recognised automatically. A bare ID is read with the source picked under Browse.</p>
+      <p class="field-hint">Supports Spotify, Deezer, Apple Music, YouTube, Billboard, ARIA, ListenBrainz, and Last.fm links.</p>
     </div>
     <div class="cluster">
       <button type="submit" class="btn btn-primary btn-sm" hx-post="/import/preview" hx-target="#modal-root" hx-swap="beforeend" hx-disabled-elt="this">Review matches</button>
@@ -135,13 +135,15 @@
        Plex Home user's playlist into this account. Loaded on reveal, not
        with the page - listing home users is a plex.tv API round trip
        nobody importing from a chart/file/AI prompt needs to pay for. -->
-  <section class="panel stack">
-    <div class="panel-header">From another Plex Home user</div>
-    <p class="field-hint">Copy a playlist from another Plex Home user on this server into your own account.</p>
-    <div hx-get="/import/plex-home/users" hx-trigger="revealed" hx-swap="outerHTML">
-      <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading Plex Home users&hellip;</p>
+  <details class="accordion-item">
+    <summary class="accordion-trigger">Import from another Plex Home user</summary>
+    <div class="accordion-panel stack stack-sm">
+      <p class="text-muted">Copy a playlist from another Plex Home user on this server into your account.</p>
+      <div hx-get="/import/plex-home/users" hx-trigger="revealed once" hx-swap="outerHTML">
+        <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading Plex Home users&hellip;</p>
+      </div>
     </div>
-  </section>
+  </details>
 
   {{end}}
 </div>

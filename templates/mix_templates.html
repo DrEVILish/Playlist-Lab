@@ -1,9 +1,12 @@
 {{define "content"}}
 <div class="stack">
   {{template "mixesHeading" "saved"}}
-  <div class="row is-items-center is-wrap">
-    <p class="text-muted">Mix settings you keep, to generate again with one click.</p>
-    <button type="button" class="btn btn-primary btn-sm push"
+  <div class="section-heading">
+    <div>
+      <h2>Saved mixes</h2>
+      <p class="text-muted">Mix presets you keep to regenerate with one click.</p>
+    </div>
+    <button type="button" class="btn btn-primary btn-sm"
       hx-get="/mix-templates/new" hx-target="#modal-root" hx-swap="innerHTML">New saved mix</button>
   </div>
 

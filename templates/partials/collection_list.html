@@ -214,7 +214,7 @@
         <!-- Expands an inline row (below) scoped to just this collection's
              missing items via GET /collections/{id}/missing, same pattern
              as home.html's Missing Tracks column. -->
-        {{if .MissingCount}}<button type="button" class="badge badge-button badge-warning mono" aria-expanded="false" aria-controls="missing-row-{{$rowKey}}" hx-get="/collections/{{.ID}}/missing" hx-target="#missing-row-{{$rowKey}}-content" hx-swap="innerHTML" hx-on:click="var r=document.getElementById('missing-row-{{$rowKey}}'); r.hidden=!r.hidden; this.setAttribute('aria-expanded', !r.hidden)">{{.MissingCount}} &#9662;</button>
+        {{if .MissingCount}}<button type="button" class="badge badge-button badge-warning mono" aria-expanded="false" aria-controls="missing-row-{{$rowKey}}" hx-get="/collections/{{.ID}}/missing" hx-trigger="click once" hx-target="#missing-row-{{$rowKey}}-content" hx-swap="innerHTML" hx-on:click="var r=document.getElementById('missing-row-{{$rowKey}}'); r.hidden=!r.hidden; this.setAttribute('aria-expanded', !r.hidden)">{{.MissingCount}} &#9662;</button>
         {{else if eq .BuilderType "external_list"}}<span class="mono">0</span>
         {{else}}—{{end}}
       </td>
@@ -228,12 +228,10 @@
       <td data-label="Updated" class="mono">{{if .ID}}<span title="{{dateFromUnix .UpdatedAt}}">{{relativeUnix .UpdatedAt}}</span>{{else}}—{{end}}</td>
       <td data-label="Added" class="mono">{{if .ID}}{{dateFromUnix .CreatedAt}}{{else}}—{{end}}</td>
       <td class="col-actions">
-        <details class="anchor header-menu row-menu">
-          <summary class="btn btn-ghost btn-icon btn-sm" title="Actions" aria-label="Actions for {{.Name}}">
-            <svg class="icon" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
-          </summary>
-          <div class="context-menu is-below is-end" role="menu">{{template "collectionRowActions" .}}</div>
-        </details>
+        <button type="button" class="btn btn-ghost btn-icon btn-sm" data-row-menu-trigger popovertarget="coll-menu-{{$rowKey}}" title="Actions" aria-label="Actions for {{.Name}}">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
+        </button>
+        <div class="context-menu" popover id="coll-menu-{{$rowKey}}" role="menu">{{template "collectionRowActions" .}}</div>
       </td>
     </tr>
     {{if .ID}}
@@ -254,8 +252,8 @@
 <!-- No separate mobile card view: that swap needed CSS media queries; on a
      phone the table scrolls sideways with .app-main. Shown while something
      is checked (data-table.js). -->
-<div class="toolbar sticky-bottom" role="toolbar" aria-label="Selected collections" data-bulk-bar hidden>
-  <strong data-bulk-count aria-live="polite">Selected</strong>
+<div class="bulk-bar sticky-bottom" role="toolbar" aria-label="Selected collections" data-bulk-bar hidden>
+  <span class="bulk-bar-count" data-bulk-count aria-live="polite">Selected</span>
   <!-- "closest .bulk-select-scope [name='id']:checked" (this button's
        previous value, and the same pattern copy-pasted into missing_list.html/
        missing_media_list.html) never actually worked - confirmed live with a

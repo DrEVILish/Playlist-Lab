@@ -14,7 +14,10 @@
   </span>
 </div>
 {{if not .Notifications}}
-<p class="text-muted">No notifications</p>
+<div class="empty-state">
+  <span class="empty-state-title">All caught up</span>
+  <span class="empty-state-hint">Background imports, mixes, and downloads appear here.</span>
+</div>
 {{else}}
 <ul class="list scroll">
   {{range .Notifications}}

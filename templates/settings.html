@@ -441,7 +441,11 @@
 
       <section class="panel stack" data-tab-panel="admin-deemix" id="settings-pane-admin-deemix" role="tabpanel" aria-labelledby="settings-tab-admin-deemix" tabindex="0" hidden>
         <div class="panel-header">Deemix</div>
-        <p class="text-muted">The Deezer ARL token the local deemix-server logs in with to queue downloads for missing tracks. Get it from a browser logged into deezer.com: DevTools &rarr; Application/Storage &rarr; Cookies &rarr; <code>arl</code>.</p>
+        <p class="text-muted">Configure Deezer ARL authentication and download quality/folder settings.</p>
+        <details class="accordion-item">
+          <summary class="accordion-trigger">How to find your Deezer ARL</summary>
+          <div class="accordion-panel"><p class="text-muted">Log into deezer.com in your browser, open DevTools &rarr; Application/Storage &rarr; Cookies, and copy the <code>arl</code> value.</p></div>
+        </details>
         <div id="settings-panel-admin-deemix" hx-get="/admin/deemix" hx-trigger="revealed once" hx-swap="innerHTML">
           <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading&hellip;</p>
         </div>
@@ -449,7 +453,7 @@
 
       <section class="panel stack" data-tab-panel="admin-lidarr" id="settings-pane-admin-lidarr" role="tabpanel" aria-labelledby="settings-tab-admin-lidarr" tabindex="0" hidden>
         <div class="panel-header">Lidarr</div>
-        <p class="text-muted">A second missing-track acquisition path alongside Deemix. Finds (or adds and monitors) a track's artist in Lidarr and triggers a search across Lidarr's own configured indexers - Lidarr's indexers and download client still need to be set up in Lidarr itself.</p>
+        <p class="text-muted">Send missing tracks to Lidarr to monitor the artist and trigger an indexer search.</p>
         <div id="settings-panel-admin-lidarr" hx-get="/admin/lidarr" hx-trigger="revealed once" hx-swap="innerHTML">
           <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading&hellip;</p>
         </div>
@@ -457,7 +461,11 @@
 
       <section class="panel stack" data-tab-panel="admin-youtube" id="settings-pane-admin-youtube" role="tabpanel" aria-labelledby="settings-tab-admin-youtube" tabindex="0" hidden>
         <div class="panel-header">YouTube</div>
-        <p class="text-muted">Google OAuth credentials used for the "YouTube" cross-import target (playlists created on a user's YouTube account) and for matching against YouTube-hosted tracks. Create an OAuth client under APIs &amp; Services &rarr; Credentials in <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Google Cloud Console</a>, enabling the YouTube Data API v3, and add the redirect URI below to it as an authorized redirect URI.</p>
+        <p class="text-muted">Google OAuth credentials for exporting playlists to YouTube and matching YouTube tracks.</p>
+        <details class="accordion-item">
+          <summary class="accordion-trigger">Setup instructions</summary>
+          <div class="accordion-panel"><p class="text-muted">Create an OAuth client under APIs &amp; Services &rarr; Credentials in <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Google Cloud Console</a>, enable YouTube Data API v3, and add your redirect URI.</p></div>
+        </details>
         <div id="settings-panel-admin-youtube" hx-get="/admin/youtube" hx-trigger="revealed once" hx-swap="innerHTML">
           <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading&hellip;</p>
         </div>
@@ -465,7 +473,7 @@
 
       <section class="panel stack" data-tab-panel="admin-tmdb" id="settings-pane-admin-tmdb" role="tabpanel" aria-labelledby="settings-tab-admin-tmdb" tabindex="0" hidden>
         <div class="panel-header">TMDb</div>
-        <p class="text-muted">Powers Collections' external list/chart builder - pulls a public TMDb list's items, or a Popular/Top Rated chart, and matches them into a Plex collection. Get a free API key from <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">themoviedb.org/settings/api</a>.</p>
+        <p class="text-muted">Pull public TMDb lists and charts into Plex collections. <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">Get a free API key</a>.</p>
         <div id="settings-panel-admin-tmdb" hx-get="/admin/tmdb" hx-trigger="revealed once" hx-swap="innerHTML">
           <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading&hellip;</p>
         </div>
@@ -473,7 +481,7 @@
 
       <section class="panel stack" data-tab-panel="admin-tvdb" id="settings-pane-admin-tvdb" role="tabpanel" aria-labelledby="settings-tab-admin-tvdb" tabindex="0" hidden>
         <div class="panel-header">TVDb</div>
-        <p class="text-muted">Powers Collections' external list/chart builder for TheTVDB-sourced lists - mostly useful for TV show libraries. Get a free API key from <a href="https://www.thetvdb.com/api-information" target="_blank" rel="noopener">thetvdb.com/api-information</a>.</p>
+        <p class="text-muted">Pull public TheTVDB lists into TV show collections. <a href="https://www.thetvdb.com/api-information" target="_blank" rel="noopener">Get an API key</a>.</p>
         <div id="settings-panel-admin-tvdb" hx-get="/admin/tvdb" hx-trigger="revealed once" hx-swap="innerHTML">
           <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading&hellip;</p>
         </div>
@@ -481,7 +489,7 @@
 
       <section class="panel stack" data-tab-panel="admin-trakt" id="settings-pane-admin-trakt" role="tabpanel" aria-labelledby="settings-tab-admin-trakt" tabindex="0" hidden>
         <div class="panel-header">Trakt</div>
-        <p class="text-muted">Powers Collections' external list/chart builder for Trakt-sourced public lists - the single richest source of ready-made collection ideas in Kometa's own community configs (awards-by-year, curated genre/franchise lists, ...). Register a free API app at <a href="https://trakt.tv/oauth/applications" target="_blank" rel="noopener">trakt.tv/oauth/applications</a> and paste its Client ID below - no OAuth login needed, just the id, since a public list needs no user authorization to read.</p>
+        <p class="text-muted">Pull public Trakt lists (awards, genres, franchises) into Plex collections — only a Client ID is needed. <a href="https://trakt.tv/oauth/applications" target="_blank" rel="noopener">Register a free app</a>.</p>
         <div id="settings-panel-admin-trakt" hx-get="/admin/trakt" hx-trigger="revealed once" hx-swap="innerHTML">
           <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading&hellip;</p>
         </div>

@@ -1,4 +1,5 @@
 {{define "content"}}
+<script src="/static/js/data-table.js?v={{appVersion}}"></script>
 <div class="stack">
   <p><a href="/">&larr; Playlists</a></p>
   {{if .PlexError}}
@@ -58,8 +59,6 @@
         </select>
         <button type="submit" class="btn btn-primary btn-sm">Sort playlist</button>
       </form>
-      <button type="button" class="btn btn-secondary btn-sm" hx-post="/playlists/{{$plexId}}/shuffle"
-        hx-target="#notifications" hx-swap="innerHTML" hx-confirm="Shuffle the track order? The current order isn't kept.">Shuffle</button>
       <!-- Plain (non-htmx) form: the response is the file itself
            (Content-Disposition: attachment), which a real submit downloads. -->
       <button type="button" class="btn btn-secondary btn-sm" popovertarget="editor-export">Save as file&hellip;</button>
@@ -76,14 +75,16 @@
       </button>
       <div class="context-menu" popover id="editor-more" role="menu">
         <button type="button" class="context-menu-item" role="menuitem" onclick="document.getElementById('editor-rename').showModal()">Rename&hellip;</button>
-        {{if and .DeemixReady .DBID $header.MissingCount}}
-        <button type="button" class="context-menu-item" role="menuitem" hx-post="/missing/deemix-all" hx-vals='{"playlistId":"{{.DBID}}"}' hx-target="#notifications" hx-swap="innerHTML" hx-confirm="Retry matching, then download all {{$header.MissingCount}} missing track(s) in &quot;{{.Name}}&quot; with deemix?">Download all missing</button>
-        {{end}}
         <button type="button" class="context-menu-item" role="menuitem" onclick="document.getElementById('editor-cover-input').click()">Upload cover&hellip;</button>
-        <button type="button" class="context-menu-item" role="menuitem" hx-get="/playlists/{{$plexId}}/share" hx-target="#modal-root" hx-swap="innerHTML">Share&hellip;</button>
+        <button type="button" class="context-menu-item" role="menuitem" hx-post="/playlists/{{$plexId}}/shuffle" hx-target="#notifications" hx-swap="innerHTML" hx-confirm="Shuffle the track order? The current order isn't kept.">Shuffle tracks</button>
         <button type="button" class="context-menu-item" role="menuitem" hx-post="/playlists/{{$plexId}}/dedupe"
           hx-target="#notifications" hx-swap="innerHTML"
           hx-confirm="Remove tracks that appear more than once, keeping the first?">Remove duplicates</button>
+        {{if and .DeemixReady .DBID $header.MissingCount}}
+        <button type="button" class="context-menu-item" role="menuitem" hx-post="/missing/deemix-all" hx-vals='{"playlistId":"{{.DBID}}"}' hx-target="#notifications" hx-swap="innerHTML" hx-confirm="Retry matching, then download all {{$header.MissingCount}} missing track(s) in &quot;{{.Name}}&quot; with deemix?">Download all missing</button>
+        {{end}}
+        <div class="context-menu-divider"></div>
+        <button type="button" class="context-menu-item" role="menuitem" hx-get="/playlists/{{$plexId}}/share" hx-target="#modal-root" hx-swap="innerHTML">Share&hellip;</button>
         <div class="context-menu-divider"></div>
         <button type="button" class="context-menu-item is-danger" role="menuitem" hx-delete="/playlists/{{$plexId}}" hx-confirm="Delete &quot;{{.Name}}&quot; from Plex? This can't be undone.">Delete playlist</button>
       </div>
@@ -141,19 +142,20 @@
        same technique as the playlists page. The column-visibility
        checkboxes added below are deliberately left without a "name"
        attribute so FormData(form) skips them on this same submit. -->
-  <form class="stack" hx-post="/playlists/{{$plexId}}/split" hx-target="#notifications" hx-swap="innerHTML">
+  <form class="stack bulk-select-scope" hx-post="/playlists/{{$plexId}}/split" hx-target="#notifications" hx-swap="innerHTML">
     <div class="toolbar is-plain">
-      <div class="input-group">
-        <input type="text" name="name" placeholder="Name for a new playlist" aria-label="Name for a new playlist from the checked tracks" class="input input-sm is-auto" required>
-        <button type="submit" class="btn btn-secondary btn-sm" title="Copy the checked tracks into a new playlist; this one is unchanged">Copy checked to new playlist</button>
-      </div>
-
-      <!-- Column show/hide + drag-reorder, persisted server-side (see the
-           script below). -->
+      <span class="text-muted">Check tracks to copy into a new playlist, or drag to reorder.</span>
       <button type="button" class="btn btn-secondary btn-sm push" id="columns-toggle" popovertarget="columns-menu">Columns</button>
       <div class="popover stack stack-sm" popover id="columns-menu"></div>
     </div>
-    <div class="table-wrap scroll is-viewport" tabindex="0" role="region" aria-label="Tracks">
+    <div class="bulk-bar" role="toolbar" aria-label="Selected tracks" data-bulk-bar hidden>
+      <span class="bulk-bar-count" data-bulk-count aria-live="polite">Selected</span>
+      <div class="input-group">
+        <input type="text" name="name" placeholder="Name for a new playlist" aria-label="Name for a new playlist from the checked tracks" class="input input-sm is-auto" required>
+        <button type="submit" class="btn btn-primary btn-sm" title="Copy the checked tracks into a new playlist; this one is unchanged">Copy to new playlist</button>
+      </div>
+    </div>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Tracks">
     <table id="tracks" class="table is-sticky is-stacked-md">
       <thead>
         <tr>
@@ -186,7 +188,7 @@
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#icon-chevron-down"></use></svg>
             </button>
           </span></td>
-          <td><input type="checkbox" class="checkbox" name="trackId" value="{{.RatingKey}}" aria-label="Select {{.Title}} for split"></td>
+          <td><input type="checkbox" class="checkbox row-select" name="trackId" value="{{.RatingKey}}" aria-label="Select {{.Title}} for split"></td>
           <td data-col="title" data-label="Title">{{.Title}}</td>
           <td data-col="artist" data-label="Artist">{{.Artist}}</td>
           <td data-col="album" data-label="Album">{{.Album}}</td>

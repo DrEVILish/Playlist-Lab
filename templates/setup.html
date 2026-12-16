@@ -9,10 +9,10 @@
 
   <!-- Step 2 becomes current once the library <select> has loaded into
        #libraries (script below). -->
-  <nav class="breadcrumbs" aria-label="Steps">
-    <span class="breadcrumb-item is-current" id="setup-step-1" aria-current="step">1. Select server</span>
-    <span class="breadcrumb-item" id="setup-step-2">2. Choose library</span>
-  </nav>
+  <ol class="steps" aria-label="Steps">
+    <li id="setup-step-1" aria-current="step">Select server</li>
+    <li id="setup-step-2">Choose library</li>
+  </ol>
 
   <section class="panel stack form-measure">
     <div class="panel-header">Connect to Plex</div>
@@ -20,7 +20,7 @@
       <div class="field">
         <label class="label" for="setup-server">Server</label>
         <select id="setup-server" name="server" class="select" hx-get="/setup/libraries" hx-target="#libraries" hx-trigger="change"
-          hx-on::after:request="if(this.value && event.detail.ctx && event.detail.ctx.response && event.detail.ctx.response.status < 400){var s1=document.getElementById('setup-step-1'),s2=document.getElementById('setup-step-2');s1.classList.remove('is-current');s1.removeAttribute('aria-current');s2.classList.add('is-current');s2.setAttribute('aria-current','step');}">
+          hx-on::after:request="if(this.value && event.detail.ctx && event.detail.ctx.response && event.detail.ctx.response.status < 400){var s1=document.getElementById('setup-step-1'),s2=document.getElementById('setup-step-2');s1.classList.add('is-done');s1.removeAttribute('aria-current');s2.setAttribute('aria-current','step');}">
           <option value="">Select a server...</option>
           {{range .Servers}}
           <option value="{{.ClientIdentifier}}">{{.Name}}</option>

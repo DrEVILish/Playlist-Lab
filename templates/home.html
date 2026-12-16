@@ -27,46 +27,49 @@
   {{if .PlexError}}
     <div class="alert alert-danger">Couldn't reach your Plex server. Check it's running, then <a href="/">reload</a>. Server settings are in <a href="/settings#servers">Settings</a>.</div>
   {{else}}
-  <!-- Quick filters and search. Every link carries the rest of the query
-       string (.Query.With), so one filter never drops another. -->
-  <div class="toolbar is-plain">
-    <nav class="segmented" aria-label="Quick filters">
-      <a class="segmented-item{{if not (or .Filter.Attention .Filter.Schedule)}} is-active{{end}}" href="{{.Query.Without "fAttention" "fSchedule"}}">All</a>
-      <a class="segmented-item{{if .Filter.Attention}} is-active{{end}}" href="{{.Query.WithOnly "fAttention" "1" "fSchedule"}}" title="Has missing tracks, or its last refresh failed">Needs attention{{with .TotalAttention}} <span class="badge badge-warning">{{.}}</span>{{end}}</a>
-      <a class="segmented-item{{if eq .Filter.Schedule "on"}} is-active{{end}}" href="{{.Query.WithOnly "fSchedule" "on" "fAttention"}}">Scheduled</a>
-    </nav>
-    <form method="get" action="/" role="search" class="cluster cluster-sm push">
+  <!-- Unified filter bar: stacks cleanly on mobile (<= 600px), single row on desktop. -->
+  <div class="filter-bar">
+    <form method="get" action="/" role="search" class="filter-bar-search">
       {{range $k, $v := .Query}}{{if and (ne $k "q") (ne $k "sort")}}<input type="hidden" name="{{$k}}" value="{{index $v 0}}">{{end}}{{end}}
-      <select name="sort" aria-label="Sort playlists by" class="select input-sm is-auto" onchange="this.form.submit()">
-        <option value="name"{{if or (eq .Sort "") (eq .Sort "name")}} selected{{end}}>Sort: Name</option>
-        <option value="tracks"{{if eq .Sort "tracks"}} selected{{end}}>Sort: Tracks</option>
-        <option value="duration"{{if eq .Sort "duration"}} selected{{end}}>Sort: Duration</option>
-        <option value="missing"{{if eq .Sort "missing"}} selected{{end}}>Sort: Missing</option>
-        <option value="nextRun"{{if eq .Sort "nextRun"}} selected{{end}}>Sort: Schedule</option>
-        <option value="dateAdded"{{if eq .Sort "dateAdded"}} selected{{end}}>Sort: Added</option>
-        <option value="source"{{if eq .Sort "source"}} selected{{end}}>Sort: Source</option>
-      </select>
-      <a class="btn btn-ghost btn-icon btn-sm" href="{{.Query.SortHref (or .Sort "name")}}" title="Toggle sort direction" aria-label="Toggle sort direction ({{if eq .Dir "desc"}}descending{{else}}ascending{{end}})">{{if eq .Dir "desc"}}<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>{{else}}<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>{{end}}</a>
-      <input type="search" name="q" value="{{.Filter.Search}}" placeholder="Search playlists" aria-label="Search playlists" class="input input-sm is-auto">
+      <input type="search" name="q" value="{{.Filter.Search}}" placeholder="Search playlists&hellip;" aria-label="Search playlists" class="input input-sm">
     </form>
+    <div class="filter-bar-facets">
+      <nav class="segmented" aria-label="Quick filters">
+        <a class="segmented-item{{if not (or .Filter.Attention .Filter.Schedule)}} is-active{{end}}" href="{{.Query.Without "fAttention" "fSchedule"}}">All</a>
+        <a class="segmented-item{{if .Filter.Attention}} is-active{{end}}" href="{{.Query.WithOnly "fAttention" "1" "fSchedule"}}" title="Has missing tracks, or its last refresh failed">Needs attention{{with .TotalAttention}} <span class="badge badge-warning">{{.}}</span>{{end}}</a>
+        <a class="segmented-item{{if eq .Filter.Schedule "on"}} is-active{{end}}" href="{{.Query.WithOnly "fSchedule" "on" "fAttention"}}">Scheduled</a>
+      </nav>
+      <form method="get" action="/" class="cluster cluster-sm">
+        {{range $k, $v := .Query}}{{if ne $k "sort"}}<input type="hidden" name="{{$k}}" value="{{index $v 0}}">{{end}}{{end}}
+        <select name="sort" aria-label="Sort playlists by" class="select input-sm is-auto" onchange="this.form.submit()">
+          <option value="name"{{if or (eq .Sort "") (eq .Sort "name")}} selected{{end}}>Sort: Name</option>
+          <option value="tracks"{{if eq .Sort "tracks"}} selected{{end}}>Sort: Tracks</option>
+          <option value="duration"{{if eq .Sort "duration"}} selected{{end}}>Sort: Duration</option>
+          <option value="missing"{{if eq .Sort "missing"}} selected{{end}}>Sort: Missing</option>
+          <option value="nextRun"{{if eq .Sort "nextRun"}} selected{{end}}>Sort: Schedule</option>
+          <option value="dateAdded"{{if eq .Sort "dateAdded"}} selected{{end}}>Sort: Added</option>
+          <option value="source"{{if eq .Sort "source"}} selected{{end}}>Sort: Source</option>
+        </select>
+        <a class="btn btn-ghost btn-icon btn-sm" href="{{.Query.SortHref (or .Sort "name")}}" title="Toggle sort direction" aria-label="Toggle sort direction ({{if eq .Dir "desc"}}descending{{else}}ascending{{end}})">{{if eq .Dir "desc"}}<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>{{else}}<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>{{end}}</a>
+      </form>
+    </div>
+    {{if .Filter.Active}}
+    <div class="filter-bar-pills" aria-label="Active filters">
+      <span class="text-muted">Showing {{len .Playlists}} of {{.TotalPlaylists}}</span>
+      {{with .Filter.Search}}<span class="tag">Name: {{.}}<a class="tag-remove" href="{{$.Query.With "q" ""}}" aria-label="Remove name filter"></a></span>{{end}}
+      {{with .Filter.Source}}<span class="tag">Source: {{sourceLabel .}}<a class="tag-remove" href="{{$.Query.With "fSource" ""}}" aria-label="Remove source filter"></a></span>{{end}}
+      {{with .Filter.Missing}}<span class="tag">{{if eq . "has"}}Has missing tracks{{else}}No missing tracks{{end}}<a class="tag-remove" href="{{$.Query.With "fMissing" ""}}" aria-label="Remove missing-tracks filter"></a></span>{{end}}
+      {{with .Filter.Schedule}}<span class="tag">{{if eq . "on"}}Scheduled{{else}}Not scheduled{{end}}<a class="tag-remove" href="{{$.Query.With "fSchedule" ""}}" aria-label="Remove schedule filter"></a></span>{{end}}
+      {{with .Filter.NextRun}}<span class="tag">Next run: {{.}}<a class="tag-remove" href="{{$.Query.With "fNextRun" ""}}" aria-label="Remove next-run filter"></a></span>{{end}}
+      {{with .Filter.LastRun}}<span class="tag">Last run: {{.}}<a class="tag-remove" href="{{$.Query.With "fLastRun" ""}}" aria-label="Remove last-run filter"></a></span>{{end}}
+      {{if or .Filter.TracksMin .Filter.TracksMax}}<span class="tag">Tracks {{or .Filter.TracksMin "0"}}&ndash;{{or .Filter.TracksMax "any"}}<a class="tag-remove" href="{{$.Query.Without "fTracksMin" "fTracksMax"}}" aria-label="Remove track-count filter"></a></span>{{end}}
+      {{if or .Filter.DurationMin .Filter.DurationMax}}<span class="tag">{{or .Filter.DurationMin "0"}}&ndash;{{or .Filter.DurationMax "any"}} min<a class="tag-remove" href="{{$.Query.Without "fDurationMin" "fDurationMax"}}" aria-label="Remove duration filter"></a></span>{{end}}
+      {{if or .Filter.AddedAfter .Filter.AddedBefore}}<span class="tag">Added {{or .Filter.AddedAfter "…"}} to {{or .Filter.AddedBefore "today"}}<a class="tag-remove" href="{{$.Query.Without "fAddedAfter" "fAddedBefore"}}" aria-label="Remove date filter"></a></span>{{end}}
+      {{if .Filter.Attention}}<span class="tag">Needs attention<a class="tag-remove" href="{{$.Query.With "fAttention" ""}}" aria-label="Remove needs-attention filter"></a></span>{{end}}
+      <a class="btn btn-secondary btn-sm filter-bar-reset" href="/">Clear all</a>
+    </div>
+    {{end}}
   </div>
-
-  {{if .Filter.Active}}
-  <div class="cluster cluster-sm" aria-label="Active filters">
-    <span class="text-muted">Showing {{len .Playlists}} of {{.TotalPlaylists}}</span>
-    {{with .Filter.Search}}<span class="tag">Name: {{.}}<a class="tag-remove" href="{{$.Query.With "q" ""}}" aria-label="Remove name filter"></a></span>{{end}}
-    {{with .Filter.Source}}<span class="tag">Source: {{sourceLabel .}}<a class="tag-remove" href="{{$.Query.With "fSource" ""}}" aria-label="Remove source filter"></a></span>{{end}}
-    {{with .Filter.Missing}}<span class="tag">{{if eq . "has"}}Has missing tracks{{else}}No missing tracks{{end}}<a class="tag-remove" href="{{$.Query.With "fMissing" ""}}" aria-label="Remove missing-tracks filter"></a></span>{{end}}
-    {{with .Filter.Schedule}}<span class="tag">{{if eq . "on"}}Scheduled{{else}}Not scheduled{{end}}<a class="tag-remove" href="{{$.Query.With "fSchedule" ""}}" aria-label="Remove schedule filter"></a></span>{{end}}
-    {{with .Filter.NextRun}}<span class="tag">Next run: {{.}}<a class="tag-remove" href="{{$.Query.With "fNextRun" ""}}" aria-label="Remove next-run filter"></a></span>{{end}}
-    {{with .Filter.LastRun}}<span class="tag">Last run: {{.}}<a class="tag-remove" href="{{$.Query.With "fLastRun" ""}}" aria-label="Remove last-run filter"></a></span>{{end}}
-    {{if or .Filter.TracksMin .Filter.TracksMax}}<span class="tag">Tracks {{or .Filter.TracksMin "0"}}&ndash;{{or .Filter.TracksMax "any"}}<a class="tag-remove" href="{{$.Query.Without "fTracksMin" "fTracksMax"}}" aria-label="Remove track-count filter"></a></span>{{end}}
-    {{if or .Filter.DurationMin .Filter.DurationMax}}<span class="tag">{{or .Filter.DurationMin "0"}}&ndash;{{or .Filter.DurationMax "any"}} min<a class="tag-remove" href="{{$.Query.Without "fDurationMin" "fDurationMax"}}" aria-label="Remove duration filter"></a></span>{{end}}
-    {{if or .Filter.AddedAfter .Filter.AddedBefore}}<span class="tag">Added {{or .Filter.AddedAfter "…"}} to {{or .Filter.AddedBefore "today"}}<a class="tag-remove" href="{{$.Query.Without "fAddedAfter" "fAddedBefore"}}" aria-label="Remove date filter"></a></span>{{end}}
-    {{if .Filter.Attention}}<span class="tag">Needs attention<a class="tag-remove" href="{{$.Query.With "fAttention" ""}}" aria-label="Remove needs-attention filter"></a></span>{{end}}
-    <a class="btn btn-secondary btn-sm" href="/">Clear all</a>
-  </div>
-  {{end}}
 
   {{if not .Playlists}}
     <div class="empty-state">
@@ -97,7 +100,7 @@
     </div>
     <!-- A capped scroller (ftl's --scroll-max) so the sticky header sticks
          inside it; it also scrolls sideways on a phone. -->
-    <div class="table-wrap scroll is-viewport" tabindex="0" role="region" aria-label="Playlists">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Playlists">
     <table class="table is-sticky is-frozen-2 is-stacked-md playlists-table">
       <thead>
         <tr>
@@ -172,7 +175,7 @@
           <td data-label="Missing">
             <!-- Expands an inline row (below) with just this playlist's missing
                  tracks (GET /missing/list?playlistId=). -->
-            {{if .MissingCount}}<button type="button" class="badge badge-button badge-warning mono" aria-expanded="false" aria-controls="missing-row-{{.DBID}}" title="Show the missing tracks" onclick="var r=document.getElementById('missing-row-{{.DBID}}'); var opening=r.hidden; r.hidden=!opening; this.setAttribute('aria-expanded', opening); var c=document.getElementById('missing-row-{{.DBID}}-content'); if(opening && c && !c.dataset.loaded){ c.dataset.loaded='1'; c.innerHTML='<p class=&quot;text-muted&quot;><span class=&quot;spinner&quot; aria-hidden=&quot;true&quot;></span> Loading\u2026</p>'; htmx.ajax('GET', '/missing/list?playlistId={{.DBID}}', {target:c, swap:'innerHTML'}); }">{{.MissingCount}} &#9662;</button>
+            {{if .MissingCount}}<button type="button" class="badge badge-button badge-warning mono" aria-expanded="false" aria-controls="missing-row-{{.DBID}}" title="Show the missing tracks" onclick="var r=document.getElementById('missing-row-{{.DBID}}'); var opening=r.hidden; r.hidden=!opening; this.setAttribute('aria-expanded', opening); var c=document.getElementById('missing-row-{{.DBID}}-content'); if(opening && c && !c.dataset.loaded){ c.dataset.loaded='loading'; c.innerHTML='<p class=&quot;text-muted&quot;><span class=&quot;spinner&quot; aria-hidden=&quot;true&quot;></span> Loading\u2026</p>'; htmx.ajax('GET', '/missing/list?playlistId={{.DBID}}', {target:c, swap:'innerHTML'}); }">{{.MissingCount}} &#9662;</button>
             {{else if .DBID}}<span class="mono text-muted">0</span>{{else}}<span class="text-muted">&mdash;</span>{{end}}
           </td>
           <td data-label="Schedule">
@@ -362,21 +365,21 @@
 {{/* playlistRowActions: the per-playlist actions, rendered as items of the
      row's "⋯" context menu. Takes a playlistRow as its context. */}}
 {{define "playlistRowActions"}}
-<button type="button" class="context-menu-item" role="menuitem" hx-get="/playlists/{{.PlexID}}/share" hx-target="#modal-root" hx-swap="innerHTML">Share&hellip;</button>
+<a class="context-menu-item" role="menuitem" href="/playlists/{{.PlexID}}">Edit tracks</a>
 {{if .DBID}}
+<button type="button" class="context-menu-item" role="menuitem" hx-get="/playlists/{{.PlexID}}/schedule" hx-target="#modal-root" hx-swap="innerHTML">{{if .ScheduleID}}Manage schedule&hellip;{{else}}Create schedule&hellip;{{end}}</button>
+{{if .ScheduleID}}
+<button type="button" class="context-menu-item" role="menuitem" hx-post="/schedules/{{.ScheduleID}}/run" hx-swap="none" hx-confirm="Re-fetch &quot;{{.Name}}&quot; from its source now?">Re-import from source</button>
+{{end}}
 {{if and .DeemixReady .MissingCount}}
 <button type="button" class="context-menu-item" role="menuitem" hx-post="/missing/deemix-all" hx-vals='{"playlistId":"{{.DBID}}"}' hx-target="#notifications" hx-swap="innerHTML" hx-confirm="Retry matching, then download all {{.MissingCount}} missing track(s) in &quot;{{.Name}}&quot; with deemix?">Download all missing</button>
 {{end}}
-<button type="button" class="context-menu-item" role="menuitem" hx-get="/playlists/{{.PlexID}}/schedule" hx-target="#modal-root" hx-swap="innerHTML">{{if .ScheduleID}}Manage schedule&hellip;{{else}}Create schedule&hellip;{{end}}</button>
-{{if .ScheduleID}}
-<!-- Re-import reaches scheduler.Run, which needs a real schedules row for
-     its execution history - so only when one exists. -->
-<button type="button" class="context-menu-item" role="menuitem" hx-post="/schedules/{{.ScheduleID}}/run" hx-swap="none" hx-confirm="Re-fetch &quot;{{.Name}}&quot; from its source now?">Re-import from source</button>
 {{end}}
-<!-- /backup/export keys "id" off the Plex rating key (.PlexID), not the
-     internal DB row id. -->
-<a class="context-menu-item" role="menuitem" href="/backup/export?id={{.PlexID}}">Download backup</a>
+<div class="context-menu-divider"></div>
+<button type="button" class="context-menu-item" role="menuitem" hx-get="/playlists/{{.PlexID}}/share" hx-target="#modal-root" hx-swap="innerHTML">Share&hellip;</button>
+{{if .DBID}}
 <button type="button" class="context-menu-item" role="menuitem" hx-post="/playlists/{{.PlexID}}/clone" hx-target="#notifications" hx-swap="innerHTML" hx-confirm="Duplicate &quot;{{.Name}}&quot;?">Duplicate</button>
+<a class="context-menu-item" role="menuitem" href="/backup/export?id={{.PlexID}}">Download backup</a>
 {{end}}
 <div class="context-menu-divider"></div>
 <button type="button" class="context-menu-item is-danger" role="menuitem" hx-delete="/playlists/{{.PlexID}}" hx-confirm="Delete &quot;{{.Name}}&quot; from Plex? This cannot be undone.">Delete from Plex</button>

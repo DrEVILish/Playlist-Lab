@@ -8,12 +8,12 @@
   </header>
 
   <div class="stack" id="cross-import-step">
-    <nav class="breadcrumbs" aria-label="Steps">
-      <span class="breadcrumb-item{{if not .TargetConnected}} is-current{{end}}"{{if not .TargetConnected}} aria-current="step"{{end}}>1. Connect</span>
-      <span class="breadcrumb-item{{if .TargetConnected}} is-current{{end}}"{{if .TargetConnected}} aria-current="step"{{end}}>2. Choose playlist</span>
-      <span class="breadcrumb-item">3. Match</span>
-      <span class="breadcrumb-item">4. Review and create</span>
-    </nav>
+    <ol class="steps" aria-label="Steps">
+      <li{{if .TargetConnected}} class="is-done"{{else}} aria-current="step"{{end}}>Connect</li>
+      <li{{if .TargetConnected}} aria-current="step"{{end}}>Choose playlist</li>
+      <li>Match</li>
+      <li>Review &amp; create</li>
+    </ol>
     {{if not .HasServer}}
     <div class="alert alert-warning">Pick a Plex server and music library first: <a href="/setup">set up your server</a>.</div>
     {{else if not .TargetConnected}}
