@@ -4,7 +4,7 @@
      #modal-root. */}}
 {{define "partials/schedule_form.html"}}
 <div class="modal-overlay">
-  <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="schedule-modal-title">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="schedule-modal-title">
     <div class="modal-header">
       <h2 id="schedule-modal-title">{{if .Schedule}}Manage Schedule{{else}}Create Schedule{{end}} — {{if .CollectionID}}{{.CollectionName}}{{else}}{{.PlaylistName}}{{end}}</h2>
       <button type="button" class="btn-close" onclick="closeTopModal()" aria-label="Close"></button>

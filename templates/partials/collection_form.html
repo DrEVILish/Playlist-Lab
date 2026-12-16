@@ -105,7 +105,7 @@
             {{if .Collection}}
               {{range .Collection.ParsedRules}}
                 {{if ne .Field "unwatched"}}
-                <div class="row is-items-end card collection-rule-row">
+                <div class="row is-wrap is-items-end card collection-rule-row">
                   {{template "collectionRuleFieldSelect" .Field}}
                   <input type="text" name="ruleValue" class="input" value="{{.Value}}" placeholder="value">
                   <button type="button" class="btn btn-icon btn-sm" data-remove-rule aria-label="Remove rule">&times;</button>
@@ -113,7 +113,7 @@
                 {{end}}
               {{end}}
             {{else}}
-            <div class="row is-items-end card collection-rule-row">
+            <div class="row is-wrap is-items-end card collection-rule-row">
               {{template "collectionRuleFieldSelect" ""}}
               <input type="text" name="ruleValue" class="input" placeholder="value">
               <button type="button" class="btn btn-icon btn-sm" data-remove-rule aria-label="Remove rule">&times;</button>
@@ -122,7 +122,7 @@
           </div>
           <button type="button" class="btn btn-secondary btn-sm" data-add-rule>Add Rule</button>
           <template id="collection-rule-row-template">
-            <div class="row is-items-end card collection-rule-row">
+            <div class="row is-wrap is-items-end card collection-rule-row">
               {{template "collectionRuleFieldSelect" ""}}
               <input type="text" name="ruleValue" class="input" placeholder="value">
               <button type="button" class="btn btn-icon btn-sm" data-remove-rule aria-label="Remove rule">&times;</button>

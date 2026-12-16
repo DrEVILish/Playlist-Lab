@@ -11,7 +11,7 @@
     <p class="field-hint">No Plex server linked yet.</p>
   {{else}}
   <div class="table-wrap">
-  <table class="table is-stacked">
+  <table class="table is-stacked-md">
     <thead>
       <tr>
         <th>Server</th>
@@ -35,14 +35,14 @@
         </td>
         <td class="col-actions">
           <div class="cluster cluster-sm">
-            <button type="button" class="btn btn-icon btn-sm" title="Refresh connection" aria-label="Refresh connection for {{.ServerName}}"
+            <button type="button" class="btn btn-ghost btn-icon btn-sm" title="Refresh connection" aria-label="Refresh connection for {{.ServerName}}"
               hx-post="/settings/servers/{{.ID}}/refresh" hx-target="#settings-panel-servers" hx-swap="outerHTML">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+              <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
             </button>
-            <button type="button" class="btn btn-icon btn-sm" title="Remove this server" aria-label="Remove {{.ServerName}}"
+            <button type="button" class="btn btn-ghost btn-icon btn-sm" title="Remove this server" aria-label="Remove {{.ServerName}}"
               hx-delete="/settings/servers/{{.ID}}" hx-target="#settings-panel-servers" hx-swap="outerHTML"
               hx-confirm="{{if or .CollectionCount .ScheduleCount}}Remove {{.ServerName}}? {{.CollectionCount}} collection(s) and {{.ScheduleCount}} schedule(s) that use it will stop being tracked here (the collections themselves are not deleted from Plex).{{else}}Remove {{.ServerName}}?{{end}}">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+              <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
             </button>
           </div>
         </td>

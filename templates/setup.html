@@ -1,6 +1,11 @@
 {{define "content"}}
 <div class="container stack" id="setup-wizard">
-  <h1>Plex Server</h1>
+  <header class="page-heading">
+    <div class="page-heading-main">
+      <h1>Plex Server</h1>
+      <p class="text-muted">Connect Playlist Lab to your Plex Media Server and choose a music library.</p>
+    </div>
+  </header>
 
   <!-- Step 2 becomes current once the library <select> has loaded into
        #libraries (script below). -->
@@ -9,9 +14,8 @@
     <span class="breadcrumb-item" id="setup-step-2">2. Choose library</span>
   </nav>
 
-  <section class="panel stack">
-    <div class="panel-header">Plex Server</div>
-    <p class="text-muted">Connect Playlist Lab to your Plex Media Server and choose a music library.</p>
+  <section class="panel stack form-measure">
+    <div class="panel-header">Connect to Plex</div>
     <form class="stack" hx-post="/servers/select" hx-target="body" hx-swap="outerHTML">
       <div class="field">
         <label class="label" for="setup-server">Server</label>
@@ -25,7 +29,7 @@
       </div>
       <div id="libraries" class="field"></div>
       <div class="cluster">
-        <button type="submit" class="btn btn-primary">Save</button>
+        <button type="submit" class="btn btn-primary btn-sm">Save</button>
       </div>
     </form>
   </section>

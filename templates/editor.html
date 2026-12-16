@@ -15,7 +15,7 @@
        are popover forms, the rest is under "More". -->
   <header class="page-heading">
     <div class="page-heading-main">
-      <div class="row is-gap-m is-items-center">
+      <div class="row is-items-center">
         {{if $header.CoverURL}}<img src="{{$header.CoverURL}}" alt="" loading="lazy" class="avatar avatar-lg">{{end}}
         <h1>{{.Name}}</h1>
       </div>
@@ -43,7 +43,7 @@
     </div>
     <div class="page-heading-actions">
       <button type="button" class="btn btn-secondary btn-sm" popovertarget="editor-sort">Sort&hellip;</button>
-      <form class="dropdown stack stack-sm" popover id="editor-sort" hx-post="/playlists/{{$plexId}}/sort" hx-target="#notifications" hx-swap="innerHTML">
+      <form class="popover stack stack-sm" popover id="editor-sort" hx-post="/playlists/{{$plexId}}/sort" hx-target="#notifications" hx-swap="innerHTML">
         <label class="label" for="editor-sort-by">Sort tracks by</label>
         <select id="editor-sort-by" name="by" class="select input-sm">
           <option value="title">Title</option>
@@ -75,7 +75,7 @@
         <svg class="icon" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
       </button>
       <div class="context-menu" popover id="editor-more" role="menu">
-        <button type="button" class="context-menu-item" role="menuitem" popovertarget="editor-rename">Rename&hellip;</button>
+        <button type="button" class="context-menu-item" role="menuitem" onclick="document.getElementById('editor-rename').showModal()">Rename&hellip;</button>
         {{if and .DeemixReady .DBID $header.MissingCount}}
         <button type="button" class="context-menu-item" role="menuitem" hx-post="/missing/deemix-all" hx-vals='{"playlistId":"{{.DBID}}"}' hx-target="#notifications" hx-swap="innerHTML" hx-confirm="Retry matching, then download all {{$header.MissingCount}} missing track(s) in &quot;{{.Name}}&quot; with deemix?">Download all missing</button>
         {{end}}
@@ -87,11 +87,22 @@
         <div class="context-menu-divider"></div>
         <button type="button" class="context-menu-item is-danger" role="menuitem" hx-delete="/playlists/{{$plexId}}" hx-confirm="Delete &quot;{{.Name}}&quot; from Plex? This can't be undone.">Delete playlist</button>
       </div>
-      <form class="dropdown stack stack-sm" popover id="editor-rename" hx-put="/playlists/{{$plexId}}/rename" hx-swap="none">
-        <label class="label" for="editor-rename-input">Playlist name</label>
-        <input type="text" id="editor-rename-input" name="name" value="{{.Name}}" class="input input-sm" required>
-        <button type="submit" class="btn btn-primary btn-sm">Rename</button>
-      </form>
+      <dialog class="modal modal-sm" id="editor-rename" aria-labelledby="editor-rename-title">
+        <div class="modal-header">
+          <h3 id="editor-rename-title">Rename playlist</h3>
+          <button type="button" class="btn-close" aria-label="Close" onclick="this.closest('dialog').close()"></button>
+        </div>
+        <form class="stack" hx-put="/playlists/{{$plexId}}/rename" hx-swap="none" onsubmit="this.closest('dialog').close()">
+          <div class="field">
+            <label class="label" for="editor-rename-input">Playlist name</label>
+            <input type="text" id="editor-rename-input" name="name" value="{{.Name}}" class="input" required autofocus>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="this.closest('dialog').close()">Cancel</button>
+            <button type="submit" class="btn btn-primary btn-sm">Rename</button>
+          </div>
+        </form>
+      </dialog>
       <form hx-post="/playlists/{{$plexId}}/cover" hx-encoding="multipart/form-data" hx-swap="none" hidden>
         <input type="file" id="editor-cover-input" name="cover" accept="image/*" onchange="this.closest('form').requestSubmit()">
       </form>
@@ -132,17 +143,15 @@
        attribute so FormData(form) skips them on this same submit. -->
   <form class="stack" hx-post="/playlists/{{$plexId}}/split" hx-target="#notifications" hx-swap="innerHTML">
     <div class="toolbar is-plain">
-      <div class="btn-group">
+      <div class="input-group">
         <input type="text" name="name" placeholder="Name for a new playlist" aria-label="Name for a new playlist from the checked tracks" class="input input-sm is-auto" required>
         <button type="submit" class="btn btn-secondary btn-sm" title="Copy the checked tracks into a new playlist; this one is unchanged">Copy checked to new playlist</button>
       </div>
 
       <!-- Column show/hide + drag-reorder, persisted server-side (see the
            script below). -->
-      <span class="anchor editor-columns push">
-        <button type="button" class="btn btn-secondary btn-sm" id="columns-toggle" aria-haspopup="true" aria-expanded="false">Columns</button>
-        <div class="dropdown is-below is-end" id="columns-menu" hidden></div>
-      </span>
+      <button type="button" class="btn btn-secondary btn-sm push" id="columns-toggle" popovertarget="columns-menu">Columns</button>
+      <div class="popover stack stack-sm" popover id="columns-menu"></div>
     </div>
     <div class="table-wrap scroll is-viewport" tabindex="0" role="region" aria-label="Tracks">
     <table id="tracks" class="table is-sticky is-stacked-md">
@@ -161,7 +170,7 @@
       </thead>
       <tbody>
         {{if not .Tracks}}
-        <tr><td colspan="9"><div class="empty-state"><span class="empty-state-title">This playlist has no tracks yet.</span><span class="empty-state-text">Use the search box above to add tracks from your Plex library.</span></div></td></tr>
+        <tr><td colspan="9"><div class="empty-state"><span class="empty-state-title">This playlist has no tracks yet.</span><span class="empty-state-hint">Use the search box above to add tracks from your Plex library.</span></div></td></tr>
         {{end}}
         {{range .Tracks}}
         {{if .PlaylistItemID}}
@@ -183,12 +192,14 @@
           <td data-col="album" data-label="Album">{{.Album}}</td>
           <td data-col="duration" data-label="Duration" class="mono">{{formatTrackDuration .Duration}}</td>
           <td data-col="codec" data-label="Codec" class="mono">{{.Codec}}</td>
-          <td class="col-actions cluster cluster-sm">
-            <button type="button" class="btn btn-ghost btn-icon btn-sm" title="Remove from playlist" aria-label="Remove {{.Title}}"
-              hx-delete="/playlists/{{$plexId}}/tracks/{{.PlaylistItemID}}" hx-target="closest tr" hx-swap="outerHTML swap:0s"
-              hx-confirm="Remove &quot;{{.Title}}&quot; from this playlist?">
-              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#icon-trash"></use></svg>
-            </button>
+          <td class="col-actions">
+            <div class="cluster cluster-sm">
+              <button type="button" class="btn btn-ghost btn-icon btn-sm" title="Remove from playlist" aria-label="Remove {{.Title}}"
+                hx-delete="/playlists/{{$plexId}}/tracks/{{.PlaylistItemID}}" hx-target="closest tr" hx-swap="outerHTML swap:0s"
+                hx-confirm="Remove &quot;{{.Title}}&quot; from this playlist?">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#icon-trash"></use></svg>
+              </button>
+            </div>
           </td>
         </tr>
         {{else}}
@@ -216,7 +227,7 @@
      monoline), defined once and referenced per-row via <use> instead of
      inlining full SVG markup in every row - this table can have hundreds
      of rows. -->
-<svg style="display:none" aria-hidden="true">
+<svg hidden aria-hidden="true">
   <symbol id="icon-grip" viewBox="0 0 24 24"><circle cx="9" cy="6" r="1.5"></circle><circle cx="9" cy="12" r="1.5"></circle><circle cx="9" cy="18" r="1.5"></circle><circle cx="15" cy="6" r="1.5"></circle><circle cx="15" cy="12" r="1.5"></circle><circle cx="15" cy="18" r="1.5"></circle></symbol>
   <symbol id="icon-chevron-up" viewBox="0 0 24 24"><polyline points="18 15 12 9 6 15"></polyline></symbol>
   <symbol id="icon-chevron-down" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></symbol>
@@ -361,15 +372,6 @@
     colState.order = [...columnsMenu.querySelectorAll('.editor-columns-item')].map((el) => el.dataset.key);
     saveColumnState(colState);
     applyColumns(colState);
-  });
-
-  columnsToggle.addEventListener('click', () => {
-    const opening = columnsMenu.hidden;
-    columnsMenu.hidden = !opening;
-    columnsToggle.setAttribute('aria-expanded', String(opening));
-  });
-  document.addEventListener('click', (e) => {
-    if (!e.target.closest('.editor-columns')) { columnsMenu.hidden = true; columnsToggle.setAttribute('aria-expanded', 'false'); }
   });
 
   buildColumnsMenu();

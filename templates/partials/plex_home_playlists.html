@@ -12,15 +12,15 @@
 {{else}}
   <div class="list">
     {{range .Playlists}}
-    <form class="card list-item row is-items-center"
+    <form class="list-item row is-items-center"
       hx-post="/import/plex-home/playlists/{{.ID}}/copy"
       hx-target="#notifications" hx-swap="innerHTML">
-      <div>
-        <div>{{.Name}}</div>
-        <div class="field-hint">{{.TrackCount}} tracks</div>
+      <div class="stack stack-sm">
+        <div class="list-item-title">{{.Name}}</div>
+        <div class="list-item-meta">{{.TrackCount}} tracks</div>
       </div>
       <input type="hidden" name="sourceHomeUserId" value="{{.SourceHomeUser}}">
-      <button type="submit" class="btn btn-primary btn-sm">Import</button>
+      <button type="submit" class="btn btn-primary btn-sm push">Import</button>
     </form>
     {{end}}
   </div>

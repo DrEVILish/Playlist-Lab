@@ -265,32 +265,45 @@
 
   <!-- Themed replacement for window.confirm(): every hx-confirm in the app
        asks this dialog instead. dialog.modal gets ftl's ::backdrop. -->
-  <dialog id="confirm-dialog" class="modal modal-sm" aria-label="Confirm action" aria-describedby="confirm-dialog-question">
+  <dialog id="confirm-dialog" class="modal modal-sm" aria-labelledby="confirm-dialog-title" aria-describedby="confirm-dialog-question">
+    <div class="modal-header">
+      <h3 id="confirm-dialog-title">Confirm</h3>
+      <button type="button" class="btn-close" id="confirm-dialog-close" aria-label="Close"></button>
+    </div>
     <p id="confirm-dialog-question"></p>
     <div class="modal-footer">
       <button type="button" class="btn btn-secondary btn-sm" id="confirm-dialog-cancel">Cancel</button>
-      <button type="button" class="btn btn-primary btn-sm" id="confirm-dialog-ok">OK</button>
+      <button type="button" class="btn btn-primary btn-sm" id="confirm-dialog-ok">Confirm</button>
     </div>
   </dialog>
   <script>
     (function () {
       var dialog = document.getElementById('confirm-dialog');
       var question = document.getElementById('confirm-dialog-question');
+      var okBtn = document.getElementById('confirm-dialog-ok');
+      var cancelBtn = document.getElementById('confirm-dialog-cancel');
+      var closeBtn = document.getElementById('confirm-dialog-close');
       document.body.addEventListener('htmx:confirm', function (e) {
         var q = e.detail.ctx && e.detail.ctx.confirm;
         if (!q) return;
         e.preventDefault();
         question.textContent = q;
+        var src = e.target && e.target.closest ? e.target.closest('[hx-confirm]') : e.target;
+        var destructive = !!(src && (src.classList.contains('btn-danger') || src.classList.contains('is-danger') || src.hasAttribute('hx-delete')));
+        okBtn.className = 'btn btn-sm ' + (destructive ? 'btn-danger' : 'btn-primary');
+        okBtn.textContent = destructive ? 'Delete' : 'Confirm';
         dialog.showModal();
         function cleanup() {
-          document.getElementById('confirm-dialog-ok').removeEventListener('click', onOk);
-          document.getElementById('confirm-dialog-cancel').removeEventListener('click', onCancel);
+          okBtn.removeEventListener('click', onOk);
+          cancelBtn.removeEventListener('click', onCancel);
+          closeBtn.removeEventListener('click', onCancel);
           dialog.removeEventListener('cancel', onCancel);
         }
         function onOk() { cleanup(); dialog.close(); e.detail.issueRequest(); }
         function onCancel() { cleanup(); dialog.close(); e.detail.dropRequest(); }
-        document.getElementById('confirm-dialog-ok').addEventListener('click', onOk);
-        document.getElementById('confirm-dialog-cancel').addEventListener('click', onCancel);
+        okBtn.addEventListener('click', onOk);
+        cancelBtn.addEventListener('click', onCancel);
+        closeBtn.addEventListener('click', onCancel);
         dialog.addEventListener('cancel', onCancel);
       });
     })();
@@ -494,10 +507,12 @@
     <h1>Mixes</h1>
     <p class="text-muted">Each mix becomes a Plex playlist. Generation runs in the background; follow it under the bell.</p>
   </div>
-  <nav class="page-heading-actions segmented" aria-label="Mix views">
-    <a class="segmented-item{{if eq . "generate"}} is-active{{end}}" href="/mixes"{{if eq . "generate"}} aria-current="page"{{end}}>Generate</a>
-    <a class="segmented-item{{if eq . "saved"}} is-active{{end}}" href="/mix-templates"{{if eq . "saved"}} aria-current="page"{{end}}>Saved mixes</a>
-  </nav>
+  <div class="page-heading-actions">
+    <nav class="segmented" aria-label="Mix views">
+      <a class="segmented-item{{if eq . "generate"}} is-active{{end}}" href="/mixes"{{if eq . "generate"}} aria-current="page"{{end}}>Generate</a>
+      <a class="segmented-item{{if eq . "saved"}} is-active{{end}}" href="/mix-templates"{{if eq . "saved"}} aria-current="page"{{end}}>Saved mixes</a>
+    </nav>
+  </div>
 </header>
 {{end}}
 

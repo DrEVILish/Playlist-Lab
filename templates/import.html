@@ -2,7 +2,7 @@
   <div class="card stack stack-sm"><div class="skeleton skeleton-block"></div><div class="skeleton skeleton-text"></div><div class="skeleton skeleton-text"></div></div>{{end}}
 </div>{{end}}
 {{define "content"}}
-<div class="stack stack-lg">
+<div class="stack">
   {{if not .InModal}}<header class="page-heading">
     <div class="page-heading-main">
       <h1>Import a playlist</h1>
@@ -15,7 +15,7 @@
 
   {{if not .Sources}}
   <div class="empty-state">
-    <div class="empty-state-icon">&#128193;</div>
+    <div class="empty-state-icon"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></div>
     <div class="empty-state-title">No import sources available</div>
     <div class="empty-state-hint">No source adapters are registered on this server yet.</div>
   </div>
@@ -37,7 +37,7 @@
        under Browse is only used for a bare ID. Review shows every match
        before anything is created (import_review.go); "without review"
        is the older fire-and-forget path for someone who trusts the match. -->
-  <form id="import-form" class="panel stack">
+  <form id="import-form" class="panel stack form-measure">
     <div class="panel-header">Paste a link</div>
     <div class="field">
       <label class="label" for="import-identifier">Playlist link or ID</label>
@@ -70,7 +70,7 @@
          fills in #import-identifier above. -->
     <div class="field" data-show-for="billboard">
       <label class="label" for="billboard-year-select">Chart week</label>
-      <div class="row">
+      <div class="row is-wrap">
         <select id="billboard-year-select" class="select is-auto" hx-get="/import/billboard/weeks" hx-target="#billboard-week-select" hx-swap="outerHTML" hx-trigger="change" hx-include="this" name="year" aria-label="Year">
           <option value="">Year&hellip;</option>
           {{range .BillboardYears}}<option value="{{.}}">{{.}}</option>{{end}}
@@ -91,7 +91,7 @@
         <label class="label" for="import-search-query">Search by name</label>
         <div class="input-group">
           <input class="input" type="search" id="import-search-query" name="q" placeholder="e.g. Indie workout" required>
-          <button type="submit" class="btn btn-secondary btn-sm">Search</button>
+          <button type="submit" class="btn btn-secondary">Search</button>
         </div>
       </form>
       <div class="field">
@@ -106,7 +106,7 @@
     <div class="field" data-show-for="spotify">
       <label class="label">Saved Spotify users</label>
       <div id="import-spotify-users" hx-get="/import/spotify-users" hx-trigger="revealed" hx-swap="outerHTML">
-        <p class="field-hint">Loading&hellip;</p>
+        <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading&hellip;</p>
       </div>
     </div>
 
@@ -139,7 +139,7 @@
     <div class="panel-header">From another Plex Home user</div>
     <p class="field-hint">Copy a playlist from another Plex Home user on this server into your own account.</p>
     <div hx-get="/import/plex-home/users" hx-trigger="revealed" hx-swap="outerHTML">
-      <p class="field-hint">Loading Plex Home users...</p>
+      <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading Plex Home users&hellip;</p>
     </div>
   </section>
 

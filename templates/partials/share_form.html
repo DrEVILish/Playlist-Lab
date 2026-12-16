@@ -12,22 +12,27 @@
      here. */}}
 {{define "partials/share_form.html"}}
 <div class="modal-overlay">
-  <div class="modal modal-lg" role="dialog" aria-modal="true">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="share-playlist-title">
     <div class="modal-header">
-      <h2>Share Playlist</h2>
+      <h2 id="share-playlist-title">Share Playlist</h2>
       <button type="button" class="btn-close" onclick="closeTopModal()" aria-label="Close"></button>
     </div>
     <div class="stack advanced-mix-content">
       {{if not .Targets}}
-      <p>No other Playlist Lab users with a Plex server configured yet.</p>
+      <div class="empty-state">
+        <span class="empty-state-title">No other users available</span>
+        <span class="empty-state-hint">No other Playlist Lab users with a Plex server configured yet.</span>
+      </div>
       {{else}}
-      <form hx-post="/playlists/{{.PlexID}}/share" hx-target="closest .advanced-mix-content" hx-swap="innerHTML">
-        <label class="label">Share with
-          <select name="targetUserId" class="select" required>
+      <form class="stack" hx-post="/playlists/{{.PlexID}}/share" hx-target="closest .advanced-mix-content" hx-swap="innerHTML">
+        <div class="field">
+          <label class="label" for="share-target-user">Share with</label>
+          <select id="share-target-user" name="targetUserId" class="select" required>
             {{range .Targets}}<option value="{{.ID}}">{{.PlexUsername}}</option>{{end}}
           </select>
-        </label>
+        </div>
         <div class="modal-footer">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="closeTopModal()">Cancel</button>
           <button type="submit" class="btn btn-primary btn-sm">Share</button>
         </div>
       </form>

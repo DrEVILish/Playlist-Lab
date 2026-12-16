@@ -28,8 +28,8 @@
     </div>
     <p id="missing-filter-empty" class="text-muted" hidden>No missing tracks match your filter.</p>
     <!-- Shown while something is checked (data-table.js). -->
-    <div class="toolbar sticky-bottom" role="toolbar" aria-label="Selected missing tracks" data-bulk-bar hidden>
-      <strong data-bulk-count aria-live="polite">Selected</strong>
+    <div class="bulk-bar sticky-bottom" role="toolbar" aria-label="Selected missing tracks" data-bulk-bar hidden>
+      <span class="bulk-bar-count" data-bulk-count aria-live="polite">Selected</span>
       <button type="button" class="btn btn-secondary btn-sm" hx-post="/missing/retry" hx-include="#missing-list [name='missingId']:checked" hx-target="#retry-status" hx-swap="innerHTML">Retry selected</button>
       <button type="button" class="btn btn-danger btn-sm" hx-post="/missing/bulk-remove" hx-include="#missing-list [name='missingId']:checked" hx-target="#missing-list" hx-swap="innerHTML" hx-confirm="Stop tracking the selected tracks as missing?">Remove from list</button>
     </div>

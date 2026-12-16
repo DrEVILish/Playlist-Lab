@@ -2,16 +2,17 @@
      GET /playlists/shared-with-me into #modal-root. */}}
 {{define "partials/shared_with_me.html"}}
 <div class="modal-overlay">
-  <div class="modal modal-lg" role="dialog" aria-modal="true">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="shared-with-me-title">
     <div class="modal-header">
-      <h2>Shared With Me</h2>
+      <h2 id="shared-with-me-title">Shared With Me</h2>
       <button type="button" class="btn-close" onclick="closeTopModal()" aria-label="Close"></button>
     </div>
     <div class="stack advanced-mix-content">
       <p class="text-muted">Playlists other Playlist Lab users have shared with you.</p>
       {{if not .Shared}}
       <div class="empty-state">
-        <p>You don't have any playlists shared with you yet.</p>
+        <span class="empty-state-title">Nothing shared yet</span>
+        <span class="empty-state-hint">Playlists other Playlist Lab users share with you will appear here.</span>
       </div>
       {{else}}
       <div class="list">
@@ -21,7 +22,7 @@
             <div class="list-item-title">{{.PlaylistName}}</div>
             <div class="list-item-meta">Shared by {{.SharedByUsername}} &bull; {{dateFromUnixMilli .SharedAt}}</div>
           </div>
-          <a href="/playlists/{{.PlexPlaylistID}}" class="btn btn-primary btn-sm">View</a>
+          <a href="/playlists/{{.PlexPlaylistID}}" class="btn btn-primary btn-sm push">View</a>
         </div>
         {{end}}
       </div>

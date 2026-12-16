@@ -42,16 +42,14 @@
           <form hx-post="/import/review/{{$sid}}/track/{{$i}}/skip" hx-target="#import-review" hx-swap="outerHTML">
             <button type="submit" class="btn btn-secondary btn-sm">{{if $t.Skipped}}Unskip{{else}}Skip{{end}}</button>
           </form>
-          <details class="anchor">
-            <summary class="btn btn-secondary btn-sm">Search</summary>
-            <div class="popover is-below is-end stack stack-sm">
-              <form class="input-group" hx-get="/import/review/{{$sid}}/track/{{$i}}/search" hx-target="#import-candidates-{{$i}}" hx-swap="innerHTML">
-                <input class="input input-sm" type="text" name="q" aria-label="Search" value="{{$t.Title}} {{$t.Artist}}">
-                <button type="submit" class="btn btn-primary btn-sm">Go</button>
-              </form>
-              <div id="import-candidates-{{$i}}"></div>
-            </div>
-          </details>
+          <button type="button" class="btn btn-secondary btn-sm" popovertarget="import-search-pop-{{$i}}">Search</button>
+          <div class="popover stack stack-sm" popover id="import-search-pop-{{$i}}">
+            <form class="input-group" hx-get="/import/review/{{$sid}}/track/{{$i}}/search" hx-target="#import-candidates-{{$i}}" hx-swap="innerHTML">
+              <input class="input input-sm" type="text" name="q" aria-label="Search" value="{{$t.Title}} {{$t.Artist}}">
+              <button type="submit" class="btn btn-primary btn-sm">Go</button>
+            </form>
+            <div id="import-candidates-{{$i}}"></div>
+          </div>
         </span>
       </td>
     </tr>

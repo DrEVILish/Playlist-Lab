@@ -17,6 +17,8 @@ import (
 type ftlTheme struct {
 	Slug        string `json:"slug"`
 	Label       string `json:"label"`
+	Category    string `json:"category"`
+	Scheme      string `json:"scheme"`
 	Description string `json:"description"`
 	Version     string `json:"version"`
 	// Variants are the theme's sub-themes, applied as <html data-variant>
@@ -58,7 +60,32 @@ var themeVersion = func() string {
 // ftlThemes is parsed once at startup rather than on every Settings page
 // render - static/themes/themes.json only changes when the fetch script
 // re-runs (a build-time step), never while the server is running.
+type ftlThemeGroup struct {
+	Category string
+	Themes   []ftlTheme
+}
+
 var ftlThemes = loadFTLThemes()
+var ftlThemeGroups = groupFTLThemes(ftlThemes)
+
+func groupFTLThemes(themes []ftlTheme) []ftlThemeGroup {
+	var groups []ftlThemeGroup
+	byCat := map[string]int{}
+	for _, t := range themes {
+		cat := t.Category
+		if cat == "" {
+			cat = "Other"
+		}
+		idx, ok := byCat[cat]
+		if !ok {
+			idx = len(groups)
+			byCat[cat] = idx
+			groups = append(groups, ftlThemeGroup{Category: cat})
+		}
+		groups[idx].Themes = append(groups[idx].Themes, t)
+	}
+	return groups
+}
 
 func loadFTLThemes() []ftlTheme {
 	raw, err := static.FS.ReadFile("themes/themes.json")

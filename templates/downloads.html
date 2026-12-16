@@ -18,14 +18,14 @@
   </div>
   {{end}}
 
-  <form class="panel stack" hx-post="/downloads/queue" hx-target="#downloads-queue" hx-swap="innerHTML"
+  <form class="panel stack form-measure" hx-post="/downloads/queue" hx-target="#downloads-queue" hx-swap="innerHTML"
     hx-on::after:request="if(event.detail.ctx && event.detail.ctx.response && event.detail.ctx.response.status < 400) this.reset()">
     <div class="panel-header">Paste a Deezer link</div>
     <div class="field">
       <label class="label" for="download-url">Track or album URL</label>
       <div class="input-group">
         <input id="download-url" class="input" type="url" name="url" placeholder="https://www.deezer.com/track/… or https://www.deezer.com/album/…" required{{if not .DeemixReady}} disabled{{end}}>
-        <button type="submit" class="btn btn-primary btn-sm" hx-disabled-elt="this"{{if not .DeemixReady}} disabled{{end}}>Download</button>
+        <button type="submit" class="btn btn-primary" hx-disabled-elt="this"{{if not .DeemixReady}} disabled{{end}}>Download</button>
       </div>
       <p class="field-hint">Downloads save to your configured Deemix folder and trigger a Plex library scan automatically.</p>
     </div>
@@ -38,7 +38,7 @@
       <div class="row is-wrap is-items-center">
         <div class="input-group" style="flex: 1 1 18rem">
           <input id="downloads-search-input" class="input" type="search" name="q" placeholder="Search tracks, artists, or albums…" aria-label="Search Deezer">
-          <button type="submit" class="btn btn-secondary btn-sm">Search</button>
+          <button type="submit" class="btn btn-secondary">Search</button>
         </div>
         <select id="downloads-search-type" name="type" class="select is-auto" aria-label="Search type">
           <option value="track" selected>Tracks</option>

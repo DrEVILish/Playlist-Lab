@@ -37,7 +37,7 @@
     </nav>
     <form method="get" action="/" role="search" class="cluster cluster-sm push">
       {{range $k, $v := .Query}}{{if and (ne $k "q") (ne $k "sort")}}<input type="hidden" name="{{$k}}" value="{{index $v 0}}">{{end}}{{end}}
-      <select name="sort" aria-label="Sort playlists by" class="select select-sm is-auto" onchange="this.form.submit()">
+      <select name="sort" aria-label="Sort playlists by" class="select input-sm is-auto" onchange="this.form.submit()">
         <option value="name"{{if or (eq .Sort "") (eq .Sort "name")}} selected{{end}}>Sort: Name</option>
         <option value="tracks"{{if eq .Sort "tracks"}} selected{{end}}>Sort: Tracks</option>
         <option value="duration"{{if eq .Sort "duration"}} selected{{end}}>Sort: Duration</option>
@@ -46,7 +46,7 @@
         <option value="dateAdded"{{if eq .Sort "dateAdded"}} selected{{end}}>Sort: Added</option>
         <option value="source"{{if eq .Sort "source"}} selected{{end}}>Sort: Source</option>
       </select>
-      <a class="btn btn-ghost btn-icon btn-sm" href="{{.Query.SortHref (or .Sort "name")}}" title="Toggle sort direction" aria-label="Toggle sort direction ({{if eq .Dir "desc"}}descending{{else}}ascending{{end}})">{{if eq .Dir "desc"}}&darr;{{else}}&uarr;{{end}}</a>
+      <a class="btn btn-ghost btn-icon btn-sm" href="{{.Query.SortHref (or .Sort "name")}}" title="Toggle sort direction" aria-label="Toggle sort direction ({{if eq .Dir "desc"}}descending{{else}}ascending{{end}})">{{if eq .Dir "desc"}}<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>{{else}}<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>{{end}}</a>
       <input type="search" name="q" value="{{.Filter.Search}}" placeholder="Search playlists" aria-label="Search playlists" class="input input-sm is-auto">
     </form>
   </div>
@@ -64,7 +64,7 @@
     {{if or .Filter.DurationMin .Filter.DurationMax}}<span class="tag">{{or .Filter.DurationMin "0"}}&ndash;{{or .Filter.DurationMax "any"}} min<a class="tag-remove" href="{{$.Query.Without "fDurationMin" "fDurationMax"}}" aria-label="Remove duration filter"></a></span>{{end}}
     {{if or .Filter.AddedAfter .Filter.AddedBefore}}<span class="tag">Added {{or .Filter.AddedAfter "…"}} to {{or .Filter.AddedBefore "today"}}<a class="tag-remove" href="{{$.Query.Without "fAddedAfter" "fAddedBefore"}}" aria-label="Remove date filter"></a></span>{{end}}
     {{if .Filter.Attention}}<span class="tag">Needs attention<a class="tag-remove" href="{{$.Query.With "fAttention" ""}}" aria-label="Remove needs-attention filter"></a></span>{{end}}
-    <a class="btn btn-tertiary btn-sm" href="/">Clear all</a>
+    <a class="btn btn-secondary btn-sm" href="/">Clear all</a>
   </div>
   {{end}}
 
@@ -75,7 +75,7 @@
       <a class="btn btn-secondary btn-sm" href="/">Clear filters</a>
       {{else}}
       <span class="empty-state-title">No music playlists on this server yet.</span>
-      <span class="empty-state-text">Import one from Spotify, Deezer, Apple Music, a chart or a file, or generate a mix from your library.</span>
+      <span class="empty-state-hint">Import one from Spotify, Deezer, Apple Music, a chart or a file, or generate a mix from your library.</span>
       <span class="cluster cluster-sm"><a class="btn btn-primary btn-sm" href="/import">Import playlist</a><a class="btn btn-secondary btn-sm" href="/mixes">Generate mix</a></span>
       {{end}}
     </div>
@@ -105,43 +105,43 @@
           <th{{with ariaSort "name" $.Sort $.Dir}} aria-sort="{{.}}"{{end}} tabindex="0" data-sort-href="{{$.Query.SortHref "name"}}">
             <span class="row is-gap-2xs is-items-center">
               <span>Playlist</span>
-              <button type="button" class="btn btn-ghost btn-icon btn-sm{{if .Filter.Search}} is-active{{end}}" popovertarget="filter-name" title="Filter" aria-label="Filter Playlist"><svg class="icon" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg></button>
+              <button type="button" class="btn btn-icon is-clear btn-sm{{if .Filter.Search}} is-active{{end}}"{{if .Filter.Search}} aria-pressed="true"{{end}} popovertarget="filter-name" title="Filter" aria-label="Filter Playlist"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg></button>
             </span>
           </th>
           <th{{with ariaSort "source" $.Sort $.Dir}} aria-sort="{{.}}"{{end}} tabindex="0" data-sort-href="{{$.Query.SortHref "source"}}">
             <span class="row is-gap-2xs is-items-center">
               <span>Source</span>
-              <button type="button" class="btn btn-ghost btn-icon btn-sm{{if .Filter.Source}} is-active{{end}}" popovertarget="filter-source" title="Filter" aria-label="Filter Source"><svg class="icon" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg></button>
+              <button type="button" class="btn btn-icon is-clear btn-sm{{if .Filter.Source}} is-active{{end}}"{{if .Filter.Source}} aria-pressed="true"{{end}} popovertarget="filter-source" title="Filter" aria-label="Filter Source"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg></button>
             </span>
           </th>
           <th{{with ariaSort "tracks" $.Sort $.Dir}} aria-sort="{{.}}"{{end}} tabindex="0" data-sort-href="{{$.Query.SortHref "tracks"}}">
             <span class="row is-gap-2xs is-items-center">
               <span>Tracks</span>
-              <button type="button" class="btn btn-ghost btn-icon btn-sm{{if or .Filter.TracksMin .Filter.TracksMax}} is-active{{end}}" popovertarget="filter-tracks" title="Filter" aria-label="Filter Tracks"><svg class="icon" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg></button>
+              <button type="button" class="btn btn-icon is-clear btn-sm{{if or .Filter.TracksMin .Filter.TracksMax}} is-active{{end}}"{{if or .Filter.TracksMin .Filter.TracksMax}} aria-pressed="true"{{end}} popovertarget="filter-tracks" title="Filter" aria-label="Filter Tracks"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg></button>
             </span>
           </th>
           <th{{with ariaSort "duration" $.Sort $.Dir}} aria-sort="{{.}}"{{end}} tabindex="0" data-sort-href="{{$.Query.SortHref "duration"}}">
             <span class="row is-gap-2xs is-items-center">
               <span>Duration</span>
-              <button type="button" class="btn btn-ghost btn-icon btn-sm{{if or .Filter.DurationMin .Filter.DurationMax}} is-active{{end}}" popovertarget="filter-duration" title="Filter" aria-label="Filter Duration"><svg class="icon" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg></button>
+              <button type="button" class="btn btn-icon is-clear btn-sm{{if or .Filter.DurationMin .Filter.DurationMax}} is-active{{end}}"{{if or .Filter.DurationMin .Filter.DurationMax}} aria-pressed="true"{{end}} popovertarget="filter-duration" title="Filter" aria-label="Filter Duration"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg></button>
             </span>
           </th>
           <th{{with ariaSort "missing" $.Sort $.Dir}} aria-sort="{{.}}"{{end}} tabindex="0" data-sort-href="{{$.Query.SortHref "missing"}}">
             <span class="row is-gap-2xs is-items-center">
               <span>Missing</span>
-              <button type="button" class="btn btn-ghost btn-icon btn-sm{{if .Filter.Missing}} is-active{{end}}" popovertarget="filter-missing" title="Filter" aria-label="Filter Missing"><svg class="icon" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg></button>
+              <button type="button" class="btn btn-icon is-clear btn-sm{{if .Filter.Missing}} is-active{{end}}"{{if .Filter.Missing}} aria-pressed="true"{{end}} popovertarget="filter-missing" title="Filter" aria-label="Filter Missing"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg></button>
             </span>
           </th>
           <th{{with ariaSort "nextRun" $.Sort $.Dir}} aria-sort="{{.}}"{{end}} tabindex="0" data-sort-href="{{$.Query.SortHref "nextRun"}}">
             <span class="row is-gap-2xs is-items-center">
               <span>Schedule</span>
-              <button type="button" class="btn btn-ghost btn-icon btn-sm{{if or .Filter.Schedule .Filter.NextRun .Filter.LastRun}} is-active{{end}}" popovertarget="filter-schedule" title="Filter" aria-label="Filter Schedule"><svg class="icon" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg></button>
+              <button type="button" class="btn btn-icon is-clear btn-sm{{if or .Filter.Schedule .Filter.NextRun .Filter.LastRun}} is-active{{end}}"{{if or .Filter.Schedule .Filter.NextRun .Filter.LastRun}} aria-pressed="true"{{end}} popovertarget="filter-schedule" title="Filter" aria-label="Filter Schedule"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg></button>
             </span>
           </th>
           <th{{with ariaSort "dateAdded" $.Sort $.Dir}} aria-sort="{{.}}"{{end}} tabindex="0" data-sort-href="{{$.Query.SortHref "dateAdded"}}">
             <span class="row is-gap-2xs is-items-center">
               <span>Added</span>
-              <button type="button" class="btn btn-ghost btn-icon btn-sm{{if or .Filter.AddedAfter .Filter.AddedBefore}} is-active{{end}}" popovertarget="filter-added" title="Filter" aria-label="Filter Added"><svg class="icon" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg></button>
+              <button type="button" class="btn btn-icon is-clear btn-sm{{if or .Filter.AddedAfter .Filter.AddedBefore}} is-active{{end}}"{{if or .Filter.AddedAfter .Filter.AddedBefore}} aria-pressed="true"{{end}} popovertarget="filter-added" title="Filter" aria-label="Filter Added"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg></button>
             </span>
           </th>
           <th class="col-actions"><span class="visually-hidden">Actions</span></th>
@@ -303,7 +303,7 @@
   <!-- Column filters: popovers (top layer, so the scrolling table can't clip
        them), each opened by its header's funnel button. On a phone the table
        scrolls sideways with the checkbox and name columns frozen. -->
-  <form class="dropdown stack stack-sm th-filter-menu" popover id="filter-name" method="get" action="/">
+  <form class="popover stack stack-sm th-filter-menu" popover id="filter-name" method="get" action="/">
     {{range $k, $v := $.Query}}{{if ne $k "q"}}<input type="hidden" name="{{$k}}" value="{{index $v 0}}">{{end}}{{end}}
     <input type="search" name="q" value="{{.Filter.Search}}" placeholder="Playlist name contains" aria-label="Playlist name contains" class="input input-sm">
     <button type="submit" class="btn btn-primary btn-sm">Apply</button>
@@ -312,13 +312,13 @@
     <a class="dropdown-item th-filter-option{{if not .Filter.Source}} is-active{{end}}" href="{{.Query.With "fSource" ""}}">All sources</a>
     {{range .Sources}}<a class="dropdown-item th-filter-option{{if eq . $.Filter.Source}} is-active{{end}}" href="{{$.Query.With "fSource" .}}">{{sourceLabel .}}</a>{{end}}
   </div>
-  <form class="dropdown stack stack-sm th-filter-menu" popover id="filter-tracks" method="get" action="/">
+  <form class="popover stack stack-sm th-filter-menu" popover id="filter-tracks" method="get" action="/">
     {{range $k, $v := $.Query}}{{if and (ne $k "fTracksMin") (ne $k "fTracksMax")}}<input type="hidden" name="{{$k}}" value="{{index $v 0}}">{{end}}{{end}}
     <input type="number" min="0" name="fTracksMin" value="{{.Filter.TracksMin}}" placeholder="At least" aria-label="At least this many tracks" class="input input-sm">
     <input type="number" min="0" name="fTracksMax" value="{{.Filter.TracksMax}}" placeholder="At most" aria-label="At most this many tracks" class="input input-sm">
     <button type="submit" class="btn btn-primary btn-sm">Apply</button>
   </form>
-  <form class="dropdown stack stack-sm th-filter-menu" popover id="filter-duration" method="get" action="/">
+  <form class="popover stack stack-sm th-filter-menu" popover id="filter-duration" method="get" action="/">
     {{range $k, $v := $.Query}}{{if and (ne $k "fDurationMin") (ne $k "fDurationMax")}}<input type="hidden" name="{{$k}}" value="{{index $v 0}}">{{end}}{{end}}
     <input type="number" min="0" name="fDurationMin" value="{{.Filter.DurationMin}}" placeholder="At least (min)" aria-label="At least this many minutes" class="input input-sm">
     <input type="number" min="0" name="fDurationMax" value="{{.Filter.DurationMax}}" placeholder="At most (min)" aria-label="At most this many minutes" class="input input-sm">
@@ -337,7 +337,7 @@
     <a class="dropdown-item th-filter-option{{if eq .Filter.LastRun "failed"}} is-active{{end}}" href="{{.Query.With "fLastRun" "failed"}}">Last run failed</a>
     <a class="dropdown-item th-filter-option{{if eq .Filter.LastRun "never"}} is-active{{end}}" href="{{.Query.With "fLastRun" "never"}}">Never run</a>
   </div>
-  <form class="dropdown stack stack-sm th-filter-menu" popover id="filter-added" method="get" action="/">
+  <form class="popover stack stack-sm th-filter-menu" popover id="filter-added" method="get" action="/">
     {{range $k, $v := $.Query}}{{if and (ne $k "fAddedAfter") (ne $k "fAddedBefore")}}<input type="hidden" name="{{$k}}" value="{{index $v 0}}">{{end}}{{end}}
     <label class="label" for="filter-added-after">From</label>
     <input type="date" id="filter-added-after" name="fAddedAfter" value="{{.Filter.AddedAfter}}" class="input input-sm">

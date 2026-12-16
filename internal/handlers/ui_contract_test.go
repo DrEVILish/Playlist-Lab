@@ -339,3 +339,44 @@ func TestUIContract_NavBadgeAndNotificationsLayout(t *testing.T) {
 		t.Errorf("partials/notifications.html must use .notifications-header")
 	}
 }
+
+// TestUIContract_NoDeadClassesOrLayoutCollisions pins the post-ftl-themes
+// overhaul invariants across every template: no dead .select-sm / .empty-state-text
+// / .is-gap-m classes, no flex .cluster directly on <td>, no .page-heading-actions
+// combined with .segmented, and no hardcoded pixel width="15" SVGs.
+func TestUIContract_NoDeadClassesOrLayoutCollisions(t *testing.T) {
+	tdClusterRe := regexp.MustCompile(`<td\b[^>]*class="[^"]*\bcluster\b`)
+	svgPxRe := regexp.MustCompile(`<svg\b[^>]*\bwidth="(?:15|16)"`)
+	err := fs.WalkDir(templates.FS, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".html") {
+			return err
+		}
+		b, err := fs.ReadFile(templates.FS, path)
+		if err != nil {
+			return err
+		}
+		src := string(b)
+		if strings.Contains(src, "select-sm") {
+			t.Errorf("%s uses undefined .select-sm (use .select.input-sm)", path)
+		}
+		if strings.Contains(src, "empty-state-text") {
+			t.Errorf("%s uses undefined .empty-state-text (use .empty-state-hint)", path)
+		}
+		if strings.Contains(src, "is-gap-m") {
+			t.Errorf("%s uses undefined .is-gap-m (default gap is already --space-m)", path)
+		}
+		if strings.Contains(src, "page-heading-actions segmented") {
+			t.Errorf("%s combines .page-heading-actions and .segmented on one element", path)
+		}
+		if tdClusterRe.MatchString(src) {
+			t.Errorf("%s puts flex .cluster directly on <td> (wrap an inner <div> instead)", path)
+		}
+		if svgPxRe.MatchString(src) {
+			t.Errorf("%s hardcodes pixel width on inline <svg> (use class=\"icon\")", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("WalkDir templates: %v", err)
+	}
+}

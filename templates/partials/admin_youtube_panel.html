@@ -1,5 +1,5 @@
 {{define "partials/admin_youtube_panel.html"}}
-<form class="stack stack-sm" hx-post="/admin/youtube/config" hx-target="#settings-panel-admin-youtube" hx-swap="innerHTML">
+<form class="stack stack-sm form-measure" hx-post="/admin/youtube/config" hx-target="#settings-panel-admin-youtube" hx-swap="innerHTML">
   <div class="stack">
     <div class="field">
       <label class="label" for="youtube-client-id">Client ID</label>
@@ -15,7 +15,7 @@
     </div>
   </div>
   {{if .Error}}<div class="alert alert-danger">{{.Error}}</div>{{end}}
-  <div class="alert{{if .YouTubeConfigured}} alert-success{{else}} alert-danger{{end}}">
+  <div class="alert{{if .YouTubeConfigured}} alert-success{{else}} alert-warning{{end}}">
     {{if .YouTubeConfigured}}YouTube OAuth is configured.{{else}}YouTube OAuth is not configured - cross-import to YouTube and YouTube track matching will be unavailable until it is.{{end}}
   </div>
   <div class="cluster">

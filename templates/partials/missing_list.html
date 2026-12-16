@@ -1,6 +1,6 @@
 {{define "partials/missing_list.html"}}
 {{if not .Groups}}
-<div class="empty-state"><span class="empty-state-title">Nothing missing.</span><span class="empty-state-text">Every imported track was found in your Plex library.</span></div>
+<div class="empty-state"><span class="empty-state-title">Nothing missing.</span><span class="empty-state-hint">Every imported track was found in your Plex library.</span></div>
 {{else}}
 {{if not .Scope}}<p class="text-muted">{{.TotalCount}} missing across {{len .Groups}} playlist{{if ne (len .Groups) 1}}s{{end}}.</p>{{end}}
 {{$scope := .Scope}}{{$deemix := .DeemixReady}}{{$lidarr := .LidarrReady}}

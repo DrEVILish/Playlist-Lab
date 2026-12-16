@@ -7,6 +7,7 @@
 {{else if not .Tracks}}
 <p class="text-muted">This playlist has no tracks.</p>
 {{else}}
+<div class="table-wrap">
 <table class="table is-stacked">
   <thead>
     <tr><th>#</th><th>Title</th><th>Artist</th><th>Album</th><th>Duration</th></tr>
@@ -23,5 +24,6 @@
     {{end}}
   </tbody>
 </table>
+</div>
 {{end}}
 {{end}}

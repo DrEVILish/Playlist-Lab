@@ -27,11 +27,11 @@
         <span class="list-item-title" data-title>{{notificationTypeLabel (printf "%v" .Type)}}</span>
         <span data-detail>{{.Title}}{{if .Detail}} &middot; {{.Detail}}{{end}}</span>
         {{if and (eq (printf "%v" .Status) "in-progress") .Progress}}
-        <div class="progress"><div class="progress-bar" style="width:{{.Progress}}%"></div></div>
+        <progress class="progress" max="100" value="{{.Progress}}">{{.Progress}}%</progress>
         {{end}}
         <span class="list-item-meta">{{relativeTime .UpdatedAt}}</span>
       </div>
-      <button type="button" class="btn-close" hx-post="/notifications/{{.ID}}/dismiss" hx-target="#notifications" hx-swap="innerHTML" aria-label="Dismiss" title="Dismiss"></button>
+      <button type="button" class="btn-close push" hx-post="/notifications/{{.ID}}/dismiss" hx-target="#notifications" hx-swap="innerHTML" aria-label="Dismiss" title="Dismiss"></button>
     </div>
   </li>
   {{end}}

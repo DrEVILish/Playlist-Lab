@@ -1,7 +1,15 @@
 {{define "content"}}
 <div class="stack">
-  {{if not .InModal}}<h1>Backup and restore</h1>{{end}}
+  {{if not .InModal}}
+  <header class="page-heading">
+    <div class="page-heading-main">
+      <h1>Backup and restore</h1>
+      <p class="text-muted">Save playlists to a file, or bring them back from one.</p>
+    </div>
+  </header>
+  {{else}}
   <p class="text-muted">Save playlists to a file, or bring them back from one.</p>
+  {{end}}
 
   <section class="panel stack">
     <div class="panel-header">Restore from Backup</div>
@@ -11,9 +19,9 @@
       missing-tracks list, same as any other import. Restoring never overwrites an
       existing playlist.
     </p>
-    <form class="input-group" hx-post="/backup/restore" hx-target="#backup-restore-results" hx-swap="innerHTML" hx-encoding="multipart/form-data">
+    <form class="input-group form-measure" hx-post="/backup/restore" hx-target="#backup-restore-results" hx-swap="innerHTML" hx-encoding="multipart/form-data">
       <input type="file" name="file" accept=".json" class="input" aria-label="Backup file" required>
-      <button type="submit" class="btn btn-primary btn-sm">Restore</button>
+      <button type="submit" class="btn btn-primary">Restore</button>
     </form>
     <div id="backup-restore-results" class="stack stack-sm"></div>
   </section>

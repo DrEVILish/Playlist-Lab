@@ -32,17 +32,17 @@
       <td class="col-select"><input type="checkbox" name="missingId" value="{{.ID}}" class="checkbox row-select" aria-label="Select {{.Title}}"></td>
       <td data-label="Title">{{.Title}}</td>
       <td data-label="Type">{{if eq .MediaType "tv"}}TV Show{{else}}Movie{{end}}</td>
-      <td data-label="Year">{{if .Year.Valid}}{{.Year.Int64}}{{else}}—{{end}}</td>
+      <td data-label="Year" class="mono">{{if .Year.Valid}}{{.Year.Int64}}{{else}}—{{end}}</td>
       <td data-label="Source">{{.ProviderLabel}}</td>
       <td class="col-actions" data-label="Actions">
         <div class="cluster cluster-sm">
           {{if .Link}}
-          <a class="btn btn-icon btn-sm" title="View on {{.ProviderLabel}}" aria-label="View {{.Title}} on {{.ProviderLabel}}" href="{{.Link}}" target="_blank" rel="noopener">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+          <a class="btn btn-ghost btn-icon btn-sm" title="View on {{.ProviderLabel}}" aria-label="View {{.Title}} on {{.ProviderLabel}}" href="{{.Link}}" target="_blank" rel="noopener">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
           </a>
           {{end}}
-          <button type="button" class="btn btn-icon btn-sm" title="Dismiss until the next refresh" aria-label="Dismiss {{.Title}}" hx-delete="/collections/missing/{{.ID}}?collectionId={{$collectionID}}" hx-target="#missing-row-{{$collectionID}}-content" hx-swap="innerHTML">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          <button type="button" class="btn btn-ghost btn-icon btn-sm" title="Dismiss until the next refresh" aria-label="Dismiss {{.Title}}" hx-delete="/collections/missing/{{.ID}}?collectionId={{$collectionID}}" hx-target="#missing-row-{{$collectionID}}-content" hx-swap="innerHTML">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
           </button>
         </div>
       </td>
@@ -51,8 +51,8 @@
   </tbody>
 </table>
 </div>
-<div class="toolbar" role="toolbar" aria-label="Selected missing items" data-bulk-bar hidden>
-  <strong data-bulk-count aria-live="polite">Selected</strong>
+<div class="bulk-bar" role="toolbar" aria-label="Selected missing items" data-bulk-bar hidden>
+  <span class="bulk-bar-count" data-bulk-count aria-live="polite">Selected</span>
   <button type="button" class="btn btn-secondary btn-sm" hx-post="/collections/missing/bulk-remove?collectionId={{$collectionID}}" hx-include="closest .bulk-select-scope" hx-target="#missing-row-{{$collectionID}}-content" hx-swap="innerHTML" hx-confirm="Dismiss the selected missing item(s)?">Dismiss Selected</button>
 </div>
 </div>

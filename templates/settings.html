@@ -1,6 +1,10 @@
 {{define "content"}}
 <div class="stack">
-  <h1>Settings</h1>
+  <header class="page-heading">
+    <div class="page-heading-main">
+      <h1>Settings</h1>
+    </div>
+  </header>
 
   <!-- Vertical tab rail + one panel per section. Switching is layout.html's
        generic [data-tabs] script, which also keeps the slug in the URL hash
@@ -87,7 +91,7 @@
           <div class="cluster">
             <!-- Destructive, so it confirms first (hx-confirm -> the shared
                  themed confirm dialog). -->
-            <button type="button" class="btn btn-secondary btn-sm" hx-post="/settings/matching/reset" hx-target="#matching-result" hx-swap="innerHTML" hx-confirm="Reset matching settings? This discards your customised matching configuration and restores the defaults. This cannot be undone.">Reset to defaults</button>
+            <button type="button" class="btn btn-danger btn-sm" hx-post="/settings/matching/reset" hx-target="#matching-result" hx-swap="innerHTML" hx-confirm="Reset matching settings? This discards your customised matching configuration and restores the defaults. This cannot be undone.">Reset to defaults</button>
           </div>
         </form>
 
@@ -135,7 +139,7 @@
             </div>
           </div>
           <div class="cluster">
-            <button type="button" class="btn btn-secondary btn-sm" hx-post="/settings/mixes/reset" hx-target="#mixes-result" hx-swap="innerHTML" hx-confirm="Reset mix defaults? This discards your customised mix-generation defaults and restores the originals. This cannot be undone.">Reset to defaults</button>
+            <button type="button" class="btn btn-danger btn-sm" hx-post="/settings/mixes/reset" hx-target="#mixes-result" hx-swap="innerHTML" hx-confirm="Reset mix defaults? This discards your customised mix-generation defaults and restores the originals. This cannot be undone.">Reset to defaults</button>
           </div>
         </form>
 
@@ -145,7 +149,7 @@
       <section class="panel stack" data-tab-panel="ai" id="settings-pane-ai" role="tabpanel" aria-labelledby="settings-tab-ai" tabindex="0" hidden>
         <div class="panel-header">AI Features</div>
         <p class="text-muted">Playlist Lab can use Google Gemini or xAI Grok to power AI-assisted playlist imports. Changes save automatically.</p>
-        <form class="stack">
+        <form class="stack form-measure">
           <div class="stack">
             <div class="field">
               <label class="label" for="ai-provider">Provider <span id="ai-provider-status" aria-live="polite"></span></label>
@@ -189,7 +193,7 @@
         <div class="panel-header">Connected Services</div>
         <p class="text-muted">Manage OAuth connections for external streaming services. Connect services here to use them in Export to YouTube without re-authenticating.</p>
         <div id="oauth-services" hx-get="/cross-import/oauth/services" hx-trigger="revealed once" hx-swap="innerHTML">
-          <p class="text-muted">Loading services...</p>
+          <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading services&hellip;</p>
         </div>
       </section>
 
@@ -197,18 +201,18 @@
       <section class="panel stack" data-tab-panel="scan" id="settings-pane-scan" role="tabpanel" aria-labelledby="settings-tab-scan" tabindex="0" hidden>
         <div class="panel-header">Library Scan</div>
         <p class="text-muted">Trigger Plex to scan for new or changed files in your library.</p>
-        <div class="stack">
+        <div class="stack form-measure">
           <form hx-post="/settings/scan-library" hx-target="#library-scan-result" hx-swap="innerHTML">
             <button type="submit" class="btn btn-primary btn-sm">Scan Entire Library</button>
           </form>
           <div class="field stack stack-sm">
             <label class="label" for="library-scan-path">Scan a specific folder</label>
             <div id="library-folders" hx-get="/settings/library-folders" hx-trigger="revealed once" hx-swap="innerHTML">
-              <p class="text-muted">Loading folders...</p>
+              <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading folders&hellip;</p>
             </div>
             <form hx-post="/settings/scan-library" hx-target="#library-scan-result" hx-swap="innerHTML" class="input-group">
               <input id="library-scan-path" type="text" name="path" class="input mono" placeholder="/music/Artist or C:\Music\Artist" required>
-              <button type="submit" class="btn btn-secondary btn-sm">Scan Folder</button>
+              <button type="submit" class="btn btn-secondary">Scan Folder</button>
             </form>
           </div>
         </div>
@@ -235,19 +239,26 @@
           <p class="field-hint">Applied instantly, and remembered on this account across every device.</p>
         </form>
 
-        <form class="field">
+        <form class="field form-measure">
           <label class="label" for="theme-select">Theme <span id="theme-status" aria-live="polite"></span></label>
-          <select id="theme-select" name="theme" class="select is-auto"
-            hx-post="/settings/appearance" hx-trigger="change" hx-include="closest form" hx-target="#theme-status" hx-indicator="#theme-status" hx-swap="innerHTML">
-            <option value="" data-slug="{{.DefaultTheme}}" {{if not .ThemeChoice}}selected{{end}}>Default ({{.DefaultThemeLabel}})</option>
-            {{range .Themes}}
-            {{$t := .}}
-            <option value="{{.Slug}}" data-slug="{{.Slug}}" title="{{.Description}}"{{with .Tint}} data-tint-token="{{.Token}}" data-tint-default="{{.Default}}" data-tint-label="{{.Label}}"{{end}}{{with index $.Tints .Slug}} data-tint="{{.}}"{{end}} {{if and (eq $.ThemeChoice .Slug) (not $.VariantChoice)}}selected{{end}}>{{.Label}}</option>
-            {{range .Variants}}{{$v := .}}
-            <option value="{{$t.Slug}}/{{.ID}}" data-slug="{{$t.Slug}}" data-variant="{{.ID}}"{{with $t.Tint}} data-tint-token="{{.Token}}" data-tint-default="{{if $v.Tint}}{{$v.Tint}}{{else}}{{.Default}}{{end}}" data-tint-label="{{.Label}}"{{end}}{{with index $.Tints $t.Slug}} data-tint="{{.}}"{{end}} {{if and (eq $.ThemeChoice $t.Slug) (eq $.VariantChoice .ID)}}selected{{end}}>&nbsp;&nbsp;&nbsp;{{$t.Label}}: {{.Label}}</option>
-            {{end}}
-            {{end}}
-          </select>
+          <div class="cluster cluster-sm">
+            <input type="search" id="theme-filter" class="input input-sm is-auto" placeholder="Filter {{len .Themes}} themes&hellip;" aria-label="Filter themes">
+            <select id="theme-select" name="theme" class="select input-sm is-auto"
+              hx-post="/settings/appearance" hx-trigger="change" hx-include="closest form" hx-target="#theme-status" hx-indicator="#theme-status" hx-swap="innerHTML">
+              <option value="" data-slug="{{.DefaultTheme}}" {{if not .ThemeChoice}}selected{{end}}>Default ({{.DefaultThemeLabel}})</option>
+              {{range .ThemeGroups}}
+              <optgroup label="{{.Category}}">
+                {{range .Themes}}
+                {{$t := .}}
+                <option value="{{.Slug}}" data-slug="{{.Slug}}" title="{{.Description}}"{{with .Tint}} data-tint-token="{{.Token}}" data-tint-default="{{.Default}}" data-tint-label="{{.Label}}"{{end}}{{with index $.Tints .Slug}} data-tint="{{.}}"{{end}} {{if and (eq $.ThemeChoice .Slug) (not $.VariantChoice)}}selected{{end}}>{{.Label}}{{with .Scheme}} ({{.}}){{end}}</option>
+                {{range .Variants}}{{$v := .}}
+                <option value="{{$t.Slug}}/{{.ID}}" data-slug="{{$t.Slug}}" data-variant="{{.ID}}"{{with $t.Tint}} data-tint-token="{{.Token}}" data-tint-default="{{if $v.Tint}}{{$v.Tint}}{{else}}{{.Default}}{{end}}" data-tint-label="{{.Label}}"{{end}}{{with index $.Tints $t.Slug}} data-tint="{{.}}"{{end}} {{if and (eq $.ThemeChoice $t.Slug) (eq $.VariantChoice .ID)}}selected{{end}}>&nbsp;&nbsp;&nbsp;{{$t.Label}}: {{.Label}}</option>
+                {{end}}
+                {{end}}
+              </optgroup>
+              {{end}}
+            </select>
+          </div>
           <p class="field-hint">Restyles the whole app - from <a href="https://github.com/DrEVILish/ftl-themes" target="_blank" rel="noopener">ftl-themes</a>, saved to this account and applied across devices.</p>
         </form>
 
@@ -266,6 +277,22 @@
           (function () {
             const root = document.documentElement;
             const select = document.getElementById('theme-select');
+            const filterInput = document.getElementById('theme-filter');
+            if (filterInput) {
+              filterInput.addEventListener('input', function () {
+                const q = this.value.trim().toLowerCase();
+                select.querySelectorAll('optgroup').forEach(function (group) {
+                  let any = false;
+                  const catMatch = group.label.toLowerCase().includes(q);
+                  group.querySelectorAll('option').forEach(function (opt) {
+                    const show = !q || catMatch || opt.textContent.toLowerCase().includes(q) || (opt.dataset.slug || '').includes(q);
+                    opt.hidden = !show;
+                    if (show) any = true;
+                  });
+                  group.hidden = !any;
+                });
+              });
+            }
             const field = document.getElementById('theme-tint-field');
             const tint = document.getElementById('theme-tint');
             const tintSlug = document.getElementById('theme-tint-slug');
@@ -385,7 +412,7 @@
         <div class="panel-header">Statistics</div>
         <p class="text-muted">Usage across every user of this Playlist Lab instance.</p>
         <div id="settings-panel-admin-stats" class="stack" hx-get="/admin/stats" hx-trigger="revealed once" hx-swap="innerHTML">
-          <p class="text-muted">Loading statistics...</p>
+          <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading statistics&hellip;</p>
         </div>
       </section>
 
@@ -393,7 +420,7 @@
         <div class="panel-header">User Management</div>
         <p class="text-muted">Plex Home members are auto-approved. Other users need manual approval.</p>
         <div id="settings-panel-admin-users" hx-get="/admin/users-list" hx-trigger="revealed once" hx-swap="innerHTML">
-          <p class="text-muted">Loading users...</p>
+          <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading users&hellip;</p>
         </div>
       </section>
 
@@ -401,14 +428,14 @@
         <div class="panel-header">Most Common Missing Tracks</div>
         <p class="text-muted">Tracks that multiple users are missing from their libraries.</p>
         <div id="settings-panel-admin-missing" class="stack" hx-get="/admin/missing-list" hx-trigger="revealed once" hx-swap="innerHTML">
-          <p class="text-muted">Loading missing tracks...</p>
+          <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading missing tracks&hellip;</p>
         </div>
       </section>
 
       <section class="panel stack" data-tab-panel="admin-jobs" id="settings-pane-admin-jobs" role="tabpanel" aria-labelledby="settings-tab-admin-jobs" tabindex="0" hidden>
         <div class="panel-header">Schedules</div>
         <div id="admin-schedules" hx-get="/admin/schedules" hx-trigger="revealed once" hx-swap="outerHTML">
-          <p class="text-muted">Loading schedules...</p>
+          <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading schedules&hellip;</p>
         </div>
       </section>
 
@@ -416,7 +443,7 @@
         <div class="panel-header">Deemix</div>
         <p class="text-muted">The Deezer ARL token the local deemix-server logs in with to queue downloads for missing tracks. Get it from a browser logged into deezer.com: DevTools &rarr; Application/Storage &rarr; Cookies &rarr; <code>arl</code>.</p>
         <div id="settings-panel-admin-deemix" hx-get="/admin/deemix" hx-trigger="revealed once" hx-swap="innerHTML">
-          <p class="text-muted">Loading...</p>
+          <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading&hellip;</p>
         </div>
       </section>
 
@@ -424,7 +451,7 @@
         <div class="panel-header">Lidarr</div>
         <p class="text-muted">A second missing-track acquisition path alongside Deemix. Finds (or adds and monitors) a track's artist in Lidarr and triggers a search across Lidarr's own configured indexers - Lidarr's indexers and download client still need to be set up in Lidarr itself.</p>
         <div id="settings-panel-admin-lidarr" hx-get="/admin/lidarr" hx-trigger="revealed once" hx-swap="innerHTML">
-          <p class="text-muted">Loading...</p>
+          <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading&hellip;</p>
         </div>
       </section>
 
@@ -432,7 +459,7 @@
         <div class="panel-header">YouTube</div>
         <p class="text-muted">Google OAuth credentials used for the "YouTube" cross-import target (playlists created on a user's YouTube account) and for matching against YouTube-hosted tracks. Create an OAuth client under APIs &amp; Services &rarr; Credentials in <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Google Cloud Console</a>, enabling the YouTube Data API v3, and add the redirect URI below to it as an authorized redirect URI.</p>
         <div id="settings-panel-admin-youtube" hx-get="/admin/youtube" hx-trigger="revealed once" hx-swap="innerHTML">
-          <p class="text-muted">Loading...</p>
+          <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading&hellip;</p>
         </div>
       </section>
 
@@ -440,7 +467,7 @@
         <div class="panel-header">TMDb</div>
         <p class="text-muted">Powers Collections' external list/chart builder - pulls a public TMDb list's items, or a Popular/Top Rated chart, and matches them into a Plex collection. Get a free API key from <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">themoviedb.org/settings/api</a>.</p>
         <div id="settings-panel-admin-tmdb" hx-get="/admin/tmdb" hx-trigger="revealed once" hx-swap="innerHTML">
-          <p class="text-muted">Loading...</p>
+          <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading&hellip;</p>
         </div>
       </section>
 
@@ -448,7 +475,7 @@
         <div class="panel-header">TVDb</div>
         <p class="text-muted">Powers Collections' external list/chart builder for TheTVDB-sourced lists - mostly useful for TV show libraries. Get a free API key from <a href="https://www.thetvdb.com/api-information" target="_blank" rel="noopener">thetvdb.com/api-information</a>.</p>
         <div id="settings-panel-admin-tvdb" hx-get="/admin/tvdb" hx-trigger="revealed once" hx-swap="innerHTML">
-          <p class="text-muted">Loading...</p>
+          <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading&hellip;</p>
         </div>
       </section>
 
@@ -456,7 +483,7 @@
         <div class="panel-header">Trakt</div>
         <p class="text-muted">Powers Collections' external list/chart builder for Trakt-sourced public lists - the single richest source of ready-made collection ideas in Kometa's own community configs (awards-by-year, curated genre/franchise lists, ...). Register a free API app at <a href="https://trakt.tv/oauth/applications" target="_blank" rel="noopener">trakt.tv/oauth/applications</a> and paste its Client ID below - no OAuth login needed, just the id, since a public list needs no user authorization to read.</p>
         <div id="settings-panel-admin-trakt" hx-get="/admin/trakt" hx-trigger="revealed once" hx-swap="innerHTML">
-          <p class="text-muted">Loading...</p>
+          <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading&hellip;</p>
         </div>
       </section>
 
@@ -466,7 +493,7 @@
              parsing up to 1000 log lines is real work, and Logs is not the
              tab anyone lands on first. -->
         <div id="settings-panel-admin-logs" hx-get="/admin/logs" hx-trigger="revealed once" hx-swap="outerHTML">
-          <p class="text-muted">Loading logs...</p>
+          <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading logs&hellip;</p>
         </div>
       </section>
 

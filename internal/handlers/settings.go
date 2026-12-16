@@ -128,6 +128,7 @@ func (h *SettingsHandler) page(w http.ResponseWriter, r *http.Request) {
 		// key here instead.
 		"ThemeChoice":       theme,
 		"Themes":            ftlThemes,
+		"ThemeGroups":       ftlThemeGroups,
 		"VariantChoice":     themeVariant,
 		"Tints":             themeTints,
 		"DefaultTheme":      defaultTheme,
