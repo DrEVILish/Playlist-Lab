@@ -64,7 +64,7 @@
     <div><a class="btn btn-primary btn-sm" href="/cross-import/oauth/youtube">Connect YouTube</a></div>
     {{else}}
     <div id="oauth-services" hx-get="/cross-import/oauth/services" hx-trigger="load" hx-swap="innerHTML"></div>
-    <div class="section-heading"><h2>Choose a playlist</h2></div>
+    <div class="section-heading"><h2 class="field-group-title">Choose a playlist</h2></div>
     <div id="cross-import-playlists" hx-get="/cross-import/playlists" hx-trigger="load" hx-swap="innerHTML">
       <div class="row is-items-center"><span class="spinner" aria-hidden="true"></span><span class="text-muted">Loading playlists&hellip;</span></div>
     </div>
@@ -73,7 +73,7 @@
   </section>
 
   <section class="stack">
-    <div class="section-heading"><h2>Past YouTube exports</h2></div>
+    <div class="section-heading"><h2 class="field-group-title">Past YouTube exports</h2></div>
     <div id="cross-import-history" hx-get="/cross-import/history" hx-trigger="load" hx-swap="innerHTML">
       <p class="text-muted"><span class="spinner" aria-hidden="true"></span> Loading export history&hellip;</p>
     </div>

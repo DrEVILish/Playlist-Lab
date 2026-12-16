@@ -24,7 +24,7 @@
 {{$s := .Settings}}
 <form class="stack" hx-post="/admin/deemix/settings" hx-target="#settings-panel-admin-deemix" hx-swap="innerHTML">
   <div class="stack stack-sm">
-    <h3>Download &amp; Tagging Settings</h3>
+    <h3 class="field-group-title">Download &amp; Tagging Settings</h3>
     <div class="segmented" role="tablist" aria-label="Deemix settings sections" data-tabs>
       <button type="button" class="segmented-item is-active" role="tab" aria-selected="true" tabindex="0" data-tab="deemix-general">General</button>
       <button type="button" class="segmented-item" role="tab" aria-selected="false" tabindex="-1" data-tab="deemix-naming">Naming &amp; Files</button>
@@ -39,7 +39,7 @@
     <div data-tab-panel="deemix-general">
       <div class="grid">
         <div class="card stack stack-sm">
-          <h3>Quality &amp; Behavior</h3>
+          <h3 class="field-group-title">Quality &amp; Behavior</h3>
           <div class="field">
             <label class="label" for="deemix-download-location">Download location</label>
             <input id="deemix-download-location" type="text" name="downloadLocation" class="input mono" value="{{$s.DownloadLocation}}">
@@ -69,7 +69,7 @@
         </div>
 
         <div class="card stack stack-sm">
-          <h3>Text Processing</h3>
+          <h3 class="field-group-title">Text Processing</h3>
           <div class="field">
             <label class="label" for="deemix-title-casing">Title casing</label>
             <select id="deemix-title-casing" name="titleCasing" class="select">
@@ -112,7 +112,7 @@
     <div data-tab-panel="deemix-naming" hidden>
       <div class="grid">
         <div class="card stack stack-sm">
-          <h3>Filename Templates</h3>
+          <h3 class="field-group-title">Filename Templates</h3>
           <div class="field">
             <label class="label" for="deemix-track-template">Single track filename</label>
             <input id="deemix-track-template" type="text" name="tracknameTemplate" class="input mono" value="{{$s.TracknameTemplate}}">
@@ -133,7 +133,7 @@
         </div>
 
         <div class="card stack stack-sm">
-          <h3>Folder &amp; Padding Options</h3>
+          <h3 class="field-group-title">Folder &amp; Padding Options</h3>
           <div class="field">
             <label class="label" for="deemix-padding-size">Track number padding width</label>
             <input id="deemix-padding-size" type="text" name="paddingSize" class="input" value="{{$s.PaddingSize}}" placeholder="0 = auto">
@@ -156,7 +156,7 @@
     <div data-tab-panel="deemix-artwork" hidden>
       <div class="grid">
         <div class="card stack stack-sm">
-          <h3>Embedded Artwork</h3>
+          <h3 class="field-group-title">Embedded Artwork</h3>
           <div class="stack stack-sm">
             <label class="check"><input class="checkbox" type="checkbox" name="tags.cover" value="true" {{if $s.Tags.Cover}}checked{{end}}> Embed cover art in the track</label>
             <label class="check"><input class="checkbox" type="checkbox" name="embeddedArtworkPNG" value="true" {{if $s.EmbeddedArtworkPNG}}checked{{end}}> Embed as PNG instead of JPEG</label>
@@ -173,7 +173,7 @@
         </div>
 
         <div class="card stack stack-sm">
-          <h3>Separate Image Files</h3>
+          <h3 class="field-group-title">Separate Image Files</h3>
           <div class="stack stack-sm">
             <label class="check"><input class="checkbox" type="checkbox" name="saveArtwork" value="true" {{if $s.SaveArtwork}}checked{{end}}> Also save a separate cover image file</label>
             <label class="check"><input class="checkbox" type="checkbox" name="saveArtworkArtist" value="true" {{if $s.SaveArtworkArtist}}checked{{end}}> Also save a separate artist image file</label>
@@ -204,7 +204,7 @@
     <div data-tab-panel="deemix-tags" hidden>
       <div class="grid">
         <div class="card stack stack-sm">
-          <h3>Tags - Core</h3>
+          <h3 class="field-group-title">Tags - Core</h3>
           <div class="stack stack-sm">
             <label class="check"><input class="checkbox" type="checkbox" name="tags.title" value="true" {{if $s.Tags.Title}}checked{{end}}> Title</label>
             <label class="check"><input class="checkbox" type="checkbox" name="tags.artist" value="true" {{if $s.Tags.Artist}}checked{{end}}> Artist</label>
@@ -223,7 +223,7 @@
         </div>
 
         <div class="card stack stack-sm">
-          <h3>Tags - Extended</h3>
+          <h3 class="field-group-title">Tags - Extended</h3>
           <div class="stack stack-sm">
             <label class="check"><input class="checkbox" type="checkbox" name="tags.isrc" value="true" {{if $s.Tags.ISRC}}checked{{end}}> ISRC</label>
             <label class="check"><input class="checkbox" type="checkbox" name="tags.barcode" value="true" {{if $s.Tags.Barcode}}checked{{end}}> Barcode (UPC)</label>
@@ -242,7 +242,7 @@
         </div>
 
         <div class="card stack stack-sm">
-          <h3>Tags - Credits &amp; Lyrics</h3>
+          <h3 class="field-group-title">Tags - Credits &amp; Lyrics</h3>
           <div class="stack stack-sm">
             <label class="check"><input class="checkbox" type="checkbox" name="tags.composer" value="true" {{if $s.Tags.Composer}}checked{{end}}> Composer</label>
             <label class="check"><input class="checkbox" type="checkbox" name="tags.involvedPeople" value="true" {{if $s.Tags.InvolvedPeople}}checked{{end}}> Involved people (writers, producers, engineers)</label>
@@ -257,7 +257,7 @@
     <div data-tab-panel="deemix-advanced" hidden>
       <div class="grid">
         <div class="card stack stack-sm">
-          <h3>Advanced</h3>
+          <h3 class="field-group-title">Advanced</h3>
           <div class="stack stack-sm">
             <label class="check"><input class="checkbox" type="checkbox" name="logErrors" value="true" {{if $s.LogErrors}}checked{{end}}> Log per-track errors during an album download</label>
             <label class="check"><input class="checkbox" type="checkbox" name="logSearched" value="true" {{if $s.LogSearched}}checked{{end}}> Log every Deezer search</label>

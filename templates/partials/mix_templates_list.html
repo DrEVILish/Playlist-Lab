@@ -3,7 +3,7 @@
      DateLabel - see buildTemplateView in internal/handlers/mix_templates.go). */}}
 {{define "partials/mix_templates_list.html"}}
 <section class="stack" aria-label="Saved Mixes">
-  <h2>Saved Mixes <span class="badge">{{len .Templates}}</span></h2>
+  <span class="badge">{{len .Templates}} saved</span>
 
   {{if not .Templates}}
   <div class="empty-state" role="status">
@@ -16,7 +16,7 @@
     {{range .Templates}}
     <article class="card stack stack-sm" role="listitem">
       <div class="row is-items-center is-justify-between">
-        <h3>{{.Name}}</h3>
+        <h3 class="field-group-title">{{.Name}}</h3>
         <span class="badge badge-accent">{{.MixType}}</span>
       </div>
       {{if .Description.Valid}}<p>{{.Description.String}}</p>{{end}}

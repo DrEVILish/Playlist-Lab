@@ -100,14 +100,14 @@
         <form class="stack">
           <div class="grid">
             <div class="card stack stack-sm">
-              <h3>Weekly Mix</h3>
+              <h3 class="field-group-title">Weekly Mix</h3>
               <div class="field-row"><label class="label" for="weekly-top-artists">Top artists</label><span id="weekly-top-artists-status" aria-live="polite"></span><input id="weekly-top-artists" class="input is-auto" type="number" name="weeklyTopArtists" min="5" max="20" value="{{.Mixes.WeeklyMix.TopArtists}}"
                 hx-post="/settings/mixes" hx-trigger="change" hx-include="closest form" hx-target="#weekly-top-artists-status" hx-indicator="#weekly-top-artists-status" hx-swap="innerHTML"></div>
               <div class="field-row"><label class="label" for="weekly-tracks-per-artist">Tracks per artist</label><span id="weekly-tracks-per-artist-status" aria-live="polite"></span><input id="weekly-tracks-per-artist" class="input is-auto" type="number" name="weeklyTracksPerArtist" min="1" max="10" value="{{.Mixes.WeeklyMix.TracksPerArtist}}"
                 hx-post="/settings/mixes" hx-trigger="change" hx-include="closest form" hx-target="#weekly-tracks-per-artist-status" hx-indicator="#weekly-tracks-per-artist-status" hx-swap="innerHTML"></div>
             </div>
             <div class="card stack stack-sm">
-              <h3>Daily Mix</h3>
+              <h3 class="field-group-title">Daily Mix</h3>
               <div class="field-row"><label class="label" for="daily-recent-tracks">Recent tracks</label><span id="daily-recent-tracks-status" aria-live="polite"></span><input id="daily-recent-tracks" class="input is-auto" type="number" name="dailyRecentTracks" min="5" max="20" value="{{.Mixes.DailyMix.RecentTracks}}"
                 hx-post="/settings/mixes" hx-trigger="change" hx-include="closest form" hx-target="#daily-recent-tracks-status" hx-indicator="#daily-recent-tracks-status" hx-swap="innerHTML"></div>
               <div class="field-row"><label class="label" for="daily-related-tracks">Related tracks</label><span id="daily-related-tracks-status" aria-live="polite"></span><input id="daily-related-tracks" class="input is-auto" type="number" name="dailyRelatedTracks" min="5" max="20" value="{{.Mixes.DailyMix.RelatedTracks}}"
@@ -118,7 +118,7 @@
                 hx-post="/settings/mixes" hx-trigger="change" hx-include="closest form" hx-target="#daily-rediscovery-days-status" hx-indicator="#daily-rediscovery-days-status" hx-swap="innerHTML"></div>
             </div>
             <div class="card stack stack-sm">
-              <h3>Time Capsule</h3>
+              <h3 class="field-group-title">Time Capsule</h3>
               <div class="field-row"><label class="label" for="time-capsule-track-count">Track count</label><span id="time-capsule-track-count-status" aria-live="polite"></span><input id="time-capsule-track-count" class="input is-auto" type="number" name="timeCapsuleTrackCount" min="25" max="100" step="5" value="{{.Mixes.TimeCapsule.TrackCount}}"
                 hx-post="/settings/mixes" hx-trigger="change" hx-include="closest form" hx-target="#time-capsule-track-count-status" hx-indicator="#time-capsule-track-count-status" hx-swap="innerHTML"></div>
               <div class="field-row"><label class="label" for="time-capsule-days-ago">Days ago</label><span id="time-capsule-days-ago-status" aria-live="polite"></span><input id="time-capsule-days-ago" class="input is-auto" type="number" name="timeCapsuleDaysAgo" min="180" max="730" step="30" value="{{.Mixes.TimeCapsule.DaysAgo}}"
@@ -127,7 +127,7 @@
                 hx-post="/settings/mixes" hx-trigger="change" hx-include="closest form" hx-target="#time-capsule-max-per-artist-status" hx-indicator="#time-capsule-max-per-artist-status" hx-swap="innerHTML"></div>
             </div>
             <div class="card stack stack-sm">
-              <h3>New Music</h3>
+              <h3 class="field-group-title">New Music</h3>
               <div class="field-row"><label class="label" for="new-music-album-count">Album count</label><span id="new-music-album-count-status" aria-live="polite"></span><input id="new-music-album-count" class="input is-auto" type="number" name="newMusicAlbumCount" min="5" max="20" value="{{.Mixes.NewMusic.AlbumCount}}"
                 hx-post="/settings/mixes" hx-trigger="change" hx-include="closest form" hx-target="#new-music-album-count-status" hx-indicator="#new-music-album-count-status" hx-swap="innerHTML"></div>
               <div class="field-row"><label class="label" for="new-music-tracks-per-album">Tracks per album</label><span id="new-music-tracks-per-album-status" aria-live="polite"></span><input id="new-music-tracks-per-album" class="input is-auto" type="number" name="newMusicTracksPerAlbum" min="1" max="10" value="{{.Mixes.NewMusic.TracksPerAlbum}}"
@@ -387,12 +387,12 @@
         <div class="panel-header">Server Info</div>
         <p class="text-muted">Version information.</p>
         <div class="stack stack-sm">
-          <h3>About</h3>
+          <h3 class="field-group-title">About</h3>
           <p class="field-hint">Playlist Lab</p>
           <p class="field-hint"><a href="https://github.com/drevilish/playlist-lab/commits/main" target="_blank" rel="noopener">View changelog / commit history</a></p>
         </div>
         <div class="stack stack-sm">
-          <h3>Server</h3>
+          <h3 class="field-group-title">Server</h3>
           <!-- Real, always-populated values rather than a build-time
                version string this deploy has no ldflags wiring for. -->
           <dl>

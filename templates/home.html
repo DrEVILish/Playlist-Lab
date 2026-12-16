@@ -102,14 +102,14 @@
     <table class="table is-sticky is-frozen-2 is-stacked-md playlists-table" style="table-layout: fixed; width: 100%">
       <colgroup>
         <col style="width: 2.5rem">
-        <col style="width: 28%">
+        <col style="width: 30%">
         <col style="width: 11%">
         <col style="width: 8%">
         <col style="width: 10%">
         <col style="width: 9%">
         <col style="width: 16%">
         <col style="width: 11%">
-        <col style="width: 5.5rem">
+        <col style="width: 3rem">
       </colgroup>
       <thead>
         <tr>
@@ -201,16 +201,11 @@
             {{else}}<button type="button" class="badge badge-button" title="Refresh this playlist from its source on a schedule" hx-get="/playlists/{{.PlexID}}/schedule" hx-target="#modal-root" hx-swap="innerHTML">Set schedule</button>{{end}}
           </td>
           <td data-label="Added" class="mono">{{if .CreatedAt}}<span title="{{dateFromUnix .CreatedAt}}">{{dateFromUnix .CreatedAt}}</span>{{else}}<span class="text-muted">&mdash;</span>{{end}}</td>
-          <td>
-            <span class="row is-gap-2xs is-items-center">
-              <a class="btn btn-ghost btn-icon btn-sm" href="/playlists/{{.PlexID}}" title="Edit tracks" aria-label="Edit tracks in {{.Name}}">
-                <svg class="icon" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-              </a>
-              <button type="button" class="btn btn-ghost btn-icon btn-sm" data-row-menu-trigger popovertarget="row-menu-{{.PlexID}}" title="More actions" aria-label="More actions for {{.Name}}">
-                <svg class="icon" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
-              </button>
-              <div class="context-menu" popover id="row-menu-{{.PlexID}}" role="menu">{{template "playlistRowActions" .}}</div>
-            </span>
+          <td class="col-actions">
+            <button type="button" class="btn btn-ghost btn-icon btn-sm" data-row-menu-trigger popovertarget="row-menu-{{.PlexID}}" title="More actions" aria-label="More actions for {{.Name}}">
+              <svg class="icon" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
+            </button>
+            <div class="context-menu" popover id="row-menu-{{.PlexID}}" role="menu">{{template "playlistRowActions" .}}</div>
           </td>
         </tr>
         {{if .MissingCount}}
@@ -379,6 +374,7 @@
 {{/* playlistRowActions: the per-playlist actions, rendered as items of the
      row's "⋯" context menu. Takes a playlistRow as its context. */}}
 {{define "playlistRowActions"}}
+<a class="context-menu-item" role="menuitem" href="/playlists/{{.PlexID}}">Edit tracks</a>
 {{if .DBID}}
 <button type="button" class="context-menu-item" role="menuitem" hx-get="/playlists/{{.PlexID}}/schedule" hx-target="#modal-root" hx-swap="innerHTML">{{if .ScheduleID}}Manage schedule&hellip;{{else}}Create schedule&hellip;{{end}}</button>
 {{if .ScheduleID}}

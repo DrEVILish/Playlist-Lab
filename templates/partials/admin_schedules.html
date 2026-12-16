@@ -10,7 +10,7 @@
      glanceability with plain server-rendered markup. */}}
 {{define "partials/admin_schedules.html"}}
 <div id="admin-schedules" class="stack">
-  <h3>Background jobs</h3>
+  <h3 class="field-group-title">Background jobs</h3>
   <ul class="list">
     {{range .Jobs}}
     <li class="list-item row is-items-center">
@@ -22,7 +22,7 @@
     {{end}}
   </ul>
 
-  <h3>All schedules</h3>
+  <h3 class="field-group-title">All schedules</h3>
   {{if not .Timeline}}
     <p class="field-hint">No schedules exist yet.</p>
   {{else}}

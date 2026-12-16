@@ -144,29 +144,14 @@
        rail is decorative and stays empty. -->
   <a class="visually-hidden" href="#main-content">Skip to main content</a>
   <header class="app-bar">
-    <a class="nav-brand" href="/"><img src="/static/logo.svg" alt="" class="icon"> Playlist&nbsp;Lab</a>
-    <form method="get" action="/search" role="search" class="input-group">
-      <input type="search" name="q" value="{{.InitialQuery}}" placeholder="Search&hellip;" aria-label="Search Deezer or paste a link" class="input input-sm is-auto">
+    <a class="nav-brand" style="flex: 0 0 auto" href="/"><img src="/static/logo.svg" alt="" class="icon"> Playlist&nbsp;Lab</a>
+    <form method="get" action="/search" role="search" class="input-group" style="flex: 1 1 12rem; min-width: 8rem">
+      <input type="search" name="q" value="{{.InitialQuery}}" placeholder="Search&hellip;" aria-label="Search Deezer or paste a link" class="input input-sm">
       <button type="submit" class="btn btn-secondary btn-sm" aria-label="Search" title="Search">
         <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
       </button>
     </form>
-    <!-- Direct child .app-bar > .nav with tight gap & compact scale so all
-         nav items fit cleanly within iPhone Duo Unfolded Portrait width
-         without horizontal scrolling across all themes. -->
-    <nav class="nav" style="--nav-pad: 0.25rem 0; gap: 0.25rem; font-size: 0.92em" aria-label="Main">
-      <a class="nav-item{{if eq .Section "playlists"}} is-active{{end}}" href="/"{{if eq .Path "/"}} aria-current="page"{{end}}>Playlists</a>
-      <a class="nav-item is-gap-xs{{if eq .Section "missing"}} is-active{{end}}" href="/missing"{{if eq .Path "/missing"}} aria-current="page"{{end}}>Missing{{with .NavMissingCount}} <span class="badge badge-warning">{{.}}</span>{{end}}</a>
-      <a class="nav-item{{if eq .Section "downloads"}} is-active{{end}}" href="/search"{{if or (eq .Path "/downloads") (eq .Path "/search")}} aria-current="page"{{end}}>Search</a>
-      <a class="nav-item{{if eq .Section "import"}} is-active{{end}}" href="/browse"{{if or (eq .Path "/import") (eq .Path "/browse")}} aria-current="page"{{end}}>Browse</a>
-      <a class="nav-item{{if eq .Section "mixes"}} is-active{{end}}" href="/mixes"{{if eq .Path "/mixes"}} aria-current="page"{{end}}>Mixes</a>
-      <!-- Collections is gated to the real Plex server owner
-           (IsPlexOwner, injected by Templates.pageData). -->
-      {{if .IsPlexOwner}}<a class="nav-item{{if eq .Section "collections"}} is-active{{end}}" href="/collections"{{if eq .Path "/collections"}} aria-current="page"{{end}}>Collections</a>{{end}}
-      <a class="nav-item{{if eq .Section "export"}} is-active{{end}}" href="/cross-import"{{if eq .Path "/cross-import"}} aria-current="page"{{end}}>Export</a>
-    </nav>
-
-    <div class="cluster cluster-sm push">
+    <div class="cluster cluster-sm" style="flex: 0 0 auto">
       <!-- Notification bell: SSE-fed (internal/handlers/notifications.go).
            The badge/spinner are updated out-of-band by the same payload
            that fills #notifications (partials/notifications.html). -->
@@ -196,6 +181,20 @@
         <form hx-post="/auth/logout"><button type="submit" class="context-menu-item" role="menuitem">Log out</button></form>
       </div>
     </div>
+    <!-- Full-width nav row below brand + search + actions so nothing collides
+         or wraps unpredictably across Mobile, Duo Portrait, Duo Landscape,
+         Tablet, or Desktop. -->
+    <nav class="nav" style="order: 10; flex: 1 0 100%; --nav-pad: 0.25rem 0; gap: 0.25rem; font-size: 0.92em" aria-label="Main">
+      <a class="nav-item{{if eq .Section "playlists"}} is-active{{end}}" href="/"{{if eq .Path "/"}} aria-current="page"{{end}}>Playlists</a>
+      <a class="nav-item is-gap-xs{{if eq .Section "missing"}} is-active{{end}}" href="/missing"{{if eq .Path "/missing"}} aria-current="page"{{end}}>Missing{{with .NavMissingCount}} <span class="badge badge-warning">{{.}}</span>{{end}}</a>
+      <a class="nav-item{{if eq .Section "downloads"}} is-active{{end}}" href="/search"{{if or (eq .Path "/downloads") (eq .Path "/search")}} aria-current="page"{{end}}>Search</a>
+      <a class="nav-item{{if eq .Section "import"}} is-active{{end}}" href="/browse"{{if or (eq .Path "/import") (eq .Path "/browse")}} aria-current="page"{{end}}>Browse</a>
+      <a class="nav-item{{if eq .Section "mixes"}} is-active{{end}}" href="/mixes"{{if eq .Path "/mixes"}} aria-current="page"{{end}}>Mixes</a>
+      <!-- Collections is gated to the real Plex server owner
+           (IsPlexOwner, injected by Templates.pageData). -->
+      {{if .IsPlexOwner}}<a class="nav-item{{if eq .Section "collections"}} is-active{{end}}" href="/collections"{{if eq .Path "/collections"}} aria-current="page"{{end}}>Collections</a>{{end}}
+      <a class="nav-item{{if eq .Section "export"}} is-active{{end}}" href="/cross-import"{{if eq .Path "/cross-import"}} aria-current="page"{{end}}>Export</a>
+    </nav>
   </header>
   <aside class="app-rail" aria-hidden="true"></aside>
   {{end}}
