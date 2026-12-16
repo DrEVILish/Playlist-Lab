@@ -140,6 +140,16 @@
     .source-logo svg, .source-logo-link svg { width: 1.15rem; height: 1.15rem; display: block; }
     .source-logo-link { transition: transform 0.12s ease, opacity 0.12s ease; }
     .source-logo-link:hover { transform: scale(1.12); opacity: 0.9; }
+    /* Desktop-only typography scale: mobile & touch/Duo stay at 100% (16px),
+       while desktop monitors (viewed farther away) get a comfortable bump
+       without overriding explicit Settings > Appearance data-text-size steps. */
+    @media (min-width: 1025px) and (pointer: fine) {
+      :root:not([data-text-size]) { font-size: calc(var(--root-font-size, 100%) * 1.08); }
+      .btn-sm, .input-sm { font-size: 0.84em; }
+    }
+    @media (min-width: 1801px) and (pointer: fine) {
+      :root:not([data-text-size]) { font-size: calc(var(--root-font-size, 100%) * 1.125); }
+    }
   </style>
   <script src="/static/js/htmx.min.js?v={{appVersion}}"></script>
   <script src="/static/js/htmx-sse.min.js?v={{appVersion}}"></script>
