@@ -1,0 +1,95 @@
+package plex
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestBuildSmartPlaylistPathAllAndAny(t *testing.T) {
+	allPath, err := BuildSmartPlaylistPath("4", SmartPlaylistSpec{
+		MatchMode: "all",
+		Sort:      "random",
+		Limit:     50,
+		Rules: []SmartRule{
+			{Field: "track.userRating", Op: "gte", Value: "4"},
+			{Field: "track.lastViewedAt", Op: "not_in_last", Value: "30d"},
+			{Field: "artist.genre", Op: "is", Value: "Indie Rock"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("BuildSmartPlaylistPath(all): %v", err)
+	}
+	wantParts := []string{
+		"/library/sections/4/all?type=10",
+		"track.userRating>=8",
+		"track.lastViewedAt<<=-30d",
+		"artist.genre=Indie+Rock",
+		"sort=random",
+		"limit=50",
+	}
+	for _, want := range wantParts {
+		if !strings.Contains(allPath, want) {
+			t.Errorf("allPath = %q, missing %q", allPath, want)
+		}
+	}
+
+	anyPath, err := BuildSmartPlaylistPath("4", SmartPlaylistSpec{
+		MatchMode: "any",
+		Rules: []SmartRule{
+			{Field: "track.mood", Op: "is", Value: "Chill"},
+			{Field: "album.year", Op: "gte", Value: "2020"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("BuildSmartPlaylistPath(any): %v", err)
+	}
+	if !strings.Contains(anyPath, "push=1&track.mood=Chill&or=1&album.year>=2020&pop=1") {
+		t.Errorf("anyPath = %q, want push/or/pop group", anyPath)
+	}
+}
+
+func TestBuildSmartPlaylistPathValidation(t *testing.T) {
+	if _, err := BuildSmartPlaylistPath("4", SmartPlaylistSpec{}); err == nil {
+		t.Fatal("expected error with 0 rules")
+	}
+	if _, err := BuildSmartPlaylistPath("4", SmartPlaylistSpec{
+		Rules: []SmartRule{{Field: "evil.field", Op: "is", Value: "x"}},
+	}); err == nil {
+		t.Fatal("expected error for unsupported field")
+	}
+	if _, err := BuildSmartPlaylistPath("4", SmartPlaylistSpec{
+		Rules: []SmartRule{{Field: "track.lastViewedAt", Op: "in_last", Value: "yesterday"}},
+	}); err == nil {
+		t.Fatal("expected error for invalid relative date")
+	}
+}
+
+func TestCreateSmartPlaylistPostsSmart1(t *testing.T) {
+	var gotMethod, gotQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotQuery = r.URL.RawQuery
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"smart-77","title":"4+ Unheard","smart":true}]}}`))
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL, "tok", "cid", "Playlist Lab")
+	pl, err := c.CreateSmartPlaylist("3", "machine-xyz", SmartPlaylistSpec{
+		Title: "4+ Unheard",
+		Sort:  "random",
+		Limit: 25,
+		Rules: []SmartRule{{Field: "track.viewCount", Op: "is", Value: "0"}},
+	})
+	if err != nil {
+		t.Fatalf("CreateSmartPlaylist: %v", err)
+	}
+	if pl.RatingKey != "smart-77" || !pl.Smart {
+		t.Fatalf("playlist = %+v, want smart-77 with Smart=true", pl)
+	}
+	if gotMethod != http.MethodPost || !strings.Contains(gotQuery, "smart=1") || !strings.Contains(gotQuery, "machine-xyz") {
+		t.Fatalf("request = %s ?%s, want POST with smart=1 and machine-xyz", gotMethod, gotQuery)
+	}
+}

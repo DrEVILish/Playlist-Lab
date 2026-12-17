@@ -64,6 +64,9 @@ func RegisterPlaylists(r chi.Router, mw *auth.Middleware, h *PlaylistsHandler) {
 		r.Post("/playlists/{plexId}/tracks", h.addTracks)
 		r.Get("/playlists/merge/form", h.mergeForm)
 		r.Post("/playlists/merge", h.merge)
+		r.Get("/playlists/smart/form", h.smartPlaylistForm)
+		r.Post("/playlists/smart/preview", h.previewSmartPlaylist)
+		r.Post("/playlists/smart", h.createSmartPlaylist)
 		r.Get("/playlists/{plexId}/sources", h.sourcesForm)
 		r.Post("/playlists/{plexId}/sources", h.addSource)
 		r.Delete("/playlists/{plexId}/sources/{sourceId}", h.deleteSource)
@@ -109,6 +112,7 @@ type playlistRow struct {
 	LastRunStatus  string // "success"/"failed"/"running"; empty if never run
 	ScheduleFailed bool
 	NeedsAttention bool
+	Smart          bool
 	DeemixReady    bool
 }
 
@@ -229,6 +233,7 @@ func (h *PlaylistsHandler) loadPlaylistRows(user *db.User, client *plex.Client, 
 			// Plex's own added date, so playlists made outside Playlist Lab
 			// still sort and filter by date; an imported one's DB date wins.
 			CreatedAt:   p.AddedAt,
+			Smart:       p.Smart,
 			DeemixReady: deemixReady,
 		}
 		if t, ok := trackedByPlexID[p.RatingKey]; ok {
@@ -1328,6 +1333,103 @@ func (h *PlaylistsHandler) deleteSource(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	h.sourcesForm(w, r)
+}
+
+func parseSmartPlaylistForm(r *http.Request) plex.SmartPlaylistSpec {
+	_ = r.ParseForm()
+	fields := r.Form["ruleField"]
+	ops := r.Form["ruleOp"]
+	vals := r.Form["ruleValue"]
+	n := max(len(fields), len(ops), len(vals))
+	rules := make([]plex.SmartRule, 0, n)
+	for i := 0; i < n; i++ {
+		var f, o, v string
+		if i < len(fields) {
+			f = fields[i]
+		}
+		if i < len(ops) {
+			o = ops[i]
+		}
+		if i < len(vals) {
+			v = vals[i]
+		}
+		rules = append(rules, plex.SmartRule{Field: f, Op: o, Value: v})
+	}
+	limit, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("limit")))
+	return plex.SmartPlaylistSpec{
+		Title:     strings.TrimSpace(r.FormValue("title")),
+		MatchMode: strings.TrimSpace(r.FormValue("matchMode")),
+		Sort:      strings.TrimSpace(r.FormValue("sort")),
+		Limit:     limit,
+		Rules:     rules,
+	}
+}
+
+func (h *PlaylistsHandler) smartPlaylistForm(w http.ResponseWriter, r *http.Request) {
+	user := auth.CurrentUser(r)
+	_, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
+	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
+		http.Error(w, "no server/library selected", http.StatusBadRequest)
+		return
+	}
+	h.Tmpl.RenderPartial(w, "partials/smart_playlist_modal.html", nil)
+}
+
+func (h *PlaylistsHandler) previewSmartPlaylist(w http.ResponseWriter, r *http.Request) {
+	user := auth.CurrentUser(r)
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
+	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
+		http.Error(w, "no server/library selected", http.StatusBadRequest)
+		return
+	}
+	spec := parseSmartPlaylistForm(r)
+	total, tracks, err := client.PreviewSmartPlaylist(userServer.LibraryID.String, spec)
+	if err != nil {
+		h.Tmpl.RenderPartial(w, "partials/smart_playlist_preview.html", map[string]any{
+			"Error": err.Error(),
+		})
+		return
+	}
+	h.Tmpl.RenderPartial(w, "partials/smart_playlist_preview.html", map[string]any{
+		"Total":  total,
+		"Tracks": tracks,
+	})
+}
+
+func (h *PlaylistsHandler) createSmartPlaylist(w http.ResponseWriter, r *http.Request) {
+	user := auth.CurrentUser(r)
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
+	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
+		http.Error(w, "no server/library selected", http.StatusBadRequest)
+		return
+	}
+	spec := parseSmartPlaylistForm(r)
+	if spec.Title == "" {
+		http.Error(w, "Give the smart playlist a name.", http.StatusBadRequest)
+		return
+	}
+	if _, err := plex.BuildSmartPlaylistPath(userServer.LibraryID.String, spec); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	machineID, err := client.GetMachineIdentifier()
+	if err != nil {
+		slog.Error("smart playlist: failed to get machine identifier", "error", err)
+		http.Error(w, "couldn't reach your Plex server", http.StatusBadGateway)
+		return
+	}
+	created, err := client.CreateSmartPlaylist(userServer.LibraryID.String, machineID, spec)
+	if err != nil {
+		slog.Error("smart playlist: failed to create in Plex", "error", err)
+		http.Error(w, "failed to create smart playlist: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	if h.Notifications != nil {
+		h.Notifications.Add(user.ID, notifications.TypeAction, "Smart playlist created",
+			fmt.Sprintf("%q is now live in Plex and Plexamp", created.Title), notifications.StatusSuccess, nil)
+	}
+	w.Header().Set("HX-Redirect", "/")
+	w.WriteHeader(http.StatusOK)
 }
 
 func strPtr(s string) *string { return &s }

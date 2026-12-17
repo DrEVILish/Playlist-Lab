@@ -1,0 +1,179 @@
+{{define "smartRuleFieldSelect"}}
+<select name="ruleField" class="select input-sm flex-1" onchange="syncSmartRuleRow(this.closest('.smart-rule-row'))">
+  <optgroup label="Track">
+    <option value="track.userRating" data-kind="rating">Track Rating (stars)</option>
+    <option value="track.viewCount" data-kind="int">Track Plays</option>
+    <option value="track.skipCount" data-kind="int">Track Skips</option>
+    <option value="track.lastViewedAt" data-kind="date">Last Played</option>
+    <option value="track.addedAt" data-kind="date">Date Added</option>
+    <option value="track.title" data-kind="string">Track Title</option>
+    <option value="track.mood" data-kind="tag">Track Mood</option>
+    <option value="track.audioCodec" data-kind="tag">Audio Codec</option>
+  </optgroup>
+  <optgroup label="Artist &amp; Album">
+    <option value="artist.genre" data-kind="tag" selected>Artist Genre</option>
+    <option value="album.genre" data-kind="tag">Album Genre</option>
+    <option value="artist.title" data-kind="string">Artist</option>
+    <option value="album.title" data-kind="string">Album</option>
+    <option value="album.year" data-kind="int">Album Year</option>
+    <option value="album.mood" data-kind="tag">Album Mood</option>
+    <option value="album.collection" data-kind="tag">Album Collection</option>
+    <option value="artist.country" data-kind="tag">Artist Country</option>
+  </optgroup>
+</select>
+{{end}}
+
+{{define "smartRuleOpSelect"}}
+<select name="ruleOp" class="select input-sm is-auto">
+  <option value="is">is</option>
+  <option value="is_not">is not</option>
+</select>
+{{end}}
+
+{{define "partials/smart_playlist_modal.html"}}
+<div class="modal-overlay">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="smart-playlist-modal-title">
+    <div class="modal-header">
+      <h2 id="smart-playlist-modal-title">New smart playlist</h2>
+      <button type="button" class="btn-close" aria-label="Close" onclick="this.closest('.modal-overlay').remove()"></button>
+    </div>
+    <form id="smart-playlist-form" hx-post="/playlists/smart" hx-swap="none" hx-disabled-elt="find button[type='submit']">
+      <div class="modal-body stack">
+        <p class="text-muted">Creates a native Plex smart playlist that updates live in Plex and Plexamp as your library and play history change.</p>
+
+        <div class="columns">
+          <div class="field">
+            <label class="label" for="smart-playlist-title">Playlist name</label>
+            <input id="smart-playlist-title" type="text" name="title" class="input input-sm" placeholder="e.g. Unplayed 4-Star Rock" required autofocus>
+          </div>
+          <div class="field">
+            <label class="label" for="smart-playlist-match">Match</label>
+            <select id="smart-playlist-match" name="matchMode" class="select input-sm">
+              <option value="all" selected>All of the following (AND)</option>
+              <option value="any">Any of the following (OR)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="stack stack-sm">
+          <label class="label">Rules</label>
+          <div id="smart-rules-list" class="stack stack-sm">
+            <div class="row is-wrap is-items-center is-gap-s card is-compact smart-rule-row">
+              {{template "smartRuleFieldSelect"}}
+              {{template "smartRuleOpSelect"}}
+              <input type="text" name="ruleValue" class="input input-sm flex-1" placeholder="e.g. Rock" required>
+              <button type="button" class="btn btn-ghost btn-icon btn-sm" onclick="removeSmartRuleRow(this)" aria-label="Remove rule" title="Remove rule">&times;</button>
+            </div>
+          </div>
+          <div>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="addSmartRuleRow()">+ Add rule</button>
+          </div>
+        </div>
+
+        <div class="columns">
+          <div class="field">
+            <label class="label" for="smart-playlist-sort">Sort by</label>
+            <select id="smart-playlist-sort" name="sort" class="select input-sm">
+              <option value="random">Random</option>
+              <option value="addedAt:desc">Date Added (newest)</option>
+              <option value="addedAt:asc">Date Added (oldest)</option>
+              <option value="lastViewedAt:desc">Last Played (recent)</option>
+              <option value="lastViewedAt:asc">Last Played (oldest)</option>
+              <option value="viewCount:desc">Most Played</option>
+              <option value="viewCount:asc">Least Played</option>
+              <option value="userRating:desc">Highest Rated</option>
+              <option value="parentYear:desc">Release Year (newest)</option>
+              <option value="parentYear:asc">Release Year (oldest)</option>
+              <option value="titleSort:asc">Track Title (A&ndash;Z)</option>
+              <option value="artist.titleSort:asc">Artist (A&ndash;Z)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="label" for="smart-playlist-limit">Limit tracks (optional)</label>
+            <input id="smart-playlist-limit" type="number" name="limit" min="1" max="10000" class="input input-sm" placeholder="No limit">
+          </div>
+        </div>
+
+        <div id="smart-playlist-preview" aria-live="polite"></div>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary btn-sm" hx-post="/playlists/smart/preview" hx-include="#smart-playlist-form" hx-target="#smart-playlist-preview" hx-swap="innerHTML" hx-disabled-elt="this">Preview matches</button>
+        <button type="button" class="btn btn-ghost btn-sm push" onclick="this.closest('.modal-overlay').remove()">Cancel</button>
+        <button type="submit" class="btn btn-primary btn-sm">Create smart playlist</button>
+      </div>
+    </form>
+
+    <template id="smart-rule-row-tpl">
+      <div class="row is-wrap is-items-center is-gap-s card is-compact smart-rule-row">
+        {{template "smartRuleFieldSelect"}}
+        {{template "smartRuleOpSelect"}}
+        <input type="text" name="ruleValue" class="input input-sm flex-1" placeholder="e.g. Rock" required>
+        <button type="button" class="btn btn-ghost btn-icon btn-sm" onclick="removeSmartRuleRow(this)" aria-label="Remove rule" title="Remove rule">&times;</button>
+      </div>
+    </template>
+  </div>
+</div>
+<script>
+  (function () {
+    var opsByKind = {
+      tag: [['is', 'is'], ['is_not', 'is not']],
+      string: [['contains', 'contains'], ['is', 'is'], ['is_not', 'is not'], ['begins', 'begins with'], ['ends', 'ends with']],
+      int: [['is', 'is'], ['gte', 'at least'], ['lte', 'at most'], ['gt', 'greater than'], ['lt', 'less than'], ['is_not', 'is not']],
+      rating: [['gte', 'at least'], ['is', 'is'], ['lte', 'at most'], ['gt', 'above'], ['lt', 'below']],
+      date: [['in_last', 'in the last'], ['not_in_last', 'not in the last']]
+    };
+    var placeholders = {
+      'track.userRating': 'e.g. 4 (stars 0–5)',
+      'track.viewCount': 'e.g. 0',
+      'track.skipCount': 'e.g. 0',
+      'track.lastViewedAt': 'e.g. 30d, 6m, 1y',
+      'track.addedAt': 'e.g. 7d, 30d, 1y',
+      'track.title': 'e.g. Live',
+      'track.mood': 'e.g. Chill',
+      'track.audioCodec': 'e.g. flac',
+      'artist.genre': 'e.g. Rock',
+      'album.genre': 'e.g. Electronic',
+      'artist.title': 'e.g. Radiohead',
+      'album.title': 'e.g. OK Computer',
+      'album.year': 'e.g. 2020',
+      'album.mood': 'e.g. Energetic',
+      'album.collection': 'e.g. Favorites',
+      'artist.country': 'e.g. United Kingdom'
+    };
+    window.syncSmartRuleRow = function (row) {
+      if (!row) return;
+      var fieldSel = row.querySelector('[name="ruleField"]');
+      var opSel = row.querySelector('[name="ruleOp"]');
+      var valInput = row.querySelector('[name="ruleValue"]');
+      var opt = fieldSel.options[fieldSel.selectedIndex];
+      var kind = (opt && opt.dataset.kind) || 'tag';
+      var ops = opsByKind[kind] || opsByKind.tag;
+      var prev = opSel.value;
+      opSel.innerHTML = '';
+      ops.forEach(function (pair) {
+        var o = document.createElement('option');
+        o.value = pair[0];
+        o.textContent = pair[1];
+        if (pair[0] === prev) o.selected = true;
+        opSel.appendChild(o);
+      });
+      valInput.placeholder = placeholders[fieldSel.value] || 'Value';
+    };
+    window.addSmartRuleRow = function () {
+      var list = document.getElementById('smart-rules-list');
+      var tpl = document.getElementById('smart-rule-row-tpl');
+      if (!list || !tpl) return;
+      var frag = tpl.content.cloneNode(true);
+      list.appendChild(frag);
+      syncSmartRuleRow(list.lastElementChild);
+    };
+    window.removeSmartRuleRow = function (btn) {
+      var list = document.getElementById('smart-rules-list');
+      if (!list || list.children.length <= 1) return;
+      btn.closest('.smart-rule-row').remove();
+    };
+    document.querySelectorAll('#smart-rules-list .smart-rule-row').forEach(syncSmartRuleRow);
+  })();
+</script>
+{{end}}

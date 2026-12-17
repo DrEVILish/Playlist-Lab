@@ -11,6 +11,7 @@
     <div class="cluster cluster-sm push">
       <a class="btn btn-primary btn-sm" href="/import">Browse charts</a>
       <a class="btn btn-secondary btn-sm" href="/mixes">Generate mix</a>
+      <button type="button" class="btn btn-secondary btn-sm" hx-get="/playlists/smart/form" hx-target="#modal-root" hx-swap="innerHTML">Smart playlist</button>
       <button type="button" class="btn btn-secondary btn-sm" hx-get="/playlists/merge/form" hx-target="#modal-root" hx-swap="innerHTML">Merge</button>
       <button type="button" class="btn btn-ghost btn-icon btn-sm" popovertarget="playlists-page-menu" title="More" aria-label="More playlist actions">
         <svg class="icon" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
@@ -149,6 +150,7 @@
               {{template "playlistSource" .}}
               {{if .CoverURL}}<img src="{{.CoverURL}}" alt="" loading="lazy" class="avatar avatar-sm">{{end}}
               <span>{{.Name}}</span>
+              {{if .Smart}}<span class="badge" title="Native Plex smart playlist">Smart</span>{{end}}
               {{if .NeedsAttention}}<span class="lamp is-warn" title="{{if .ScheduleFailed}}Last refresh failed{{else}}Has missing tracks{{end}}" aria-label="Needs attention"></span>{{end}}
             </span>
           </td>
