@@ -93,23 +93,23 @@ func TestParseFriendIDs(t *testing.T) {
 func TestDecodeUsersArrayOrWrapped(t *testing.T) {
 	t.Run("bare array", func(t *testing.T) {
 		resp := &http.Response{Body: httpBody(`[{"id":1},{"id":2}]`)}
-		ids, err := decodeUsersArrayOrWrapped(resp)
+		users, err := decodeHomeUsers(resp)
 		if err != nil {
 			t.Fatalf("decode: %v", err)
 		}
-		if len(ids) != 2 || ids[0] != 1 || ids[1] != 2 {
-			t.Fatalf("got %v", ids)
+		if len(users) != 2 || users[0].ID != 1 || users[1].ID != 2 {
+			t.Fatalf("got %+v", users)
 		}
 	})
 
 	t.Run("wrapped object", func(t *testing.T) {
 		resp := &http.Response{Body: httpBody(`{"users":[{"id":3}]}`)}
-		ids, err := decodeUsersArrayOrWrapped(resp)
+		users, err := decodeHomeUsers(resp)
 		if err != nil {
 			t.Fatalf("decode: %v", err)
 		}
-		if len(ids) != 1 || ids[0] != 3 {
-			t.Fatalf("got %v", ids)
+		if len(users) != 1 || users[0].ID != 3 {
+			t.Fatalf("got %+v", users)
 		}
 	})
 }

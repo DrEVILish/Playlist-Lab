@@ -8,7 +8,6 @@ package youtubeplain
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -26,13 +25,11 @@ import (
 const serviceName = "youtube"
 
 type Source struct {
-	DB         *sql.DB
-	Secret     string
 	httpClient *http.Client
 }
 
-func NewSource(sqlDB *sql.DB, secret string) *Source {
-	return &Source{DB: sqlDB, Secret: secret, httpClient: &http.Client{Timeout: 15 * time.Second}}
+func NewSource() *Source {
+	return &Source{httpClient: &http.Client{Timeout: 15 * time.Second}}
 }
 
 func (s *Source) Meta() adapters.ServiceMeta {

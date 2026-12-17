@@ -89,11 +89,8 @@ type Settings struct {
 
 // Overwrite options, mirroring deemix-gui's settings.js OverwriteOption.
 const (
-	OverwriteYes          = "y"
-	OverwriteNo           = "n"
-	OverwriteDontCheckExt = "e"
-	OverwriteKeepBoth     = "b"
-	OverwriteOnlyTags     = "t"
+	OverwriteYes = "y"
+	OverwriteNo  = "n"
 )
 
 // Featured-artist title options, mirroring settings.js FeaturesOption.

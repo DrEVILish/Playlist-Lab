@@ -281,6 +281,9 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 	if info, tracks, err := s.fetchFromSSR(ctx, playlistURLOrID); err == nil && len(tracks) > 0 {
 		return info, tracks, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return adapters.PlaylistInfo{}, nil, err
+	}
 
 	var raw string
 	err := browser.Scrape(ctx, "Apple Music Browser", browser.DefaultTimeout, playlistURLOrID, []string{"apple.com", "mzstatic.com"},

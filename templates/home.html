@@ -246,7 +246,7 @@
 
         var dragSrc = null;
         Array.from(headerRow.cells).forEach(function (th) {
-          if (th.classList.contains("col-select") || th.classList.contains("col-actions")) return;
+          if (th.classList.contains("col-actions")) return;
           th.draggable = true;
           th.addEventListener("dragstart", function (e) {
             dragSrc = th;

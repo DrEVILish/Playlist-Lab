@@ -307,7 +307,7 @@ func (t *Target) search(ctx context.Context, accessToken, query string, maxResul
 			} `json:"snippet"`
 		} `json:"items"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&data); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 10<<20)).Decode(&data); err != nil {
 		return nil, err
 	}
 	videos := make([]ytVideo, 0, len(data.Items))
@@ -430,7 +430,7 @@ func (t *Target) fetchResolutions(ctx context.Context, accessToken string, video
 				} `json:"contentDetails"`
 			} `json:"items"`
 		}
-		_ = json.NewDecoder(resp.Body).Decode(&data)
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 10<<20)).Decode(&data)
 		resp.Body.Close()
 		for _, item := range data.Items {
 			switch item.ContentDetails.Definition {

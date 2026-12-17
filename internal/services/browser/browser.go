@@ -95,6 +95,7 @@ type serverInstance struct {
 	wsURL    string
 	token    string
 	tmpDir   string
+	refs     int // guarded by browserMu
 	stopOnce sync.Once
 }
 
@@ -365,6 +366,7 @@ func acquireServer() (*serverInstance, func(), error) {
 			return nil, nil, err
 		}
 	}
+	inst.refs++
 	activeScrapes++
 	browserMu.Unlock()
 
@@ -374,14 +376,21 @@ func acquireServer() (*serverInstance, func(), error) {
 
 	released := false
 	release := func() {
+		var detachedToStop *serverInstance
 		browserMu.Lock()
 		if released {
 			browserMu.Unlock()
 			return
 		}
 		released = true
+		if inst.refs > 0 {
+			inst.refs--
+		}
 		if activeScrapes > 0 {
 			activeScrapes--
+		}
+		if inst != activeServer && inst.refs == 0 {
+			detachedToStop = inst
 		}
 		if activeScrapes == 0 && activeServer != nil {
 			if idleTimer != nil {
@@ -390,6 +399,9 @@ func acquireServer() (*serverInstance, func(), error) {
 			idleTimer = time.AfterFunc(idleDelay, closeIfIdle)
 		}
 		browserMu.Unlock()
+		if detachedToStop != nil {
+			detachedToStop.stop()
+		}
 	}
 	return inst, release, nil
 }
@@ -398,11 +410,16 @@ func resetServer(stale *serverInstance) {
 	var toStop *serverInstance
 	browserMu.Lock()
 	if activeServer != nil && activeServer == stale {
-		toStop = activeServer
 		activeServer = nil
 		if idleTimer != nil {
 			idleTimer.Stop()
 			idleTimer = nil
+		}
+		// Only kill immediately if no other scrape is actively using this
+		// instance (or it already exited). Active scrapes will stop it once
+		// their release() brings stale.refs to 0.
+		if stale.refs == 0 || stale.exited() {
+			toStop = stale
 		}
 	}
 	browserMu.Unlock()
@@ -593,6 +610,9 @@ var scrapeSlots = make(chan struct{}, 3)
 // Scrape navigates to pageURL inside an isolated Obscura target with HTTPS
 // domain allowlisting and resource filtering, then invokes fn with the Page.
 func Scrape(ctx context.Context, label string, timeout time.Duration, pageURL string, domains []string, fn func(context.Context, *Page) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if !AllowedURL(pageURL, domains) {
 		return fmt.Errorf("%s requires an HTTPS URL on the provider domain", label)
 	}

@@ -75,7 +75,7 @@ func (c *Client) searchByArtistFirst(libraryID, artist, title string, strict boo
 	artistLookupKey := libraryID + "|" + strings.ToLower(artist)
 	artists, ok := c.getCache(c.artistLookupCache, artistLookupKey)
 	if !ok {
-		mc, err := c.get("/library/sections/" + libraryID + "/all?type=8&artist.title=" + url.QueryEscape(artist))
+		mc, err := c.get("/library/sections/" + url.PathEscape(libraryID) + "/all?type=8&artist.title=" + url.QueryEscape(artist))
 		if err != nil {
 			if strict {
 				return nil, err
@@ -96,7 +96,7 @@ func (c *Client) searchByArtistFirst(libraryID, artist, title string, strict boo
 		artistTracks, ok := c.getCache(c.artistTracksCache, artistTracksKey)
 		if !ok {
 			mc, err := c.getWithHeaders(
-				"/library/metadata/"+artistKey+"/allLeaves?type=10&includeGuids=1",
+				"/library/metadata/"+url.PathEscape(artistKey)+"/allLeaves?type=10&includeGuids=1",
 				map[string]string{"X-Plex-Container-Start": "0", "X-Plex-Container-Size": strconv.Itoa(maxArtistCatalog)},
 			)
 			if err != nil {
@@ -133,7 +133,7 @@ func (c *Client) searchByArtistFirst(libraryID, artist, title string, strict boo
 // falls through to once the artist-first strategy (or the
 // artist/catalog lookups it depends on) comes up empty.
 func (c *Client) artistFirstFallback(libraryID, artist, title string, strict bool) ([]Track, error) {
-	path := "/library/sections/" + libraryID + "/all?type=10&includeGuids=1"
+	path := "/library/sections/" + url.PathEscape(libraryID) + "/all?type=10&includeGuids=1"
 	trackTitle := url.QueryEscape(title)
 	trackArtist := url.QueryEscape(artist)
 	mc, err := c.get(path + "&artist.title=" + trackArtist + "&track.title=" + trackTitle)
@@ -162,7 +162,7 @@ func (c *Client) artistFirstFallback(libraryID, artist, title string, strict boo
 		return nil, err
 	}
 
-	mc, err = c.getWithHeaders("/library/sections/"+libraryID+"/all?type=10&includeGuids=1&track.title="+url.QueryEscape(title), map[string]string{"X-Plex-Container-Size": "200"})
+	mc, err = c.getWithHeaders("/library/sections/"+url.PathEscape(libraryID)+"/all?type=10&includeGuids=1&track.title="+url.QueryEscape(title), map[string]string{"X-Plex-Container-Size": "200"})
 	if err != nil {
 		return nil, err
 	}
@@ -196,7 +196,7 @@ func (c *Client) artistFirstFallback(libraryID, artist, title string, strict boo
 }
 
 func (c *Client) searchByTitleOnly(libraryID, title string) ([]Track, error) {
-	mc, err := c.getWithHeaders("/library/sections/"+libraryID+"/all?type=10&includeGuids=1&track.title="+url.QueryEscape(title), map[string]string{"X-Plex-Container-Size": "200"})
+	mc, err := c.getWithHeaders("/library/sections/"+url.PathEscape(libraryID)+"/all?type=10&includeGuids=1&track.title="+url.QueryEscape(title), map[string]string{"X-Plex-Container-Size": "200"})
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +216,7 @@ func (c *Client) FindTrackByFile(libraryID, title, relPath string) (*Track, erro
 	for i := range tracks {
 		for _, m := range tracks[i].Media {
 			for _, p := range m.Part {
-				if strings.HasSuffix(p.File, suffix) {
+				if strings.HasSuffix(strings.ReplaceAll(p.File, "\\", "/"), suffix) {
 					return &tracks[i], nil
 				}
 			}

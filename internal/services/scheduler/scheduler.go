@@ -346,7 +346,18 @@ func executePlaylistRefresh(d Deps, s db.Schedule) error {
 	if err != nil {
 		return fail(err)
 	}
-	if playlist.Source == "plex" {
+	sources, srcErr := db.GetPlaylistSources(d.DB, playlist.ID)
+	if srcErr != nil {
+		return fail(fmt.Errorf("loading playlist sources: %w", srcErr))
+	}
+	needsPlexServerGuard := playlist.Source == "plex"
+	for _, src := range sources {
+		if src.Source == "plex" {
+			needsPlexServerGuard = true
+			break
+		}
+	}
+	if needsPlexServerGuard {
 		sourceServer, err := db.GetUserMusicServer(d.DB, user.ID)
 		if err != nil {
 			return fail(err)
@@ -361,10 +372,6 @@ func executePlaylistRefresh(d Deps, s db.Schedule) error {
 	defer cancel()
 
 	var result *importsvc.Result
-	sources, srcErr := db.GetPlaylistSources(d.DB, playlist.ID)
-	if srcErr != nil {
-		return fail(fmt.Errorf("loading playlist sources: %w", srcErr))
-	}
 	if playlist.Source == "merged" || len(sources) > 0 {
 		if len(sources) == 0 {
 			return fail(errors.New("merged playlist has no sources configured"))
@@ -750,7 +757,7 @@ func executeCollectionRefresh(d Deps, s db.Schedule) error {
 	added, removed, err := refreshCollectionLocked(d.DB, buildClient(d, user, server), coll, server)
 	if err != nil {
 		if executionID != 0 {
-			_ = db.CompleteScheduleExecution(d.DB, executionID, "failed", 0, 0, err.Error())
+			_ = db.CompleteScheduleExecution(d.DB, executionID, "failed", added, removed, err.Error())
 		}
 		return err
 	}
@@ -818,7 +825,7 @@ func refreshCollectionWithTargetsLocked(sqlDB *sql.DB, client *plex.Client, coll
 
 	added, removed, err = reconcileCollectionMembership(client, plexCollectionID, targetKeys, coll.SyncMode, server.ServerClientID)
 	if err != nil {
-		return 0, 0, err
+		return added, removed, err
 	}
 	if isNewlyCreated && added == 0 {
 		added = len(targetKeys)
@@ -844,12 +851,7 @@ func refreshCollectionWithTargetsLocked(sqlDB *sql.DB, client *plex.Client, coll
 		}
 	}
 
-	if plexCollectionID != coll.PlexCollectionID.String {
-		err = db.UpdateCollectionPlexID(sqlDB, coll.ID, plexCollectionID)
-	} else {
-		err = db.TouchCollection(sqlDB, coll.ID)
-	}
-	return added, removed, err
+	return added, removed, db.TouchCollection(sqlDB, coll.ID)
 }
 
 // itemTypeForLibraryType maps a Plex library section type to the numeric

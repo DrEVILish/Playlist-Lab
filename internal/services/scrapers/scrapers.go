@@ -8,6 +8,7 @@ package scrapers
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -26,7 +27,7 @@ func getJSON(rawURL string, out any) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("unexpected status %d from %s", resp.StatusCode, rawURL)
 	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	return json.NewDecoder(io.LimitReader(resp.Body, 10<<20)).Decode(out)
 }
 
 // PopularPlaylist is one playlist returned by DeezerPopularPlaylists/etc.
@@ -176,7 +177,7 @@ func SpotifyPopularPlaylists(country, token string) []PopularPlaylist {
 				Items []spotifyPlaylist `json:"items"`
 			} `json:"playlists"`
 		}
-		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 10<<20)).Decode(&out); err != nil {
 			return nil
 		}
 		return out.Playlists.Items

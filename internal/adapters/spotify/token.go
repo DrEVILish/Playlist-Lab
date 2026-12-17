@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -244,7 +245,7 @@ func requestToken(ctx context.Context, clientID, clientSecret string, form url.V
 			Error            string `json:"error"`
 			ErrorDescription string `json:"error_description"`
 		}
-		_ = json.NewDecoder(resp.Body).Decode(&errBody)
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&errBody)
 		msg := errBody.ErrorDescription
 		if msg == "" {
 			msg = fmt.Sprintf("token request failed: status %d", resp.StatusCode)
@@ -252,7 +253,7 @@ func requestToken(ctx context.Context, clientID, clientSecret string, form url.V
 		return nil, &TokenError{Status: resp.StatusCode, Code: errBody.Error, Message: msg}
 	}
 	var tokens tokenResponse
-	if err := json.NewDecoder(resp.Body).Decode(&tokens); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&tokens); err != nil {
 		return nil, err
 	}
 	return &tokens, nil

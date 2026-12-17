@@ -86,6 +86,7 @@ func Open(path string) (*sql.DB, error) {
 	// index's prefix from databases created by older versions.
 	for _, stmt := range []string{
 		"CREATE INDEX IF NOT EXISTS idx_collections_dynamic_set_id ON collections(dynamic_set_id)",
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_collections_dynamic_set_key ON collections(dynamic_set_id, LOWER(dynamic_key)) WHERE dynamic_set_id IS NOT NULL",
 		"CREATE INDEX IF NOT EXISTS idx_schedules_collection_id ON schedules(collection_id)",
 		"DROP TABLE IF EXISTS import_queue",
 		"DROP INDEX IF EXISTS idx_mix_templates_mix_type",

@@ -578,10 +578,16 @@ func parseDateFilter(raw string) (time.Time, bool) {
 func distinctSources(rows []playlistRow) []string {
 	seen := make(map[string]bool, len(rows))
 	var out []string
+	add := func(s string) {
+		if s != "" && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
 	for _, row := range rows {
-		if row.Source != "" && !seen[row.Source] {
-			seen[row.Source] = true
-			out = append(out, row.Source)
+		add(row.Source)
+		for _, s := range row.Sources {
+			add(s.Source)
 		}
 	}
 	sort.Strings(out)
@@ -1052,10 +1058,19 @@ func (h *PlaylistsHandler) mergeForm(w http.ResponseWriter, r *http.Request) {
 func (h *PlaylistsHandler) merge(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	_ = r.ParseForm()
-	sourceIDs := r.Form["id"]
+	rawIDs := r.Form["id"]
+	seenID := make(map[string]bool, len(rawIDs))
+	sourceIDs := make([]string, 0, len(rawIDs))
+	for _, id := range rawIDs {
+		id = strings.TrimSpace(id)
+		if id != "" && !seenID[id] {
+			seenID[id] = true
+			sourceIDs = append(sourceIDs, id)
+		}
+	}
 	targetName := strings.TrimSpace(r.FormValue("targetName"))
 	if len(sourceIDs) < 2 {
-		http.Error(w, "Select at least two playlists to merge.", http.StatusBadRequest)
+		http.Error(w, "Select at least two distinct playlists to merge.", http.StatusBadRequest)
 		return
 	}
 	if targetName == "" {
@@ -1075,6 +1090,12 @@ func (h *PlaylistsHandler) merge(w http.ResponseWriter, r *http.Request) {
 		var origTracked []db.Playlist
 		var origMissing []db.NewMissingTrack
 		seenMissing := make(map[string]bool)
+
+		allUserMissing, _ := db.GetUserMissingTracks(h.DB, user.ID)
+		missingByPlaylist := make(map[int64][]db.MissingTrack)
+		for _, m := range allUserMissing {
+			missingByPlaylist[m.PlaylistID] = append(missingByPlaylist[m.PlaylistID], m)
+		}
 
 		for _, id := range sourceIDs {
 			tracks, err := client.GetPlaylistTracks(id)
@@ -1098,19 +1119,14 @@ func (h *PlaylistsHandler) merge(w http.ResponseWriter, r *http.Request) {
 						Name:      tracked.Name,
 					})
 				}
-				if missing, err := db.GetUserMissingTracks(h.DB, user.ID); err == nil {
-					for _, m := range missing {
-						if m.PlaylistID != tracked.ID {
-							continue
-						}
-						key := strings.ToLower(m.Title) + "\x00" + strings.ToLower(m.Artist)
-						if !seenMissing[key] {
-							seenMissing[key] = true
-							origMissing = append(origMissing, db.NewMissingTrack{
-								Title: m.Title, Artist: m.Artist, Album: m.Album.String,
-								Position: len(origMissing), Source: m.Source,
-							})
-						}
+				for _, m := range missingByPlaylist[tracked.ID] {
+					key := strings.ToLower(m.Title) + "\x00" + strings.ToLower(m.Artist)
+					if !seenMissing[key] {
+						seenMissing[key] = true
+						origMissing = append(origMissing, db.NewMissingTrack{
+							Title: m.Title, Artist: m.Artist, Album: m.Album.String,
+							Position: len(origMissing), Source: m.Source,
+						})
 					}
 				}
 			}
@@ -1176,8 +1192,7 @@ func (h *PlaylistsHandler) merge(w http.ResponseWriter, r *http.Request) {
 		})
 		return nil
 	})
-	w.Header().Set("HX-Redirect", "/")
-	w.WriteHeader(http.StatusOK)
+	renderNotifications(w, h.Tmpl, h.Notifications, user.ID, http.StatusAccepted)
 }
 
 func rowMatchesSource(row playlistRow, want string) bool {
@@ -1192,12 +1207,13 @@ func rowMatchesSource(row playlistRow, want string) bool {
 	return false
 }
 
-// detectSourceFromURL maps a pasted playlist URL to its source id using
-// import.go's sourceHosts table, falling back to fallback if unknown.
-func detectSourceFromURL(rawURL, fallback string) string {
+// detectSourceFromURL maps a pasted http(s) playlist URL to its source id
+// using import.go's sourceHosts table. Returns "" if the URL is not http(s)
+// or its host is unrecognized.
+func detectSourceFromURL(rawURL string) string {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || u.Host == "" {
-		return fallback
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return ""
 	}
 	host := strings.ToLower(u.Hostname())
 	for _, sh := range sourceHosts {
@@ -1205,7 +1221,7 @@ func detectSourceFromURL(rawURL, fallback string) string {
 			return sh.source
 		}
 	}
-	return fallback
+	return ""
 }
 
 func (h *PlaylistsHandler) sourcesForm(w http.ResponseWriter, r *http.Request) {
@@ -1238,14 +1254,13 @@ func (h *PlaylistsHandler) addSource(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
 	sourceURL := strings.TrimSpace(r.FormValue("sourceUrl"))
 	sourceName := strings.TrimSpace(r.FormValue("name"))
-	pickedSource := strings.TrimSpace(r.FormValue("source"))
 	if sourceURL == "" {
 		http.Error(w, "Paste a source playlist URL.", http.StatusBadRequest)
 		return
 	}
-	detected := detectSourceFromURL(sourceURL, pickedSource)
+	detected := detectSourceFromURL(sourceURL)
 	if detected == "" {
-		http.Error(w, "Could not detect source from URL — pick a source from the dropdown.", http.StatusBadRequest)
+		http.Error(w, "Unsupported playlist URL.", http.StatusBadRequest)
 		return
 	}
 	_, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
@@ -1304,9 +1319,13 @@ func (h *PlaylistsHandler) deleteSource(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	remaining, _ := db.GetPlaylistSources(h.DB, pl.ID)
-	if len(remaining) == 1 && pl.Source == "merged" {
-		_ = db.UpdatePlaylistSource(h.DB, pl.ID, remaining[0].Source, remaining[0].SourceURL)
-		_ = db.DeletePlaylistSource(h.DB, pl.ID, remaining[0].ID)
+	if pl.Source == "merged" {
+		if len(remaining) == 1 {
+			_ = db.UpdatePlaylistSource(h.DB, pl.ID, remaining[0].Source, remaining[0].SourceURL)
+			_ = db.DeletePlaylistSource(h.DB, pl.ID, remaining[0].ID)
+		} else if len(remaining) == 0 {
+			_ = db.UpdatePlaylistSource(h.DB, pl.ID, "plex", "")
+		}
 	}
 	h.sourcesForm(w, r)
 }

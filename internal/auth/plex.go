@@ -177,14 +177,17 @@ func (c *PlexClient) GetUserInfo(authToken string) (*PlexUser, error) {
 	return &u, nil
 }
 
-type homeUsersResponse struct {
-	Users []struct {
-		ID int `json:"id"`
-	} `json:"users"`
+type rawHomeUser struct {
+	UUID     string `json:"uuid"`
+	ID       int    `json:"id"`
+	Title    string `json:"title"`
+	Username string `json:"username"`
+	Thumb    string `json:"thumb"`
 }
 
-// GetHomeUsers returns the admin's Plex Home (managed users).
-func (c *PlexClient) GetHomeUsers(adminToken string) ([]int, error) {
+// fetchHomeUsers calls GET /home/users and decodes either a bare array or
+// {"users": [...]}. Shared by GetHomeUsers and GetHomeUsersDetailed.
+func (c *PlexClient) fetchHomeUsers(adminToken string) ([]rawHomeUser, error) {
 	req, err := http.NewRequest(http.MethodGet, plexAPIBase+"/home/users", nil)
 	if err != nil {
 		return nil, err
@@ -202,38 +205,38 @@ func (c *PlexClient) GetHomeUsers(adminToken string) ([]int, error) {
 		return nil, fmt.Errorf("failed to get Plex Home membership: status %d", resp.StatusCode)
 	}
 
-	// plex.tv answers either a bare array or {"users": [...]}.
-	body, err := decodeUsersArrayOrWrapped(resp)
-	if err != nil {
-		return nil, err
-	}
-	return body, nil
+	return decodeHomeUsers(resp)
 }
 
-func decodeUsersArrayOrWrapped(resp *http.Response) ([]int, error) {
+func decodeHomeUsers(resp *http.Response) ([]rawHomeUser, error) {
 	var raw json.RawMessage
 	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
 		return nil, err
 	}
-	var arr []struct {
-		ID int `json:"id"`
-	}
+	var arr []rawHomeUser
 	if err := json.Unmarshal(raw, &arr); err == nil && arr != nil {
-		ids := make([]int, len(arr))
-		for i, u := range arr {
-			ids[i] = u.ID
-		}
-		return ids, nil
+		return arr, nil
 	}
-	var wrapped homeUsersResponse
+	var wrapped struct {
+		Users []rawHomeUser `json:"users"`
+	}
 	if err := json.Unmarshal(raw, &wrapped); err != nil {
 		return nil, err
 	}
 	if wrapped.Users == nil {
 		return nil, fmt.Errorf("Plex Home response is missing the user list")
 	}
-	ids := make([]int, len(wrapped.Users))
-	for i, u := range wrapped.Users {
+	return wrapped.Users, nil
+}
+
+// GetHomeUsers returns the admin's Plex Home (managed users).
+func (c *PlexClient) GetHomeUsers(adminToken string) ([]int, error) {
+	users, err := c.fetchHomeUsers(adminToken)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int, len(users))
+	for i, u := range users {
 		ids[i] = u.ID
 	}
 	return ids, nil
@@ -250,69 +253,25 @@ type HomeUser struct {
 }
 
 // GetHomeUsersDetailed is GetHomeUsers' fuller sibling: the admin/home-users
-// UI (unlike GetHomeUsers' callers, which only ever needed membership
-// checks by numeric id) needs a name and thumbnail to render a picker.
-// Kept separate rather than changing GetHomeUsers' return type, since that
-// one is already relied on elsewhere for a plain int comparison.
+// UI needs a name and thumbnail to render a picker.
 func (c *PlexClient) GetHomeUsersDetailed(adminToken string) ([]HomeUser, error) {
-	req, err := http.NewRequest(http.MethodGet, plexAPIBase+"/home/users", nil)
+	users, err := c.fetchHomeUsers(adminToken)
 	if err != nil {
 		return nil, err
 	}
-	c.headers(req, adminToken)
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get home users: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusUnauthorized {
-		return nil, fmt.Errorf("invalid or expired Plex token")
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("failed to get home users: status %d", resp.StatusCode)
-	}
-
-	var raw json.RawMessage
-	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
-		return nil, err
-	}
-	type rawUser struct {
-		UUID     string `json:"uuid"`
-		ID       int    `json:"id"`
-		Title    string `json:"title"`
-		Username string `json:"username"`
-		Thumb    string `json:"thumb"`
-	}
-	toHomeUsers := func(users []rawUser) []HomeUser {
-		out := make([]HomeUser, len(users))
-		for i, u := range users {
-			id := u.UUID
-			if id == "" {
-				id = strconv.Itoa(u.ID)
-			}
-			name := u.Username
-			if name == "" {
-				name = u.Title
-			}
-			out[i] = HomeUser{ID: id, Title: u.Title, Username: name, Thumb: u.Thumb}
+	out := make([]HomeUser, len(users))
+	for i, u := range users {
+		id := u.UUID
+		if id == "" {
+			id = strconv.Itoa(u.ID)
 		}
-		return out
+		name := u.Username
+		if name == "" {
+			name = u.Title
+		}
+		out[i] = HomeUser{ID: id, Title: u.Title, Username: name, Thumb: u.Thumb}
 	}
-
-	var arr []rawUser
-	if err := json.Unmarshal(raw, &arr); err == nil && arr != nil {
-		return toHomeUsers(arr), nil
-	}
-	var wrapped2 struct {
-		Users []rawUser `json:"users"`
-	}
-	if err := json.Unmarshal(raw, &wrapped2); err != nil {
-		return nil, err
-	}
-	if wrapped2.Users == nil {
-		return nil, fmt.Errorf("unexpected home users response shape")
-	}
-	return toHomeUsers(wrapped2.Users), nil
+	return out, nil
 }
 
 type PlexConnection struct {

@@ -5,8 +5,8 @@
       <h2 id="merge-modal-title">Merge playlists</h2>
       <button type="button" class="btn-close" aria-label="Close" onclick="this.closest('.modal-overlay').remove()"></button>
     </div>
-    <form hx-post="/playlists/merge" hx-swap="none" hx-disabled-elt="find button[type='submit']"
-      hx-on::after:request="if(event.detail.ctx && event.detail.ctx.response && event.detail.ctx.response.ok) this.closest('.modal-overlay').remove()">
+    <form hx-post="/playlists/merge" hx-target="#notifications" hx-swap="innerHTML" hx-disabled-elt="find button[type='submit']"
+      hx-on::after:request="if(event.detail.ctx && event.detail.ctx.response && event.detail.ctx.response.status < 400) closeTopModal()">
       <div class="modal-body stack">
         <p class="text-muted">Combine two or more playlists into one Plex playlist while keeping each playlist's independent source. On refresh, all sources are fetched and aggregated (if any source fails, the refresh stops without modifying Plex). The original separate playlists will be removed from Plex.</p>
 

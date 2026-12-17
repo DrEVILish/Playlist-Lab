@@ -191,3 +191,15 @@ func TestAuthorizeURL_IncludesOfflineAccessAndConsentPrompt(t *testing.T) {
 		t.Fatalf("expected the youtube.force-ssl scope, got %q", q.Get("scope"))
 	}
 }
+
+func TestTokenErrorPermanentExcludesTransient4xx(t *testing.T) {
+	if (&TokenError{StatusCode: http.StatusTooManyRequests}).Permanent() {
+		t.Fatal("429 Too Many Requests must not be treated as permanent")
+	}
+	if (&TokenError{StatusCode: http.StatusRequestTimeout}).Permanent() {
+		t.Fatal("408 Request Timeout must not be treated as permanent")
+	}
+	if !(&TokenError{StatusCode: http.StatusBadRequest}).Permanent() {
+		t.Fatal("400 Bad Request should be treated as permanent")
+	}
+}

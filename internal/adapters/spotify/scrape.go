@@ -29,6 +29,9 @@ func fetchTracksByScraping(ctx context.Context, playlistID string) (adapters.Pla
 	if embedInfo, embedTracks, embedErr := fetchTracksFromEmbed(ctx, playlistID); embedErr == nil && len(embedTracks) > 0 {
 		return embedInfo, embedTracks, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return adapters.PlaylistInfo{}, nil, err
+	}
 
 	return scrapeWithBrowser(ctx, playlistID)
 }

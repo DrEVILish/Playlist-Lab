@@ -211,7 +211,7 @@ func main() {
 	registry.RegisterSource(plex.NewSource(sqlDB, plexClient))
 	registry.RegisterSource(deezer.NewSource())
 	registry.RegisterSource(listenbrainz.NewSource())
-	registry.RegisterSource(youtubeplain.NewSource(sqlDB, cfg.SessionSecret))
+	registry.RegisterSource(youtubeplain.NewSource())
 	registry.RegisterSource(apple.NewSource())
 	registry.RegisterSource(tidal.NewSource())
 	registry.RegisterSource(amazon.NewSource())

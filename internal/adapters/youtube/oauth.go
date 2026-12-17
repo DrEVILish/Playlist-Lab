@@ -86,7 +86,11 @@ func (e *TokenError) Unwrap() error { return e.Err }
 
 // Permanent reports whether Google rejected the request outright (the
 // refresh token itself is bad) rather than merely being unavailable.
-func (e *TokenError) Permanent() bool { return e.StatusCode >= 400 && e.StatusCode < 500 }
+func (e *TokenError) Permanent() bool {
+	return e.StatusCode >= 400 && e.StatusCode < 500 &&
+		e.StatusCode != http.StatusTooManyRequests &&
+		e.StatusCode != http.StatusRequestTimeout
+}
 
 var oauthHTTPClient = &http.Client{Timeout: 15 * time.Second}
 

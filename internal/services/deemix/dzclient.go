@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -113,7 +114,7 @@ func publicAPIGet(endpoint string, out any) error {
 			return err
 		}
 		var raw bytes.Buffer
-		_, readErr := raw.ReadFrom(resp.Body)
+		_, readErr := raw.ReadFrom(io.LimitReader(resp.Body, 10<<20))
 		resp.Body.Close()
 		if readErr != nil {
 			if attempt+1 < maxAttempts {
@@ -375,7 +376,7 @@ func (c *dzClient) rawGWCall(method string, args map[string]any, token string) (
 			Error   json.RawMessage `json:"error"`
 			Results json.RawMessage `json:"results"`
 		}
-		decErr := json.NewDecoder(resp.Body).Decode(&data)
+		decErr := json.NewDecoder(io.LimitReader(resp.Body, 10<<20)).Decode(&data)
 		resp.Body.Close()
 		if decErr != nil {
 			return nil, fmt.Errorf("decoding gw response for %s: %w", method, decErr)
@@ -673,7 +674,7 @@ func (c *dzClient) getTrackURLOnce(trackToken, format string, allowRelogin bool)
 			resp.Body.Close()
 			return "", fmt.Errorf("deezer get_url: status %d", resp.StatusCode)
 		}
-		decErr := json.NewDecoder(resp.Body).Decode(&out)
+		decErr := json.NewDecoder(io.LimitReader(resp.Body, 10<<20)).Decode(&out)
 		resp.Body.Close()
 		if decErr != nil {
 			return "", fmt.Errorf("decoding get_url response: %w", decErr)

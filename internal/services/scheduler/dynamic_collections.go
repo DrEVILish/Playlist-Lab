@@ -141,6 +141,11 @@ func GenerateDynamicCollections(sqlDB *sql.DB, client *plex.Client, dyn *db.Dyna
 	if _, err := extractItemFacetValues(plex.Track{}, dyn.FacetType); err != nil {
 		return 0, 0, 0, []error{err}
 	}
+	lockKey := taskKey{db: sqlDB, kind: "dynamic_collection", id: dyn.ID}
+	if _, loaded := runningTasks.LoadOrStore(lockKey, struct{}{}); loaded {
+		return 0, 0, 0, []error{ErrScheduleRunning}
+	}
+	defer runningTasks.Delete(lockKey)
 	items, err := client.SearchLibraryItems(dyn.LibrarySectionID, itemTypeForLibraryType(dyn.LibraryType), plex.LibraryFilterOptions{})
 	if err != nil {
 		return 0, 0, 0, []error{err}

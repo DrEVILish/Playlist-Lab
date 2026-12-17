@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 
@@ -61,7 +62,7 @@ func getBearerJSON(ctx context.Context, rawURL, token string, out any) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("unexpected status %d from %s", resp.StatusCode, rawURL)
 	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	return json.NewDecoder(io.LimitReader(resp.Body, 10<<20)).Decode(out)
 }
 
 // SearchPlaylists searches Spotify's public catalog for playlists matching

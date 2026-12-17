@@ -112,13 +112,33 @@ func ReplacePlaylistSources(sqlDB *sql.DB, playlistID int64, sources []PlaylistS
 }
 
 func AddPlaylistSource(sqlDB *sql.DB, playlistID int64, source, sourceURL, name string) (*PlaylistSource, error) {
+	src := strings.TrimSpace(source)
+	u := strings.TrimSpace(sourceURL)
+	if src == "" || u == "" {
+		return nil, sql.ErrNoRows
+	}
+	var existing PlaylistSource
+	err := sqlDB.QueryRow(
+		`SELECT id, playlist_id, source, source_url, name, position, created_at
+		 FROM playlist_sources WHERE playlist_id = ? AND source = ? AND source_url = ? LIMIT 1`,
+		playlistID, src, u,
+	).Scan(&existing.ID, &existing.PlaylistID, &existing.Source, &existing.SourceURL, &existing.Name, &existing.Position, &existing.CreatedAt)
+	if err == nil {
+		return &existing, nil
+	}
+	if err != sql.ErrNoRows {
+		return nil, err
+	}
 	var maxPos int
-	_ = sqlDB.QueryRow("SELECT COALESCE(MAX(position), -1) FROM playlist_sources WHERE playlist_id = ?", playlistID).Scan(&maxPos)
+	if err := sqlDB.QueryRow("SELECT COALESCE(MAX(position), -1) FROM playlist_sources WHERE playlist_id = ?", playlistID).Scan(&maxPos); err != nil {
+		return nil, err
+	}
 	now := time.Now().Unix()
+	trimmedName := strings.TrimSpace(name)
 	res, err := sqlDB.Exec(
 		`INSERT INTO playlist_sources (playlist_id, source, source_url, name, position, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?)`,
-		playlistID, strings.TrimSpace(source), strings.TrimSpace(sourceURL), strings.TrimSpace(name), maxPos+1, now,
+		playlistID, src, u, trimmedName, maxPos+1, now,
 	)
 	if err != nil {
 		return nil, err
@@ -129,8 +149,8 @@ func AddPlaylistSource(sqlDB *sql.DB, playlistID int64, source, sourceURL, name 
 	}
 	return &PlaylistSource{
 		ID: id, PlaylistID: playlistID,
-		Source: strings.TrimSpace(source), SourceURL: strings.TrimSpace(sourceURL),
-		Name: strings.TrimSpace(name), Position: maxPos + 1, CreatedAt: now,
+		Source: src, SourceURL: u,
+		Name: trimmedName, Position: maxPos + 1, CreatedAt: now,
 	}, nil
 }
 

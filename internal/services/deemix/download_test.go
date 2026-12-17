@@ -41,7 +41,7 @@ func TestDownloadRejectsEmptyOrTruncatedTrack(t *testing.T) {
 }
 
 func TestInstallTrackLeavesExistingFileUnlessExplicitlyOverwriting(t *testing.T) {
-	for _, mode := range []string{"", OverwriteNo, OverwriteKeepBoth, OverwriteOnlyTags, OverwriteDontCheckExt, OverwriteYes} {
+	for _, mode := range []string{"", OverwriteNo, OverwriteYes} {
 		t.Run(mode, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "track.mp3")
 			if err := os.WriteFile(path, []byte("original"), 0o600); err != nil {
