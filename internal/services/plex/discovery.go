@@ -372,23 +372,30 @@ func (c *Client) GetTracksWithAdvancedFilters(libraryID string, opts AdvancedFil
 	}
 	switch {
 	case opts.LosslessOnly:
-		filters = append(filters,
-			"push=1", "audioCodec=flac",
-			"or=1", "audioCodec=alac",
-			"or=1", "audioCodec=ape",
-			"or=1", "audioCodec=wav",
-			"pop=1")
-	case len(opts.AudioCodec) == 1:
-		filters = append(filters, "audioCodec="+url.QueryEscape(opts.AudioCodec[0]))
-	case len(opts.AudioCodec) > 1:
-		filters = append(filters, "push=1", "audioCodec="+url.QueryEscape(opts.AudioCodec[0]))
-		for _, codec := range opts.AudioCodec[1:] {
-			filters = append(filters, "or=1", "audioCodec="+url.QueryEscape(codec))
-		}
-		filters = append(filters, "pop=1")
+		filters = appendOrFilter(filters, []string{"audioCodec"}, []string{"flac", "alac", "ape", "wav", "aiff", "pcm", "dsd", "wv"})
+	case len(opts.AudioCodec) > 0:
+		filters = appendOrFilter(filters, []string{"audioCodec"}, opts.AudioCodec)
 	}
 	if opts.MinSampleRate > 0 {
 		filters = append(filters, "sampleRate>="+strconv.Itoa(opts.MinSampleRate))
+	}
+	// Push positive tag/title filters server-side so Plex narrows large
+	// libraries before paging; filterAdvancedTracks still runs as a cheap
+	// client-side pass for excludes, styles, labels, and substring matching.
+	if len(opts.Genres) > 0 {
+		filters = appendOrFilter(filters, []string{"artist.genre", "album.genre"}, opts.Genres)
+	}
+	if len(opts.Moods) > 0 {
+		filters = appendOrFilter(filters, []string{"track.mood", "album.mood"}, opts.Moods)
+	}
+	if len(opts.Collections) > 0 {
+		filters = appendOrFilter(filters, []string{"album.collection"}, opts.Collections)
+	}
+	if len(opts.ArtistNames) > 0 {
+		filters = appendOrFilter(filters, []string{"artist.title"}, opts.ArtistNames)
+	}
+	if len(opts.AlbumTitles) > 0 {
+		filters = appendOrFilter(filters, []string{"album.title"}, opts.AlbumTitles)
 	}
 
 	path := "/library/sections/" + url.PathEscape(libraryID) + "/all?type=10"
@@ -447,6 +454,33 @@ func (c *Client) GetTracksWithAdvancedFilters(libraryID string, opts AdvancedFil
 	}
 
 	return tracks, nil
+}
+
+// appendOrFilter emits a Plex push=1 ... or=1 ... pop=1 disjunction across
+// every (field, value) pair (or a bare field=value when there is only one).
+func appendOrFilter(filters, fields, values []string) []string {
+	var clauses []string
+	for _, v := range values {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		esc := url.QueryEscape(v)
+		for _, f := range fields {
+			clauses = append(clauses, f+"="+esc)
+		}
+	}
+	if len(clauses) == 0 {
+		return filters
+	}
+	if len(clauses) == 1 {
+		return append(filters, clauses[0])
+	}
+	filters = append(filters, "push=1", clauses[0])
+	for _, c := range clauses[1:] {
+		filters = append(filters, "or=1", c)
+	}
+	return append(filters, "pop=1")
 }
 
 func hasClientAdvancedFilters(opts AdvancedFilterOptions) bool {

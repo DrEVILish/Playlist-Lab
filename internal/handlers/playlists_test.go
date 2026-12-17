@@ -95,46 +95,6 @@ func TestDeletePlaylist_NoServerSelected(t *testing.T) {
 	}
 }
 
-// TestBulkDelete_ContinuesPastIndividualFailures covers the
-// Promise.allSettled-equivalent tolerance: a single playlist Plex rejects
-// the delete for must not stop the rest, and only the successfully deleted
-// ones lose their tracking row.
-func TestBulkDelete_ContinuesPastIndividualFailures(t *testing.T) {
-	sqlDB := newTestDB(t)
-	user := newTestUser(t, sqlDB)
-
-	srv := newFakePlexServer(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/playlists/rk-bad" {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-	})
-	seedUserServer(t, sqlDB, user.ID, srv.URL)
-
-	if _, err := db.CreatePlaylistRowForServer(sqlDB, user.ID, "", "rk-good", "Good Playlist", "spotify", ""); err != nil {
-		t.Fatalf("CreatePlaylistRow: %v", err)
-	}
-	if _, err := db.CreatePlaylistRowForServer(sqlDB, user.ID, "", "rk-bad", "Bad Playlist", "spotify", ""); err != nil {
-		t.Fatalf("CreatePlaylistRow: %v", err)
-	}
-
-	h := newPlaylistsHandler(sqlDB)
-	router := testRouter(sqlDB, "POST", "/playlists/bulk-delete", h.bulkDelete)
-	rec := authedRequest(t, sqlDB, router, user, "POST", "/playlists/bulk-delete",
-		"id=rk-good&id=rk-bad", "application/x-www-form-urlencoded")
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200 even with a partial failure; body=%s", rec.Code, rec.Body.String())
-	}
-	if row, _ := db.GetPlaylistByPlexIDForServer(sqlDB, user.ID, "client-1", "rk-good"); row != nil {
-		t.Error("rk-good's tracking row should be gone (Plex delete succeeded)")
-	}
-	if row, _ := db.GetPlaylistByPlexIDForServer(sqlDB, user.ID, "client-1", "rk-bad"); row == nil {
-		t.Error("rk-bad's tracking row should remain (Plex delete failed)")
-	}
-}
-
 // TestMoveTrack_ProxiesAfterIDToPlex covers the reorder-by-drag action:
 // the after-id from the form body must reach Plex's move endpoint as the
 // query param it expects.

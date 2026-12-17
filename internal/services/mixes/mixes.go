@@ -830,8 +830,18 @@ func applyClientSideFilters(tracks []plex.Track, settings CustomMixSettings) []p
 		if len(settings.Collections) > 0 && !hasAny(t.Collection, collectionsWant) {
 			return false
 		}
-		if len(settings.Labels) > 0 && !labelsWant[strings.ToLower(t.ParentStudio)] {
-			return false
+		if len(settings.Labels) > 0 {
+			studio := strings.ToLower(t.ParentStudio)
+			matched := false
+			for lbl := range labelsWant {
+				if strings.Contains(studio, lbl) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				return false
+			}
 		}
 		if len(albumSubstrings) > 0 {
 			title := strings.ToLower(t.ParentTitle)
@@ -857,12 +867,8 @@ func applyClientSideFilters(tracks []plex.Track, settings CustomMixSettings) []p
 			if settings.MinSampleRate != 0 && m.AudioSampleRate < settings.MinSampleRate {
 				return false
 			}
-			if settings.LosslessOnly {
-				codec := strings.ToLower(m.AudioCodec)
-				lossless := codec == "flac" || codec == "alac" || codec == "ape" || codec == "wav"
-				if !lossless {
-					return false
-				}
+			if settings.LosslessOnly && !t.IsLossless() {
+				return false
 			}
 		} else if settings.MinBitrate != 0 || len(settings.AudioCodec) > 0 || settings.MinSampleRate != 0 || settings.LosslessOnly {
 			return false

@@ -28,6 +28,7 @@ type LibraryFilterOptions struct {
 	Unwatched      bool
 	Moods          []string // music only
 	Styles         []string // music only
+	Limit          int      // 0 = no cap
 }
 
 // SearchLibraryItems is GetTracksWithAdvancedFilters generalized across
@@ -52,15 +53,16 @@ func (c *Client) SearchLibraryItems(libraryID string, itemType int, opts Library
 		// GetStalePlayedTracks' neverPath (discovery.go).
 		filters = append(filters, "viewCount=0")
 	}
-	switch {
-	case len(opts.ContentRatings) == 1:
-		filters = append(filters, "contentRating="+url.QueryEscape(opts.ContentRatings[0]))
-	case len(opts.ContentRatings) > 1:
-		filters = append(filters, "push=1", "contentRating="+url.QueryEscape(opts.ContentRatings[0]))
-		for _, r := range opts.ContentRatings[1:] {
-			filters = append(filters, "or=1", "contentRating="+url.QueryEscape(r))
+	if len(opts.ContentRatings) > 0 {
+		filters = appendOrFilter(filters, []string{"contentRating"}, opts.ContentRatings)
+	}
+	if itemType == 10 {
+		if len(opts.Genres) > 0 {
+			filters = appendOrFilter(filters, []string{"artist.genre", "album.genre"}, opts.Genres)
 		}
-		filters = append(filters, "pop=1")
+		if len(opts.Moods) > 0 {
+			filters = appendOrFilter(filters, []string{"track.mood", "album.mood"}, opts.Moods)
+		}
 	}
 
 	path := "/library/sections/" + url.PathEscape(libraryID) + "/all?type=" + strconv.Itoa(itemType)
@@ -70,7 +72,12 @@ func (c *Client) SearchLibraryItems(libraryID string, itemType int, opts Library
 
 	var items []Track
 	if err := c.forEachTrackPage(path, func(page []Track) (bool, error) {
-		items = append(items, filterLibraryPage(page, opts)...)
+		for _, it := range filterLibraryPage(page, opts) {
+			items = append(items, it)
+			if opts.Limit > 0 && len(items) >= opts.Limit {
+				return false, nil
+			}
+		}
 		return true, nil
 	}); err != nil {
 		return nil, err

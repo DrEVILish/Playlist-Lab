@@ -51,7 +51,6 @@ func RegisterPlaylists(r chi.Router, mw *auth.Middleware, h *PlaylistsHandler) {
 		r.Put("/playlists/{plexId}/tracks/{trackId}/move", h.moveTrack)
 		r.Delete("/playlists/{plexId}/tracks/{trackId}", h.removeTrack)
 		r.Delete("/playlists/{plexId}", h.deletePlaylist)
-		r.Post("/playlists/bulk-delete", h.bulkDelete)
 		r.Put("/editor/columns", h.saveEditorColumns)
 		r.Post("/playlists/{plexId}/clone", h.clone)
 		r.Post("/playlists/{plexId}/shuffle", h.shuffle)
@@ -969,34 +968,6 @@ func deleteOnePlaylist(sqlDB *sql.DB, client *plex.Client, userID int64, serverC
 		_ = db.DeletePlaylistRow(sqlDB, tracked.ID)
 	}
 	return nil
-}
-
-// bulkDelete deletes every selected playlist from Plex, tolerating
-// individual failures (one bad id shouldn't block the rest).
-func (h *PlaylistsHandler) bulkDelete(w http.ResponseWriter, r *http.Request) {
-	user := auth.CurrentUser(r)
-	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
-	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
-		http.Error(w, "no server or library selected", http.StatusBadRequest)
-		return
-	}
-	_ = r.ParseForm()
-	ids := r.Form["id"]
-	failed := 0
-	for _, id := range ids {
-		if err := deleteOnePlaylist(h.DB, client, user.ID, userServer.ServerClientID, id); err != nil {
-			slog.Error("bulk delete: failed to delete playlist", "plexId", id, "error", err)
-			failed++
-		}
-	}
-	if failed > 0 {
-		slog.Warn("bulk delete finished with failures", "failed", failed, "total", len(ids))
-		h.Notifications.Add(user.ID, notifications.TypeAction, "Delete playlists", fmt.Sprintf("%d of %d failed", failed, len(ids)), notifications.StatusError, nil)
-	} else {
-		h.Notifications.Add(user.ID, notifications.TypeAction, "Delete playlists", fmt.Sprintf("Deleted %d", len(ids)), notifications.StatusSuccess, nil)
-	}
-	w.Header().Set("HX-Redirect", "/")
-	w.WriteHeader(http.StatusOK)
 }
 
 // mergeForm renders the modal for picking 2+ playlists to merge into one

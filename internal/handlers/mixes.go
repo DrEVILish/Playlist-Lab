@@ -147,8 +147,11 @@ func (h *MixesHandler) quickSettingsForm(w http.ResponseWriter, r *http.Request)
 		http.NotFound(w, r)
 		return
 	}
+	user := auth.CurrentUser(r)
+	mixJSON, _ := db.GetMixSettingsJSON(h.DB, user.ID)
 	h.Tmpl.RenderPartial(w, "partials/mix_quick_settings_form.html", map[string]any{
 		"MixType": mixType, "Title": meta[0], "Description": meta[1], "DefaultName": meta[2],
+		"Mix": mixDefaultsFromJSON(mixJSON),
 	})
 }
 
@@ -318,6 +321,9 @@ func (h *MixesHandler) run(userID int64, userServer *db.UserServer, mixType stri
 		h.Notifications.Update(userID, notificationID, notifications.Patch{Detail: &detail, Progress: &p})
 	}
 
+	mixJSON, _ := db.GetMixSettingsJSON(h.DB, userID)
+	defaults := mixDefaultsFromJSON(mixJSON)
+
 	var (
 		result      mixes.MixResult
 		defaultName string
@@ -326,23 +332,23 @@ func (h *MixesHandler) run(userID int64, userServer *db.UserServer, mixType stri
 	switch mixType {
 	case "weekly":
 		result, err = h.Mixes.GenerateWeeklyMix(serverURL, token, libraryID, mixes.WeeklyMixSettings{
-			TopArtists: getInt("topArtists", 10), TracksPerArtist: getInt("tracksPerArtist", 5),
+			TopArtists: getInt("topArtists", defaults.WeeklyMix.TopArtists), TracksPerArtist: getInt("tracksPerArtist", defaults.WeeklyMix.TracksPerArtist),
 		})
 		defaultName = "Your Weekly Mix"
 	case "daily":
 		result, err = h.Mixes.GenerateDailyMix(serverURL, token, libraryID, mixes.DailyMixSettings{
-			RecentTracks: getInt("recentTracks", 20), RelatedTracks: getInt("relatedTracks", 15),
-			RediscoveryTracks: getInt("rediscoveryTracks", 15), RediscoveryDays: getInt("rediscoveryDays", 90),
+			RecentTracks: getInt("recentTracks", defaults.DailyMix.RecentTracks), RelatedTracks: getInt("relatedTracks", defaults.DailyMix.RelatedTracks),
+			RediscoveryTracks: getInt("rediscoveryTracks", defaults.DailyMix.RediscoveryTracks), RediscoveryDays: getInt("rediscoveryDays", defaults.DailyMix.RediscoveryDays),
 		})
 		defaultName = "Daily Mix"
 	case "timecapsule":
 		result, err = h.Mixes.GenerateTimeCapsule(serverURL, token, libraryID, mixes.TimeCapsuleSettings{
-			TrackCount: getInt("trackCount", 50), DaysAgo: getInt("daysAgo", 365), MaxPerArtist: getInt("maxPerArtist", 3),
+			TrackCount: getInt("trackCount", defaults.TimeCapsule.TrackCount), DaysAgo: getInt("daysAgo", defaults.TimeCapsule.DaysAgo), MaxPerArtist: getInt("maxPerArtist", defaults.TimeCapsule.MaxPerArtist),
 		})
 		defaultName = "Time Capsule"
 	case "newmusic":
 		result, err = h.Mixes.GenerateNewMusicMix(serverURL, token, libraryID, mixes.NewMusicSettings{
-			AlbumCount: getInt("albumCount", 10), TracksPerAlbum: getInt("tracksPerAlbum", 3),
+			AlbumCount: getInt("albumCount", defaults.NewMusic.AlbumCount), TracksPerAlbum: getInt("tracksPerAlbum", defaults.NewMusic.TracksPerAlbum),
 		})
 		defaultName = "New Music Mix"
 	case "custom":
@@ -500,11 +506,14 @@ func (h *MixesHandler) runAll(userID int64, userServer *db.UserServer, notificat
 	token := plex.ResolveToken(user.PlexToken, userServer.AccessToken.String)
 	libraryID := userServer.LibraryID.String
 
+	mixJSON, _ := db.GetMixSettingsJSON(h.DB, userID)
+	defaults := mixDefaultsFromJSON(mixJSON)
+
 	results, err := h.Mixes.GenerateAllMixes(serverURL, token, libraryID, mixes.AllMixSettings{
-		Weekly:      mixes.WeeklyMixSettings{TopArtists: 10, TracksPerArtist: 5},
-		Daily:       mixes.DailyMixSettings{RecentTracks: 20, RelatedTracks: 15, RediscoveryTracks: 15, RediscoveryDays: 90},
-		TimeCapsule: mixes.TimeCapsuleSettings{TrackCount: 50, DaysAgo: 365, MaxPerArtist: 3},
-		NewMusic:    mixes.NewMusicSettings{AlbumCount: 10, TracksPerAlbum: 3},
+		Weekly:      mixes.WeeklyMixSettings{TopArtists: defaults.WeeklyMix.TopArtists, TracksPerArtist: defaults.WeeklyMix.TracksPerArtist},
+		Daily:       mixes.DailyMixSettings{RecentTracks: defaults.DailyMix.RecentTracks, RelatedTracks: defaults.DailyMix.RelatedTracks, RediscoveryTracks: defaults.DailyMix.RediscoveryTracks, RediscoveryDays: defaults.DailyMix.RediscoveryDays},
+		TimeCapsule: mixes.TimeCapsuleSettings{TrackCount: defaults.TimeCapsule.TrackCount, DaysAgo: defaults.TimeCapsule.DaysAgo, MaxPerArtist: defaults.TimeCapsule.MaxPerArtist},
+		NewMusic:    mixes.NewMusicSettings{AlbumCount: defaults.NewMusic.AlbumCount, TracksPerAlbum: defaults.NewMusic.TracksPerAlbum},
 	})
 	if err != nil {
 		return err

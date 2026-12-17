@@ -60,11 +60,9 @@ func RegisterSettings(r chi.Router, mw *auth.Middleware, h *SettingsHandler) {
 	})
 }
 
-// mixDefaults is the per-user mix defaults, stored as
-// user_settings.mix_settings JSON (db.SaveMixSettingsJSON/
-// GetMixSettingsJSON) - nothing reads it back into actual mix generation
-// yet; mixes.go's generate form still takes its own per-request overrides
-// with hard-coded fallbacks.
+// mixDefaults is the per-user mix defaults stored as user_settings.mix_settings
+// JSON (db.SaveMixSettingsJSON/GetMixSettingsJSON) and applied by mixes.go's
+// quickSettingsForm, run, and runAll handlers.
 type mixDefaults struct {
 	WeeklyMix   struct{ TopArtists, TracksPerArtist int }                                     `json:"weeklyMix"`
 	DailyMix    struct{ RecentTracks, RelatedTracks, RediscoveryTracks, RediscoveryDays int } `json:"dailyMix"`

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/drevilish/playlist-lab/internal/auth"
+	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/services/notifications"
 )
 
 // TestMixesPage_DoesNotFetchGenresOrMoods pins the fix for the Generate
@@ -41,5 +43,24 @@ func TestMixesPage_DoesNotFetchGenresOrMoods(t *testing.T) {
 	}
 	if elapsed > 2*time.Second {
 		t.Errorf("page() took %v, want well under the 5s genre/mood fetch deadline - it shouldn't be fetching them at all", elapsed)
+	}
+}
+
+func TestQuickSettingsForm_UsesSavedMixDefaults(t *testing.T) {
+	sqlDB := newTestDB(t)
+	user := newTestUser(t, sqlDB)
+	if err := db.SaveMixSettingsJSON(sqlDB, user.ID, `{"weeklyMix":{"TopArtists":17,"TracksPerArtist":8}}`); err != nil {
+		t.Fatalf("SaveMixSettingsJSON: %v", err)
+	}
+	h := &MixesHandler{
+		DB:            sqlDB,
+		PlexAuth:      &auth.PlexClient{ClientID: "cid"},
+		Tmpl:          nopTemplates(),
+		Notifications: notifications.NewStore(),
+	}
+	router := testRouter(sqlDB, http.MethodGet, "/mixes/quick-settings/{mixType}", h.quickSettingsForm)
+	rec := authedRequest(t, sqlDB, router, user, http.MethodGet, "/mixes/quick-settings/weekly", "", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `value="17"`) || !strings.Contains(rec.Body.String(), `value="8"`) {
+		t.Fatalf("quickSettingsForm status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }

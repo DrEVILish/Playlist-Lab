@@ -183,6 +183,16 @@
       background: var(--accent);
       color: var(--on-accent);
     }
+    /* Prevent top-layer context menus anchored near the right edge of the
+       viewport (e.g. table row "⋯" buttons) from squishing into the narrow
+       right-hand strip instead of triggering CSS anchor flip-inline. */
+    .context-menu[popover] {
+      min-width: min(13.5rem, calc(100vw - 1.5rem));
+      width: max-content;
+    }
+    .context-menu[popover] .context-menu-item {
+      white-space: nowrap;
+    }
     /* Desktop-only typography scale: mobile & touch/Duo stay at 100% (16px),
        while desktop monitors (viewed farther away) get a comfortable bump
        without overriding explicit Settings > Appearance data-text-size steps. */

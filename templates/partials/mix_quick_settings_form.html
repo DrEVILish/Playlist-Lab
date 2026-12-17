@@ -24,16 +24,16 @@
         <div class="field">
           <label class="label" for="top-artists">Top Artists</label>
           <div class="row is-items-center">
-            <input id="top-artists" type="range" class="slider" name="topArtists" min="5" max="20" value="10">
-            <output class="readout readout-sm" for="top-artists">10</output>
+            <input id="top-artists" type="range" class="slider" name="topArtists" min="5" max="20" value="{{.Mix.WeeklyMix.TopArtists}}">
+            <output class="readout readout-sm" for="top-artists">{{.Mix.WeeklyMix.TopArtists}}</output>
           </div>
           <p class="field-hint">Number of your most-played artists to include</p>
         </div>
         <div class="field">
           <label class="label" for="tracks-per-artist">Tracks Per Artist</label>
           <div class="row is-items-center">
-            <input id="tracks-per-artist" type="range" class="slider" name="tracksPerArtist" min="1" max="10" value="3">
-            <output class="readout readout-sm" for="tracks-per-artist">3</output>
+            <input id="tracks-per-artist" type="range" class="slider" name="tracksPerArtist" min="1" max="10" value="{{.Mix.WeeklyMix.TracksPerArtist}}">
+            <output class="readout readout-sm" for="tracks-per-artist">{{.Mix.WeeklyMix.TracksPerArtist}}</output>
           </div>
           <p class="field-hint">Number of tracks to include from each artist</p>
         </div>
@@ -43,32 +43,32 @@
         <div class="field">
           <label class="label" for="recent-tracks">Recent Tracks</label>
           <div class="row is-items-center">
-            <input id="recent-tracks" type="range" class="slider" name="recentTracks" min="5" max="30" value="20">
-            <output class="readout readout-sm" for="recent-tracks">20</output>
+            <input id="recent-tracks" type="range" class="slider" name="recentTracks" min="5" max="30" value="{{.Mix.DailyMix.RecentTracks}}">
+            <output class="readout readout-sm" for="recent-tracks">{{.Mix.DailyMix.RecentTracks}}</output>
           </div>
           <p class="field-hint">Tracks you've played recently</p>
         </div>
         <div class="field">
           <label class="label" for="related-tracks">Related Tracks</label>
           <div class="row is-items-center">
-            <input id="related-tracks" type="range" class="slider" name="relatedTracks" min="5" max="30" value="15">
-            <output class="readout readout-sm" for="related-tracks">15</output>
+            <input id="related-tracks" type="range" class="slider" name="relatedTracks" min="5" max="30" value="{{.Mix.DailyMix.RelatedTracks}}">
+            <output class="readout readout-sm" for="related-tracks">{{.Mix.DailyMix.RelatedTracks}}</output>
           </div>
           <p class="field-hint">Tracks similar to your recent plays</p>
         </div>
         <div class="field">
           <label class="label" for="rediscovery-tracks">Rediscovery Tracks</label>
           <div class="row is-items-center">
-            <input id="rediscovery-tracks" type="range" class="slider" name="rediscoveryTracks" min="0" max="20" value="15">
-            <output class="readout readout-sm" for="rediscovery-tracks">15</output>
+            <input id="rediscovery-tracks" type="range" class="slider" name="rediscoveryTracks" min="0" max="20" value="{{.Mix.DailyMix.RediscoveryTracks}}">
+            <output class="readout readout-sm" for="rediscovery-tracks">{{.Mix.DailyMix.RediscoveryTracks}}</output>
           </div>
           <p class="field-hint">Tracks you haven't played in a while</p>
         </div>
         <div class="field">
           <label class="label" for="rediscovery-days">Rediscovery Period (days)</label>
           <div class="row is-items-center">
-            <input id="rediscovery-days" type="range" class="slider" name="rediscoveryDays" min="30" max="365" step="30" value="90">
-            <output class="readout readout-sm" for="rediscovery-days">90</output>
+            <input id="rediscovery-days" type="range" class="slider" name="rediscoveryDays" min="30" max="365" step="30" value="{{.Mix.DailyMix.RediscoveryDays}}">
+            <output class="readout readout-sm" for="rediscovery-days">{{.Mix.DailyMix.RediscoveryDays}}</output>
           </div>
           <p class="field-hint">How long since last played for rediscovery tracks</p>
         </div>
@@ -78,23 +78,23 @@
         <div class="field">
           <label class="label" for="track-count">Track Count</label>
           <div class="row is-items-center">
-            <input id="track-count" type="range" class="slider" name="trackCount" min="25" max="100" step="5" value="50">
-            <output class="readout readout-sm" for="track-count">50</output>
+            <input id="track-count" type="range" class="slider" name="trackCount" min="25" max="100" step="5" value="{{.Mix.TimeCapsule.TrackCount}}">
+            <output class="readout readout-sm" for="track-count">{{.Mix.TimeCapsule.TrackCount}}</output>
           </div>
         </div>
         <div class="field">
           <label class="label" for="days-ago">Days Ago</label>
           <div class="row is-items-center">
-            <input id="days-ago" type="range" class="slider" name="daysAgo" min="180" max="730" step="30" value="365">
-            <output class="readout readout-sm" for="days-ago">365</output>
+            <input id="days-ago" type="range" class="slider" name="daysAgo" min="180" max="730" step="30" value="{{.Mix.TimeCapsule.DaysAgo}}">
+            <output class="readout readout-sm" for="days-ago">{{.Mix.TimeCapsule.DaysAgo}}</output>
           </div>
           <p class="field-hint">Find tracks not played in the last N days</p>
         </div>
         <div class="field">
           <label class="label" for="max-per-artist">Max Per Artist</label>
           <div class="row is-items-center">
-            <input id="max-per-artist" type="range" class="slider" name="maxPerArtist" min="1" max="10" value="3">
-            <output class="readout readout-sm" for="max-per-artist">3</output>
+            <input id="max-per-artist" type="range" class="slider" name="maxPerArtist" min="1" max="10" value="{{.Mix.TimeCapsule.MaxPerArtist}}">
+            <output class="readout readout-sm" for="max-per-artist">{{.Mix.TimeCapsule.MaxPerArtist}}</output>
           </div>
           <p class="field-hint">Maximum tracks from the same artist</p>
         </div>
@@ -104,16 +104,16 @@
         <div class="field">
           <label class="label" for="album-count">Album Count</label>
           <div class="row is-items-center">
-            <input id="album-count" type="range" class="slider" name="albumCount" min="5" max="20" value="10">
-            <output class="readout readout-sm" for="album-count">10</output>
+            <input id="album-count" type="range" class="slider" name="albumCount" min="5" max="20" value="{{.Mix.NewMusic.AlbumCount}}">
+            <output class="readout readout-sm" for="album-count">{{.Mix.NewMusic.AlbumCount}}</output>
           </div>
           <p class="field-hint">Number of recently added albums to include</p>
         </div>
         <div class="field">
           <label class="label" for="tracks-per-album">Tracks Per Album</label>
           <div class="row is-items-center">
-            <input id="tracks-per-album" type="range" class="slider" name="tracksPerAlbum" min="1" max="10" value="3">
-            <output class="readout readout-sm" for="tracks-per-album">3</output>
+            <input id="tracks-per-album" type="range" class="slider" name="tracksPerAlbum" min="1" max="10" value="{{.Mix.NewMusic.TracksPerAlbum}}">
+            <output class="readout readout-sm" for="tracks-per-album">{{.Mix.NewMusic.TracksPerAlbum}}</output>
           </div>
           <p class="field-hint">Number of tracks to include from each album</p>
         </div>
