@@ -172,7 +172,11 @@ func TestParseSmartPlaylistContentRoundTrip(t *testing.T) {
 }
 
 func TestRankFuzzySuggestionsDiacriticsPunctuationAndTypos(t *testing.T) {
-	pool := []string{"Björk", "Sigur Rós", "Radiohead", "AC/DC", "Motörhead", "Pink Floyd", "P!nk"}
+	pool := []string{
+		"Björk", "Sigur Rós", "Radiohead", "AC/DC", "Motörhead", "Pink Floyd", "P!nk",
+		"LP", "L7", "Lauv", "Lorde", "Lizzo", "LANY", "Lana Del Rey", "Linkin Park",
+		"L'Orchestra Cinématique", "L’Impératrice",
+	}
 
 	cases := []struct {
 		query string
@@ -185,12 +189,22 @@ func TestRankFuzzySuggestionsDiacriticsPunctuationAndTypos(t *testing.T) {
 		{"motorhed", "Motörhead"},
 		{"floyd", "Pink Floyd"},
 		{"pnk", "P!nk"},
+		{"L'", "L’Impératrice"}, // both L' artists beat LP/L7/Lorde; shorter L' artist wins tie
+		{"L'orch", "L'Orchestra Cinématique"},
+		{"orchestra cinema", "L'Orchestra Cinématique"},
+		{"orchesta cinema", "L'Orchestra Cinématique"},
+		{"l cinema", "L'Orchestra Cinématique"},
 	}
 	for _, tc := range cases {
 		got := rankFuzzySuggestions(pool, tc.query, 5)
 		if len(got) == 0 || got[0] != tc.want {
 			t.Errorf("rankFuzzySuggestions(%q) = %v, want top match %q", tc.query, got, tc.want)
 		}
+	}
+	// Both L' artists (ASCII and curly apostrophe) must rank above plain L* artists.
+	lApostrophe := rankFuzzySuggestions(pool, "L'", 5)
+	if len(lApostrophe) < 2 || lApostrophe[0] != "L’Impératrice" || lApostrophe[1] != "L'Orchestra Cinématique" {
+		t.Errorf("rankFuzzySuggestions(\"L'\") = %v, want both L' artists at top", lApostrophe)
 	}
 	pinkMatches := rankFuzzySuggestions(pool, "pink", 5)
 	if len(pinkMatches) < 2 || pinkMatches[0] != "Pink Floyd" || pinkMatches[1] != "P!nk" {

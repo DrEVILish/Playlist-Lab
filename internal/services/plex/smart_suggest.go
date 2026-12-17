@@ -1,8 +1,10 @@
 package plex
 
 import (
+	"log/slog"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -60,7 +62,16 @@ func (c *Client) SuggestSmartValues(libraryID, field, query string, limit int) (
 	if err != nil {
 		return nil, err
 	}
-	return rankFuzzySuggestions(pool, query, limit), nil
+	results := rankFuzzySuggestions(pool, query, limit)
+	// Fallback: if the cached library list returned no matches for an artist or
+	// album query (e.g. brand-new addition within cache TTL or huge library),
+	// query Plex directly using the longest query word and re-rank.
+	if len(results) == 0 && (field == "artist.title" || field == "album.title") {
+		if extra, ferr := c.searchSectionTitlesFallback(libraryID, field, query); ferr == nil && len(extra) > 0 {
+			results = rankFuzzySuggestions(extra, query, limit)
+		}
+	}
+	return results, nil
 }
 
 func (c *Client) cachedFacetValues(libraryID, kind string) ([]string, error) {
@@ -81,10 +92,83 @@ func (c *Client) cachedSectionTitles(libraryID, itemType string) ([]string, erro
 	if vals, ok := getSuggestCache(key); ok {
 		return vals, nil
 	}
-	path := "/library/sections/" + url.PathEscape(libraryID) + "/all?type=" + itemType
+	const (
+		pageSize = 2500
+		maxItems = 50000
+	)
+	basePath := "/library/sections/" + url.PathEscape(libraryID) + "/all?type=" + itemType
+	seen := make(map[string]bool)
+	var vals []string
+	totalSize := -1
+
+	for start := 0; start < maxItems; start += pageSize {
+		mc, err := c.getWithHeaders(basePath, map[string]string{
+			"X-Plex-Container-Start": strconv.Itoa(start),
+			"X-Plex-Container-Size":  strconv.Itoa(pageSize),
+		})
+		if err != nil {
+			if start == 0 {
+				return nil, err
+			}
+			break
+		}
+		if mc.MediaContainer.TotalSize > 0 {
+			totalSize = mc.MediaContainer.TotalSize
+		}
+		tracks, err := DecodeTracks(mc.MediaContainer.Metadata)
+		if err != nil {
+			if start == 0 {
+				return nil, err
+			}
+			break
+		}
+		for _, t := range tracks {
+			title := strings.TrimSpace(t.Title)
+			if title != "" && !seen[title] {
+				seen[title] = true
+				vals = append(vals, title)
+			}
+		}
+		if len(tracks) < pageSize {
+			break
+		}
+		if totalSize > 0 && start+len(tracks) >= totalSize {
+			break
+		}
+	}
+	sort.Strings(vals)
+	slog.Debug("smart suggest section cache loaded", "libraryId", libraryID, "itemType", itemType, "count", len(vals), "totalSize", totalSize)
+	if len(vals) > 0 {
+		setSuggestCache(key, vals)
+	}
+	return vals, nil
+}
+
+func (c *Client) searchSectionTitlesFallback(libraryID, field, query string) ([]string, error) {
+	qSpaced, _ := normalizeFuzzy(query)
+	words := strings.Fields(qSpaced)
+	if len(words) == 0 {
+		return nil, nil
+	}
+	// Pick the longest token (at least 2 chars) so Plex's substring filter has
+	// the best chance of returning the target even with punctuation/accents.
+	token := words[0]
+	for _, w := range words[1:] {
+		if len(w) > len(token) {
+			token = w
+		}
+	}
+	if len(token) < 2 {
+		return nil, nil
+	}
+	itemType := "8"
+	if field == "album.title" {
+		itemType = "9"
+	}
+	path := "/library/sections/" + url.PathEscape(libraryID) + "/all?type=" + itemType + "&" + field + "=" + url.QueryEscape(token)
 	mc, err := c.getWithHeaders(path, map[string]string{
 		"X-Plex-Container-Start": "0",
-		"X-Plex-Container-Size":  "5000",
+		"X-Plex-Container-Size":  "60",
 	})
 	if err != nil {
 		return nil, err
@@ -102,8 +186,6 @@ func (c *Client) cachedSectionTitles(libraryID, itemType string) ([]string, erro
 			vals = append(vals, title)
 		}
 	}
-	sort.Strings(vals)
-	setSuggestCache(key, vals)
 	return vals, nil
 }
 
@@ -175,12 +257,48 @@ func normalizeFuzzy(s string) (spaced, compact string) {
 	return strings.TrimSpace(sbSpaced.String()), sbCompact.String()
 }
 
+// foldKeepingPunct lowercases, strips Unicode combining diacritics, and
+// normalizes typographic quotes/apostrophes/dashes (’ -> ', – -> -) while
+// keeping punctuation intact so queries like "L'" or "AC/" prefer exact
+// punctuation matches ("L'Orchestra Cinématique") over plain "LP" / "Lorde".
+func foldKeepingPunct(s string) string {
+	decomposed := norm.NFD.String(strings.ToLower(strings.TrimSpace(s)))
+	var sb strings.Builder
+	for _, r := range decomposed {
+		if unicode.Is(unicode.Mn, r) {
+			continue
+		}
+		switch r {
+		case '’', '‘', '`', '´', 'ʼ':
+			sb.WriteByte('\'')
+		case '“', '”':
+			sb.WriteByte('"')
+		case '–', '—':
+			sb.WriteByte('-')
+		default:
+			sb.WriteRune(r)
+		}
+	}
+	return sb.String()
+}
+
+func hasPunctuation(s string) bool {
+	for _, r := range s {
+		if !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsSpace(r) {
+			return true
+		}
+	}
+	return false
+}
+
 func rankFuzzySuggestions(pool []string, query string, limit int) []string {
 	if len(pool) == 0 {
 		return nil
 	}
+	qPunct := foldKeepingPunct(query)
+	qHasPunct := hasPunctuation(qPunct)
 	qSpaced, qCompact := normalizeFuzzy(query)
-	if qCompact == "" {
+	if qCompact == "" && !qHasPunct {
 		if len(pool) > limit {
 			return pool[:limit]
 		}
@@ -193,7 +311,7 @@ func rankFuzzySuggestions(pool []string, query string, limit int) []string {
 	}
 	var matches []scored
 	for _, cand := range pool {
-		s := fuzzyScore(cand, qSpaced, qCompact)
+		s := fuzzyScore(cand, qPunct, qHasPunct, qSpaced, qCompact)
 		if s > 0 {
 			matches = append(matches, scored{val: cand, score: s})
 		}
@@ -217,9 +335,24 @@ func rankFuzzySuggestions(pool []string, query string, limit int) []string {
 	return out
 }
 
-func fuzzyScore(candidate, qSpaced, qCompact string) int {
+func fuzzyScore(candidate, qPunct string, qHasPunct bool, qSpaced, qCompact string) int {
 	cSpaced, cCompact := normalizeFuzzy(candidate)
 	if cCompact == "" {
+		return 0
+	}
+	if qHasPunct {
+		cPunct := foldKeepingPunct(candidate)
+		if cPunct == qPunct {
+			return 1050
+		}
+		if strings.HasPrefix(cPunct, qPunct) {
+			return 950
+		}
+		if strings.Contains(cPunct, qPunct) {
+			return 780
+		}
+	}
+	if qCompact == "" {
 		return 0
 	}
 	if cCompact == qCompact || cSpaced == qSpaced {
@@ -228,14 +361,23 @@ func fuzzyScore(candidate, qSpaced, qCompact string) int {
 	if strings.HasPrefix(cSpaced, qSpaced) || strings.HasPrefix(cCompact, qCompact) {
 		return 850
 	}
+	cWords := strings.Fields(cSpaced)
 	// Word-boundary prefix match (e.g. "floyd" -> "Pink Floyd")
-	for _, w := range strings.Fields(cSpaced) {
+	for _, w := range cWords {
 		if strings.HasPrefix(w, qCompact) {
 			return 750
 		}
 	}
 	if strings.Contains(cSpaced, qSpaced) || strings.Contains(cCompact, qCompact) {
 		return 650
+	}
+	// Multi-word token matching (e.g. "orchestra cinema", "l cinema",
+	// "orchesta cinematiq" -> "L'Orchestra Cinématique"): every query word must
+	// match a candidate word by prefix/contains or small edit distance.
+	if qWords := strings.Fields(qSpaced); len(qWords) >= 2 {
+		if score := multiWordScore(qWords, cWords); score > 0 {
+			return score
+		}
 	}
 	// Ordered subsequence match (e.g. "rdhd" -> "Radiohead")
 	if len(qCompact) >= 3 && isSubsequence(qCompact, cCompact) {
@@ -260,7 +402,7 @@ func fuzzyScore(candidate, qSpaced, qCompact string) int {
 			bestDist = d
 		}
 	}
-	for _, w := range strings.Fields(cSpaced) {
+	for _, w := range cWords {
 		if d := editDistance(qCompact, w, maxDist); d < bestDist {
 			bestDist = d
 		}
@@ -269,6 +411,48 @@ func fuzzyScore(candidate, qSpaced, qCompact string) int {
 		return 400 - bestDist*60
 	}
 	return 0
+}
+
+func multiWordScore(qWords, cWords []string) int {
+	totalDist := 0
+	for _, qw := range qWords {
+		best := -1
+		wMax := 0
+		if len(qw) >= 4 {
+			wMax = 1
+		}
+		if len(qw) >= 7 {
+			wMax = 2
+		}
+		for _, cw := range cWords {
+			if cw == qw || strings.HasPrefix(cw, qw) || (len(qw) >= 3 && strings.Contains(cw, qw)) {
+				best = 0
+				break
+			}
+			if wMax > 0 {
+				if d := editDistance(qw, cw, wMax); d <= wMax && (best == -1 || d < best) {
+					best = d
+				}
+				if len(cw) > len(qw) {
+					if d := editDistance(qw, cw[:len(qw)], wMax); d <= wMax && (best == -1 || d < best) {
+						best = d
+					}
+				}
+			}
+		}
+		if best < 0 {
+			return 0
+		}
+		totalDist += best
+	}
+	if totalDist == 0 {
+		return 740
+	}
+	score := 580 - totalDist*40
+	if score < 220 {
+		score = 220
+	}
+	return score
 }
 
 func isSubsequence(needle, haystack string) bool {
