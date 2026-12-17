@@ -389,7 +389,11 @@
 {{/* playlistRowActions: the per-playlist actions, rendered as items of the
      row's "⋯" context menu. Takes a playlistRow as its context. */}}
 {{define "playlistRowActions"}}
+{{if .Smart}}
+<a class="context-menu-item" role="menuitem" href="/playlists/{{.PlexID}}/smart">Edit smart rules&hellip;</a>
+{{else}}
 <a class="context-menu-item" role="menuitem" href="/playlists/{{.PlexID}}">Edit tracks</a>
+{{end}}
 {{if .DBID}}
 <button type="button" class="context-menu-item" role="menuitem" hx-get="/playlists/{{.PlexID}}/sources" hx-target="#modal-root" hx-swap="innerHTML">Manage sources&hellip;{{if .Sources}} ({{len .Sources}}){{end}}</button>
 <button type="button" class="context-menu-item" role="menuitem" hx-get="/playlists/{{.PlexID}}/schedule" hx-target="#modal-root" hx-swap="innerHTML">{{if .ScheduleID}}Manage schedule&hellip;{{else}}Create schedule&hellip;{{end}}</button>

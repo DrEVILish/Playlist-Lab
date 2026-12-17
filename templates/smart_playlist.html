@@ -1,37 +1,23 @@
 {{define "content"}}
 <div class="stack">
-  <h1 class="visually-hidden">Smart Playlist Builder</h1>
+  <h1 class="visually-hidden">{{if .EditPlexID}}Edit Smart Playlist{{else}}Smart Playlist Builder{{end}}</h1>
 
   <div class="toolbar is-plain">
     <a class="btn btn-ghost btn-sm" href="/">&larr; Playlists</a>
-    <span class="text-muted">Custom Smart Playlist (live in Plex &amp; Plexamp)</span>
+    <span class="text-muted">{{if .EditPlexID}}Editing Smart Playlist (live in Plex &amp; Plexamp){{else}}Custom Smart Playlist (live in Plex &amp; Plexamp){{end}}</span>
   </div>
 
   {{if not .HasServer}}
   <div class="alert alert-warning">Pick a Plex server and music library first: <a href="/setup">set up your server</a>.</div>
   {{else}}
 
-  <datalist id="facet-genre">{{range .Genres}}<option value="{{.}}">{{end}}</datalist>
-  <datalist id="facet-mood">{{range .Moods}}<option value="{{.}}">{{end}}</datalist>
-  <datalist id="facet-country">{{range .Countries}}<option value="{{.}}">{{end}}</datalist>
-  <datalist id="facet-collection">{{range .Collections}}<option value="{{.}}">{{end}}</datalist>
-  <datalist id="facet-codec">
-    <option value="flac">
-    <option value="alac">
-    <option value="mp3">
-    <option value="aac">
-    <option value="opus">
-    <option value="ogg">
-    <option value="wav">
-  </datalist>
-
-  <form id="smart-builder-form" class="stack" hx-post="/playlists/smart" hx-swap="none" hx-disabled-elt="#smart-save-btn">
+  <form id="smart-builder-form" class="stack" hx-post="{{if .EditPlexID}}/playlists/{{.EditPlexID}}/smart{{else}}/playlists/smart{{end}}" hx-swap="none" hx-disabled-elt="#smart-save-btn">
     <input type="hidden" id="smart-spec-json" name="specJSON" value="">
 
     <!-- Top Plex-style custom filter + save bar -->
     <section class="panel stack">
       <div class="row is-wrap is-items-center is-gap-s">
-        <input id="smart-title" type="text" name="title" class="input input-sm flex-grow" placeholder="Smart playlist name (e.g. Unplayed 4-Star Rock)…" required>
+        <input id="smart-title" type="text" name="title" value="{{.InitialTitle}}" class="input input-sm flex-grow" placeholder="Smart playlist name (e.g. Unplayed 4-Star Rock)…" required>
         <div class="cluster cluster-sm">
           <label class="label" for="smart-sort" style="margin: 0;">Sort</label>
           <select id="smart-sort" class="select input-sm is-auto" onchange="smartBuilder.onChange()">
@@ -50,7 +36,7 @@
           </select>
           <label class="label" for="smart-limit" style="margin: 0;">Limit</label>
           <input id="smart-limit" type="number" min="1" max="10000" class="input input-sm" style="width: 5.5rem;" placeholder="All" oninput="smartBuilder.onChange()">
-          <button type="submit" id="smart-save-btn" class="btn btn-primary btn-sm" onclick="smartBuilder.syncHidden()">Save as Smart Playlist</button>
+          <button type="submit" id="smart-save-btn" class="btn btn-primary btn-sm" onclick="smartBuilder.syncHidden()">{{if .EditPlexID}}Save changes{{else}}Save as Smart Playlist{{end}}</button>
         </div>
       </div>
 
@@ -59,7 +45,7 @@
       <div id="smart-root-container" class="stack stack-sm"></div>
 
       <div class="row is-wrap is-items-center is-justify-between is-gap-s">
-        <span class="field-hint">Tip: nest rule groups to combine AND / OR conditions (e.g. <em>Genre is Rock OR Indie</em> AND <em>Rating at least 4★</em>).</span>
+        <span class="field-hint">Type in any field for fuzzy suggestions from your Plex library (handles accents &amp; typos). Nest rule groups for AND / OR logic.</span>
         <div class="cluster cluster-sm">
           <button type="button" class="btn btn-ghost btn-sm" onclick="smartBuilder.reset()">Reset</button>
           <button type="button" id="smart-preview-btn" class="btn btn-secondary btn-sm"
@@ -75,6 +61,10 @@
     <p class="field-hint">Add a rule value above to preview matching tracks from your Plex library.</p>
   </section>
 
+  {{if .InitialSpecJSON}}
+  <script id="smart-initial-spec" type="application/json">{{.InitialSpecJSON}}</script>
+  {{end}}
+
   {{end}}
 </div>
 
@@ -86,17 +76,17 @@
     { group: 'Track', value: 'track.skipCount', label: 'Track Skips', kind: 'int', placeholder: 'e.g. 0' },
     { group: 'Track', value: 'track.lastViewedAt', label: 'Track Last Played', kind: 'date' },
     { group: 'Track', value: 'track.addedAt', label: 'Track Date Added', kind: 'date' },
-    { group: 'Track', value: 'track.title', label: 'Track Title', kind: 'string', placeholder: 'e.g. Live' },
-    { group: 'Track', value: 'track.mood', label: 'Track Mood', kind: 'tag', list: 'facet-mood', placeholder: 'e.g. Chill' },
-    { group: 'Track', value: 'track.audioCodec', label: 'Audio Codec', kind: 'tag', list: 'facet-codec', placeholder: 'e.g. flac' },
-    { group: 'Artist & Album', value: 'artist.genre', label: 'Artist Genre', kind: 'tag', list: 'facet-genre', placeholder: 'e.g. Rock' },
-    { group: 'Artist & Album', value: 'album.genre', label: 'Album Genre', kind: 'tag', list: 'facet-genre', placeholder: 'e.g. Electronic' },
-    { group: 'Artist & Album', value: 'artist.title', label: 'Artist', kind: 'string', placeholder: 'e.g. Radiohead' },
-    { group: 'Artist & Album', value: 'album.title', label: 'Album', kind: 'string', placeholder: 'e.g. OK Computer' },
+    { group: 'Track', value: 'track.title', label: 'Track Title', kind: 'string', suggest: true, placeholder: 'Start typing a track title…' },
+    { group: 'Track', value: 'track.mood', label: 'Track Mood', kind: 'tag', suggest: true, placeholder: 'Start typing a mood…' },
+    { group: 'Track', value: 'track.audioCodec', label: 'Audio Codec', kind: 'tag', suggest: true, placeholder: 'e.g. flac, mp3' },
+    { group: 'Artist & Album', value: 'artist.genre', label: 'Artist Genre', kind: 'tag', suggest: true, placeholder: 'Start typing a genre…' },
+    { group: 'Artist & Album', value: 'album.genre', label: 'Album Genre', kind: 'tag', suggest: true, placeholder: 'Start typing a genre…' },
+    { group: 'Artist & Album', value: 'artist.title', label: 'Artist', kind: 'string', suggest: true, placeholder: 'Start typing an artist…' },
+    { group: 'Artist & Album', value: 'album.title', label: 'Album', kind: 'string', suggest: true, placeholder: 'Start typing an album…' },
     { group: 'Artist & Album', value: 'album.year', label: 'Album Year', kind: 'int', placeholder: 'e.g. 2020' },
-    { group: 'Artist & Album', value: 'album.mood', label: 'Album Mood', kind: 'tag', list: 'facet-mood', placeholder: 'e.g. Energetic' },
-    { group: 'Artist & Album', value: 'album.collection', label: 'Album Collection', kind: 'tag', list: 'facet-collection', placeholder: 'e.g. Favorites' },
-    { group: 'Artist & Album', value: 'artist.country', label: 'Artist Country', kind: 'tag', list: 'facet-country', placeholder: 'e.g. United Kingdom' }
+    { group: 'Artist & Album', value: 'album.mood', label: 'Album Mood', kind: 'tag', suggest: true, placeholder: 'Start typing a mood…' },
+    { group: 'Artist & Album', value: 'album.collection', label: 'Album Collection', kind: 'tag', suggest: true, placeholder: 'Start typing a collection…' },
+    { group: 'Artist & Album', value: 'artist.country', label: 'Artist Country', kind: 'tag', suggest: true, placeholder: 'Start typing a country…' }
   ];
   var FIELD_MAP = {};
   FIELDS.forEach(function (f) { FIELD_MAP[f.value] = f; });
@@ -116,8 +106,38 @@
     return { matchMode: 'all', rules: [defaultRule()], groups: [] };
   }
 
+  function hydrateGroup(g) {
+    if (!g) return defaultState();
+    var rules = (g.rules || []).map(function (r) {
+      var meta = FIELD_MAP[r.field] || FIELD_MAP['artist.genre'];
+      var out = { field: r.field, op: r.op || OPS[meta.kind][0][0], value: r.value || '', dateNum: '30', dateUnit: 'd' };
+      if (meta.kind === 'date' && r.value) {
+        var m = String(r.value).match(/^-?(\d+)([hdwmy])$/i);
+        if (m) { out.dateNum = m[1]; out.dateUnit = m[2].toLowerCase(); }
+      }
+      return out;
+    });
+    var groups = (g.groups || []).map(hydrateGroup);
+    if (rules.length === 0 && groups.length === 0) rules.push(defaultRule());
+    return { matchMode: g.matchMode === 'any' ? 'any' : 'all', rules: rules, groups: groups };
+  }
+
   var state = defaultState();
   var previewTimer = null;
+
+  // Hydrate existing smart playlist spec when editing (/playlists/{id}/smart).
+  (function loadInitial() {
+    var el = document.getElementById('smart-initial-spec');
+    if (!el) return;
+    try {
+      var parsed = JSON.parse(el.textContent || '{}');
+      var sortEl = document.getElementById('smart-sort');
+      var limitEl = document.getElementById('smart-limit');
+      if (sortEl && parsed.sort) sortEl.value = parsed.sort;
+      if (limitEl && parsed.limit > 0) limitEl.value = String(parsed.limit);
+      if (parsed.root) state = hydrateGroup(parsed.root);
+    } catch (e) {}
+  })();
 
   function toSpecGroup(g) {
     return {
@@ -215,6 +235,117 @@
     return sel;
   }
 
+  function buildSuggestInput(rule, meta) {
+    var wrap = document.createElement('div');
+    wrap.className = 'smart-suggest-wrap';
+
+    var inp = document.createElement('input');
+    inp.type = 'text';
+    inp.className = 'input input-sm';
+    inp.autocomplete = 'off';
+    inp.value = rule.value || '';
+    inp.placeholder = meta.placeholder || 'Value';
+    inp.setAttribute('role', 'combobox');
+    inp.setAttribute('aria-autocomplete', 'list');
+    inp.setAttribute('aria-expanded', 'false');
+
+    var menu = document.createElement('div');
+    menu.className = 'smart-suggest-list';
+    menu.setAttribute('role', 'listbox');
+    menu.hidden = true;
+
+    var timer = null;
+    var activeIdx = -1;
+    var items = [];
+    var reqSeq = 0;
+
+    function closeMenu() {
+      menu.hidden = true;
+      activeIdx = -1;
+      inp.setAttribute('aria-expanded', 'false');
+    }
+
+    function applyChoice(val) {
+      rule.value = val;
+      inp.value = val;
+      closeMenu();
+      schedulePreview();
+    }
+
+    function paintMenu(list) {
+      items = list || [];
+      activeIdx = -1;
+      menu.innerHTML = '';
+      if (!items.length) { closeMenu(); return; }
+      items.forEach(function (val, idx) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'smart-suggest-item';
+        b.setAttribute('role', 'option');
+        b.textContent = val;
+        b.addEventListener('mousedown', function (e) {
+          e.preventDefault();
+          applyChoice(val);
+        });
+        menu.appendChild(b);
+      });
+      menu.hidden = false;
+      inp.setAttribute('aria-expanded', 'true');
+    }
+
+    function highlight(idx) {
+      var btns = menu.querySelectorAll('.smart-suggest-item');
+      btns.forEach(function (b, i) { b.classList.toggle('is-active', i === idx); });
+      if (btns[idx]) btns[idx].scrollIntoView({ block: 'nearest' });
+    }
+
+    function fetchSuggestions() {
+      var q = inp.value.trim();
+      // For track titles wait until 2 chars; for artists/albums/tags suggest right away.
+      if (rule.field === 'track.title' && q.length < 2) { closeMenu(); return; }
+      var seq = ++reqSeq;
+      fetch('/playlists/smart/suggest?field=' + encodeURIComponent(rule.field) + '&q=' + encodeURIComponent(q))
+        .then(function (r) { return r.ok ? r.json() : []; })
+        .then(function (data) {
+          if (seq !== reqSeq || document.activeElement !== inp) return;
+          paintMenu(data);
+        })
+        .catch(function () {});
+    }
+
+    inp.addEventListener('input', function () {
+      rule.value = inp.value;
+      clearTimeout(timer);
+      timer = setTimeout(fetchSuggestions, 180);
+      schedulePreview();
+    });
+    inp.addEventListener('focus', function () {
+      if (meta.kind === 'tag' || inp.value.trim().length > 0) fetchSuggestions();
+    });
+    inp.addEventListener('blur', function () { setTimeout(closeMenu, 120); });
+    inp.addEventListener('keydown', function (e) {
+      if (menu.hidden || !items.length) return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        activeIdx = (activeIdx + 1) % items.length;
+        highlight(activeIdx);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        activeIdx = (activeIdx - 1 + items.length) % items.length;
+        highlight(activeIdx);
+      } else if (e.key === 'Enter' && activeIdx >= 0) {
+        e.preventDefault();
+        applyChoice(items[activeIdx]);
+      } else if (e.key === 'Escape') {
+        closeMenu();
+      }
+    });
+
+    wrap.appendChild(inp);
+    wrap.appendChild(menu);
+    return wrap;
+  }
+
   function buildValueControl(rule, meta) {
     if (meta.kind === 'rating') {
       var sel = document.createElement('select');
@@ -258,12 +389,14 @@
       wrap.appendChild(unit);
       return wrap;
     }
+    if (meta.suggest) {
+      return buildSuggestInput(rule, meta);
+    }
     var inp = document.createElement('input');
     inp.type = meta.kind === 'int' ? 'number' : 'text';
     inp.className = 'input input-sm flex-1';
     inp.value = rule.value || '';
     inp.placeholder = meta.placeholder || 'Value';
-    if (meta.list) inp.setAttribute('list', meta.list);
     inp.addEventListener('input', function () { rule.value = inp.value; schedulePreview(); });
     return inp;
   }
@@ -272,7 +405,6 @@
     var box = document.createElement('div');
     box.className = depth === 0 ? 'smart-group smart-group-root stack stack-sm' : 'smart-group smart-group-nested stack stack-sm';
 
-    // Group header: Match [all/any] of the following:
     var header = document.createElement('div');
     header.className = 'row is-wrap is-items-center is-gap-s';
     var lbl1 = document.createElement('span');
@@ -311,7 +443,6 @@
     }
     box.appendChild(header);
 
-    // Rules
     group.rules.forEach(function (rule, idx) {
       var meta = FIELD_MAP[rule.field] || FIELD_MAP['artist.genre'];
       var row = document.createElement('div');
@@ -336,12 +467,10 @@
       box.appendChild(row);
     });
 
-    // Nested child groups
     group.groups.forEach(function (sub) {
       box.appendChild(renderGroup(sub, group, depth + 1));
     });
 
-    // Group action bar: + Add Rule | + Add Rule Group (matching Plex Web / Plexamp)
     var actions = document.createElement('div');
     actions.className = 'cluster cluster-sm';
     var addRule = document.createElement('button');
@@ -389,6 +518,7 @@
   };
 
   render();
+  if (hasAnyValue(state)) schedulePreview();
 })();
 </script>
 {{end}}

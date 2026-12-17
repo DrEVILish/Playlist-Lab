@@ -130,3 +130,70 @@ func TestBuildSmartPlaylistPathNestedRuleGroups(t *testing.T) {
 		t.Fatalf("nested path =\n  %s\nwant:\n  %s", got, want)
 	}
 }
+
+func TestParseSmartPlaylistContentRoundTrip(t *testing.T) {
+	original := SmartPlaylistSpec{
+		Sort:  "random",
+		Limit: 75,
+		Root: &SmartRuleGroup{
+			MatchMode: "all",
+			Rules: []SmartRule{
+				{Field: "track.userRating", Op: "gte", Value: "4"},
+				{Field: "track.lastViewedAt", Op: "not_in_last", Value: "30d"},
+			},
+			Groups: []SmartRuleGroup{
+				{
+					MatchMode: "any",
+					Rules: []SmartRule{
+						{Field: "artist.genre", Op: "is", Value: "Rock"},
+						{Field: "artist.genre", Op: "is", Value: "Indie"},
+					},
+				},
+			},
+		},
+	}
+	path, err := BuildSmartPlaylistPath("4", original)
+	if err != nil {
+		t.Fatalf("BuildSmartPlaylistPath: %v", err)
+	}
+	parsed, err := ParseSmartPlaylistContent(path)
+	if err != nil {
+		t.Fatalf("ParseSmartPlaylistContent: %v", err)
+	}
+	if parsed.Sort != "random" || parsed.Limit != 75 {
+		t.Fatalf("sort=%q limit=%d, want random / 75", parsed.Sort, parsed.Limit)
+	}
+	if len(parsed.Root.Rules) != 2 || parsed.Root.Rules[0].Value != "4" || parsed.Root.Rules[1].Value != "30d" {
+		t.Fatalf("root rules = %+v", parsed.Root.Rules)
+	}
+	if len(parsed.Root.Groups) != 1 || parsed.Root.Groups[0].MatchMode != "any" || len(parsed.Root.Groups[0].Rules) != 2 {
+		t.Fatalf("root groups = %+v", parsed.Root.Groups)
+	}
+}
+
+func TestRankFuzzySuggestionsDiacriticsPunctuationAndTypos(t *testing.T) {
+	pool := []string{"Björk", "Sigur Rós", "Radiohead", "AC/DC", "Motörhead", "Pink Floyd", "P!nk"}
+
+	cases := []struct {
+		query string
+		want  string
+	}{
+		{"bjork", "Björk"},
+		{"sigur ros", "Sigur Rós"},
+		{"acdc", "AC/DC"},
+		{"radohead", "Radiohead"},
+		{"motorhed", "Motörhead"},
+		{"floyd", "Pink Floyd"},
+		{"pnk", "P!nk"},
+	}
+	for _, tc := range cases {
+		got := rankFuzzySuggestions(pool, tc.query, 5)
+		if len(got) == 0 || got[0] != tc.want {
+			t.Errorf("rankFuzzySuggestions(%q) = %v, want top match %q", tc.query, got, tc.want)
+		}
+	}
+	pinkMatches := rankFuzzySuggestions(pool, "pink", 5)
+	if len(pinkMatches) < 2 || pinkMatches[0] != "Pink Floyd" || pinkMatches[1] != "P!nk" {
+		t.Errorf("rankFuzzySuggestions(\"pink\") = %v, want [Pink Floyd P!nk]", pinkMatches)
+	}
+}

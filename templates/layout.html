@@ -150,6 +150,39 @@
       border-radius: var(--radius);
       background: var(--surface-2, rgba(128, 128, 128, 0.06));
     }
+    /* Live fuzzy type-ahead dropdown for smart playlist rule inputs */
+    .smart-suggest-wrap { position: relative; flex: 1 1 10rem; min-inline-size: 8rem; }
+    .smart-suggest-wrap > .input { width: 100%; }
+    .smart-suggest-list {
+      position: absolute;
+      inset-inline: 0;
+      top: calc(100% + 2px);
+      z-index: var(--z-dropdown, 40);
+      max-height: 14rem;
+      overflow-y: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+      padding: 0.2rem;
+    }
+    .smart-suggest-item {
+      display: block;
+      width: 100%;
+      text-align: start;
+      padding: 0.35rem 0.6rem;
+      border: 0;
+      border-radius: calc(var(--radius) * 0.6);
+      background: transparent;
+      color: var(--text);
+      font: inherit;
+      font-size: 0.88em;
+      cursor: pointer;
+    }
+    .smart-suggest-item:hover, .smart-suggest-item.is-active {
+      background: var(--accent);
+      color: var(--on-accent);
+    }
     /* Desktop-only typography scale: mobile & touch/Duo stay at 100% (16px),
        while desktop monitors (viewed farther away) get a comfortable bump
        without overriding explicit Settings > Appearance data-text-size steps. */

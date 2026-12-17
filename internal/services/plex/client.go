@@ -61,6 +61,7 @@ type Playlist struct {
 	Title        string `json:"title"`
 	PlaylistType string `json:"playlistType"`
 	Smart        bool   `json:"smart"`
+	Content      string `json:"content"`
 	Composite    string `json:"composite"`
 	LeafCount    int    `json:"leafCount"`
 	Duration     int64  `json:"duration"`
@@ -509,6 +510,18 @@ func (c *Client) GetPlaylists() ([]Playlist, error) {
 		return nil, err
 	}
 	return decodePlaylists(mc.MediaContainer.Metadata)
+}
+
+func (c *Client) GetPlaylist(playlistID string) (*Playlist, error) {
+	mc, err := c.get("/playlists/" + url.PathEscape(playlistID))
+	if err != nil {
+		return nil, err
+	}
+	playlists, err := decodePlaylists(mc.MediaContainer.Metadata)
+	if err != nil || len(playlists) == 0 {
+		return nil, fmt.Errorf("playlist not found")
+	}
+	return &playlists[0], nil
 }
 
 func (c *Client) CreatePlaylist(name, libraryURI string, trackURIs []string) (*Playlist, error) {

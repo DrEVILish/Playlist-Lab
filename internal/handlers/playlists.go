@@ -66,8 +66,11 @@ func RegisterPlaylists(r chi.Router, mw *auth.Middleware, h *PlaylistsHandler) {
 		r.Post("/playlists/merge", h.merge)
 		r.Get("/playlists/smart", h.smartPlaylistPage)
 		r.Get("/playlists/smart/form", h.smartPlaylistForm)
+		r.Get("/playlists/smart/suggest", h.suggestSmartValues)
 		r.Post("/playlists/smart/preview", h.previewSmartPlaylist)
 		r.Post("/playlists/smart", h.createSmartPlaylist)
+		r.Get("/playlists/{plexId}/smart", h.editSmartPlaylistPage)
+		r.Post("/playlists/{plexId}/smart", h.updateSmartPlaylist)
 		r.Get("/playlists/{plexId}/sources", h.sourcesForm)
 		r.Post("/playlists/{plexId}/sources", h.addSource)
 		r.Delete("/playlists/{plexId}/sources/{sourceId}", h.deleteSource)
@@ -1467,6 +1470,97 @@ func (h *PlaylistsHandler) createSmartPlaylist(w http.ResponseWriter, r *http.Re
 	}
 	w.Header().Set("HX-Redirect", "/")
 	w.WriteHeader(http.StatusOK)
+}
+
+func (h *PlaylistsHandler) editSmartPlaylistPage(w http.ResponseWriter, r *http.Request) {
+	user := auth.CurrentUser(r)
+	plexID := chi.URLParam(r, "plexId")
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
+	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
+		http.Error(w, "no server/library selected", http.StatusBadRequest)
+		return
+	}
+	pl, err := client.GetPlaylist(plexID)
+	if err != nil || pl == nil {
+		http.Error(w, "smart playlist not found", http.StatusNotFound)
+		return
+	}
+	spec, _ := plex.ParseSmartPlaylistContent(pl.Content)
+	spec.Title = cleanPlaylistName(pl.Title)
+	specBytes, _ := json.Marshal(spec)
+
+	libID := userServer.LibraryID.String
+	genres, _ := client.GetLibraryFacet(libID, "genre")
+	moods, _ := client.GetLibraryFacet(libID, "mood")
+	countries, _ := client.GetLibraryFacet(libID, "country")
+	collections, _ := client.GetLibraryFacet(libID, "collection")
+
+	h.Tmpl.RenderPage(w, r, "smart_playlist", map[string]any{
+		"PageTitle":       "Edit Smart Playlist",
+		"HasServer":       true,
+		"EditPlexID":      pl.RatingKey,
+		"InitialTitle":    spec.Title,
+		"InitialSpecJSON": string(specBytes),
+		"Genres":          genres,
+		"Moods":           moods,
+		"Countries":       countries,
+		"Collections":     collections,
+	})
+}
+
+func (h *PlaylistsHandler) updateSmartPlaylist(w http.ResponseWriter, r *http.Request) {
+	user := auth.CurrentUser(r)
+	plexID := chi.URLParam(r, "plexId")
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
+	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
+		http.Error(w, "no server/library selected", http.StatusBadRequest)
+		return
+	}
+	spec := parseSmartPlaylistForm(r)
+	if spec.Title == "" {
+		http.Error(w, "Give the smart playlist a name.", http.StatusBadRequest)
+		return
+	}
+	if _, err := plex.BuildSmartPlaylistPath(userServer.LibraryID.String, spec); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	machineID, err := client.GetMachineIdentifier()
+	if err != nil {
+		slog.Error("smart playlist update: failed to get machine identifier", "error", err)
+		http.Error(w, "couldn't reach your Plex server", http.StatusBadGateway)
+		return
+	}
+	updated, err := client.UpdateSmartPlaylist(plexID, userServer.LibraryID.String, machineID, spec)
+	if err != nil {
+		slog.Error("smart playlist update: failed in Plex", "plexId", plexID, "error", err)
+		http.Error(w, "failed to update smart playlist: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	if h.Notifications != nil {
+		h.Notifications.Add(user.ID, notifications.TypeAction, "Smart playlist updated",
+			fmt.Sprintf("%q rules updated in Plex and Plexamp", updated.Title), notifications.StatusSuccess, nil)
+	}
+	w.Header().Set("HX-Redirect", "/")
+	w.WriteHeader(http.StatusOK)
+}
+
+func (h *PlaylistsHandler) suggestSmartValues(w http.ResponseWriter, r *http.Request) {
+	user := auth.CurrentUser(r)
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
+	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("[]"))
+		return
+	}
+	field := strings.TrimSpace(r.URL.Query().Get("field"))
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	vals, err := client.SuggestSmartValues(userServer.LibraryID.String, field, q, 12)
+	if err != nil || vals == nil {
+		vals = []string{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(vals)
 }
 
 func strPtr(s string) *string { return &s }

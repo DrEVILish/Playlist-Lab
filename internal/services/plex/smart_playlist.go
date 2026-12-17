@@ -320,3 +320,202 @@ func (c *Client) CreateSmartPlaylist(libraryID, machineID string, spec SmartPlay
 	}
 	return &playlists[0], nil
 }
+
+// UpdateSmartPlaylist updates an existing native Plex smart playlist's filter
+// rules and title. It tries Plex's in-place PUT /playlists/{id}/items?uri=...
+// first (preserving the playlist's ratingKey), and falls back to safely
+// creating the replacement before deleting the old playlist if the server
+// rejects in-place smart-URI updates.
+func (c *Client) UpdateSmartPlaylist(playlistID, libraryID, machineID string, spec SmartPlaylistSpec) (*Playlist, error) {
+	title := strings.TrimSpace(spec.Title)
+	if title == "" {
+		return nil, fmt.Errorf("playlist title is required")
+	}
+	path, err := BuildSmartPlaylistPath(libraryID, spec)
+	if err != nil {
+		return nil, err
+	}
+	smartURI := fmt.Sprintf("server://%s/com.plexapp.plugins.library%s", machineID, path)
+	putPath := "/playlists/" + url.PathEscape(playlistID) + "/items?uri=" + url.QueryEscape(smartURI)
+	if _, _, err := c.mutate(http.MethodPut, putPath); err == nil {
+		_ = c.RenamePlaylist(playlistID, title)
+		if updated, gerr := c.GetPlaylist(playlistID); gerr == nil && updated != nil {
+			return updated, nil
+		}
+		return &Playlist{RatingKey: playlistID, Title: title, Smart: true}, nil
+	}
+	// Fallback: create replacement first, then delete the old smart playlist.
+	created, err := c.CreateSmartPlaylist(libraryID, machineID, spec)
+	if err != nil {
+		return nil, err
+	}
+	if created.RatingKey != playlistID {
+		_ = c.DeletePlaylist(playlistID)
+	}
+	return created, nil
+}
+
+// ParseSmartPlaylistContent parses a Plex smart playlist's content URI
+// (e.g. "/library/sections/4/all?type=10&push=1&artist.genre=Rock&or=1&artist.genre=Indie&pop=1&sort=random&limit=50")
+// back into a SmartPlaylistSpec with nested SmartRuleGroups so existing smart
+// playlists (from Playlist Lab, Plex Web, or Plexamp) can be edited in place.
+func ParseSmartPlaylistContent(content string) (SmartPlaylistSpec, error) {
+	spec := SmartPlaylistSpec{
+		Sort: "random",
+		Root: &SmartRuleGroup{MatchMode: "all"},
+	}
+	idx := strings.Index(content, "?")
+	if idx < 0 {
+		return spec, nil
+	}
+	rawQuery := content[idx+1:]
+	if rawQuery == "" {
+		return spec, nil
+	}
+
+	stack := []*SmartRuleGroup{spec.Root}
+	cur := func() *SmartRuleGroup { return stack[len(stack)-1] }
+
+	// Plex operators ordered longest-first so >= / <= / >>= / <<= / == / != match before =.
+	plexOps := []string{">>=", "<<=", "==", "!=", ">=", "<=", "="}
+
+	for _, token := range strings.Split(rawQuery, "&") {
+		if token == "" {
+			continue
+		}
+		switch token {
+		case "push=1":
+			child := &SmartRuleGroup{MatchMode: "all"}
+			stack = append(stack, child)
+			continue
+		case "pop=1":
+			if len(stack) > 1 {
+				popped := stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+				parent := cur()
+				if len(popped.Rules) > 0 || len(popped.Groups) > 0 {
+					parent.Groups = append(parent.Groups, *popped)
+				}
+			}
+			continue
+		case "or=1":
+			cur().MatchMode = "any"
+			continue
+		case "and=1":
+			cur().MatchMode = "all"
+			continue
+		}
+
+		// Split token by the first matching Plex operator.
+		var rawKey, rawOp, rawVal string
+		bestIdx := -1
+		for _, op := range plexOps {
+			if p := strings.Index(token, op); p > 0 {
+				if bestIdx == -1 || p < bestIdx || (p == bestIdx && len(op) > len(rawOp)) {
+					bestIdx = p
+					rawKey = token[:p]
+					rawOp = op
+					rawVal = token[p+len(op):]
+				}
+			}
+		}
+		if bestIdx < 0 {
+			continue
+		}
+		key, _ := url.QueryUnescape(rawKey)
+		val, _ := url.QueryUnescape(rawVal)
+
+		switch key {
+		case "type", "includeCollections", "includeExternalMedia", "includeAdvanced", "includeMeta":
+			continue
+		case "sort":
+			if allowedSmartSorts[val] {
+				spec.Sort = val
+			}
+			continue
+		case "limit":
+			if n, err := strconv.Atoi(val); err == nil && n > 0 {
+				spec.Limit = n
+			}
+			continue
+		}
+
+		kind, ok := allowedSmartFields[key]
+		if !ok {
+			continue
+		}
+		op, normVal := decodeSmartRule(kind, rawOp, val)
+		cur().Rules = append(cur().Rules, SmartRule{Field: key, Op: op, Value: normVal})
+	}
+
+	// Unwind any unclosed push groups defensively.
+	for len(stack) > 1 {
+		popped := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if len(popped.Rules) > 0 || len(popped.Groups) > 0 {
+			cur().Groups = append(cur().Groups, *popped)
+		}
+	}
+
+	// If root has no direct rules and exactly 1 child group (e.g. a top-level OR
+	// group wrapped in push=1...pop=1), hoist that child group as root so the
+	// UI opens cleanly without a redundant wrapper box.
+	if len(spec.Root.Rules) == 0 && len(spec.Root.Groups) == 1 {
+		hoisted := spec.Root.Groups[0]
+		spec.Root = &hoisted
+	}
+	return spec, nil
+}
+
+func decodeSmartRule(kind, rawOp, val string) (string, string) {
+	switch kind {
+	case "rating":
+		if f, err := strconv.ParseFloat(val, 64); err == nil && f > 5 {
+			val = strconv.FormatFloat(f/2, 'f', -1, 64)
+		}
+		return decodeNumericOp(rawOp), val
+	case "int":
+		return decodeNumericOp(rawOp), val
+	case "date":
+		val = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(val)), "-")
+		if rawOp == "<<=" || rawOp == "<=" {
+			return "not_in_last", val
+		}
+		return "in_last", val
+	case "tag":
+		if rawOp == "!=" {
+			return "is_not", val
+		}
+		return "is", val
+	default: // string
+		switch rawOp {
+		case "==":
+			return "is", val
+		case "!=":
+			return "is_not", val
+		case "<=":
+			return "begins", val
+		case ">=":
+			return "ends", val
+		default:
+			return "contains", val
+		}
+	}
+}
+
+func decodeNumericOp(rawOp string) string {
+	switch rawOp {
+	case "!=":
+		return "is_not"
+	case ">=":
+		return "gte"
+	case "<=":
+		return "lte"
+	case ">>=":
+		return "gt"
+	case "<<=":
+		return "lt"
+	default:
+		return "is"
+	}
+}
