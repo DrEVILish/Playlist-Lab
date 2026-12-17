@@ -943,14 +943,17 @@ func resolveExternalListTargets(sqlDB *sql.DB, client *plex.Client, coll *db.Col
 		wantType = "tv"
 	}
 
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	defer cancel()
+
 	var items []medialist.Item
 	var err error
 	switch src.Provider {
 	case "imdb":
 		if src.Mode == "top250" {
-			items, err = imdb.GetTop250(context.Background())
+			items, err = imdb.GetTop250(ctx)
 		} else {
-			items, err = imdb.GetListItems(context.Background(), src.ListID)
+			items, err = imdb.GetListItems(ctx, src.ListID)
 		}
 	case "tvdb":
 		apiKey, _, _ := db.GetAdminConfig(sqlDB, tvdbAdminConfigKey)
@@ -959,7 +962,7 @@ func resolveExternalListTargets(sqlDB *sql.DB, client *plex.Client, coll *db.Col
 		}
 		items, err = tvdb.NewClient(apiKey).GetListItems(src.ListID, wantType)
 	case "letterboxd":
-		items, err = letterboxd.GetListItems(context.Background(), src.ListID, src.Limit)
+		items, err = letterboxd.GetListItems(ctx, src.ListID, src.Limit)
 	case "trakt":
 		apiKey, _, _ := db.GetAdminConfig(sqlDB, traktAdminConfigKey)
 		if apiKey == "" {
@@ -1012,8 +1015,12 @@ func resolveExternalListTargets(sqlDB *sql.DB, client *plex.Client, coll *db.Col
 			keys = append(keys, rk)
 			continue
 		}
+		mt := item.MediaType
+		if mt == "" {
+			mt = wantType
+		}
 		missing = append(missing, db.NewMissingCollectionItem{
-			GuidKey: item.GuidKey, MediaType: item.MediaType, Title: item.Title, Year: item.Year,
+			GuidKey: item.GuidKey, MediaType: mt, Title: item.Title, Year: item.Year,
 		})
 	}
 	if err := db.ReplaceMissingCollectionItems(sqlDB, coll.UserID, coll.ID, missing); err != nil {

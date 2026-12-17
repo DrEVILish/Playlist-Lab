@@ -132,7 +132,13 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 			const maxContinuationPages = 20 // up to ~2,100 tracks
 			for page := 0; page < maxContinuationPages && continuation != ""; page++ {
 				nextItems, err := s.fetchContinuation(ctx, apiKey, continuation)
-				if err != nil || len(nextItems) == 0 {
+				if err != nil {
+					if ctx.Err() != nil {
+						return adapters.PlaylistInfo{}, nil, ctx.Err()
+					}
+					break
+				}
+				if len(nextItems) == 0 {
 					break
 				}
 				continuation = extractPage(nextItems)

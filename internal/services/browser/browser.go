@@ -190,16 +190,26 @@ func buildServerEnv(token string) []string {
 		"OBSCURA_CDP_COMMAND_TIMEOUT_MS": "60000",
 		"RUST_LOG":                       "error",
 	}
-	base := os.Environ()
-	env := make([]string, 0, len(base)+len(overrides))
-	for _, entry := range base {
+	allowedExact := map[string]bool{
+		"PATH": true, "HOME": true, "USER": true, "LOGNAME": true,
+		"TMPDIR": true, "TEMP": true, "TMP": true,
+		"LANG": true, "TZ": true,
+		"SSL_CERT_FILE": true, "SSL_CERT_DIR": true,
+		"HTTP_PROXY": true, "HTTPS_PROXY": true, "NO_PROXY": true,
+		"http_proxy": true, "https_proxy": true, "no_proxy": true,
+	}
+	env := make([]string, 0, len(allowedExact)+len(overrides))
+	for _, entry := range os.Environ() {
 		k, _, ok := strings.Cut(entry, "=")
-		if ok {
-			if _, overridden := overrides[k]; overridden {
-				continue
-			}
+		if !ok {
+			continue
 		}
-		env = append(env, entry)
+		if _, overridden := overrides[k]; overridden {
+			continue
+		}
+		if allowedExact[k] || strings.HasPrefix(k, "LC_") || strings.HasPrefix(k, "XDG_") || strings.HasPrefix(k, "OBSCURA_") {
+			env = append(env, entry)
+		}
 	}
 	for k, v := range overrides {
 		env = append(env, k+"="+v)

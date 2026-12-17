@@ -305,7 +305,7 @@ var advancedFilterSortFields = map[string]string{
 	"playCount":   "viewCount",
 	"lastPlayed":  "lastViewedAt",
 	"dateAdded":   "addedAt",
-	"releaseDate": "year",
+	"releaseDate": "parentYear",
 	"rating":      "userRating",
 	"duration":    "duration",
 	"title":       "titleSort",
@@ -324,7 +324,7 @@ func (c *Client) GetTracksWithAdvancedFilters(libraryID string, opts AdvancedFil
 		filters = append(filters, "lastViewedAt>="+strconv.FormatInt(now-int64(opts.PlayedInLastDays)*86400, 10))
 	}
 	if opts.NotPlayedInLastDays > 0 {
-		filters = append(filters, "lastViewedAt<"+strconv.FormatInt(now-int64(opts.NotPlayedInLastDays)*86400, 10))
+		filters = append(filters, "lastViewedAt<="+strconv.FormatInt(now-int64(opts.NotPlayedInLastDays)*86400, 10))
 	}
 	if opts.AddedInLastDays > 0 {
 		filters = append(filters, "addedAt>="+strconv.FormatInt(now-int64(opts.AddedInLastDays)*86400, 10))

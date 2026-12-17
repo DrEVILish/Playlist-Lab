@@ -65,7 +65,6 @@ func RegisterPlaylists(r chi.Router, mw *auth.Middleware, h *PlaylistsHandler) {
 		r.Get("/playlists/merge/form", h.mergeForm)
 		r.Post("/playlists/merge", h.merge)
 		r.Get("/playlists/smart", h.smartPlaylistPage)
-		r.Get("/playlists/smart/form", h.smartPlaylistForm)
 		r.Get("/playlists/smart/suggest", h.suggestSmartValues)
 		r.Post("/playlists/smart/preview", h.previewSmartPlaylist)
 		r.Post("/playlists/smart", h.createSmartPlaylist)
@@ -1380,39 +1379,17 @@ func parseSmartPlaylistForm(r *http.Request) plex.SmartPlaylistSpec {
 
 func (h *PlaylistsHandler) smartPlaylistPage(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
+	_, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
 	if err != nil {
 		slog.Error("smart playlist page: failed to load server", "error", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	var genres, moods, countries, collections []string
 	hasServer := userServer != nil && userServer.LibraryID.Valid
-	if hasServer && client != nil {
-		libID := userServer.LibraryID.String
-		genres, _ = client.GetLibraryFacet(libID, "genre")
-		moods, _ = client.GetLibraryFacet(libID, "mood")
-		countries, _ = client.GetLibraryFacet(libID, "country")
-		collections, _ = client.GetLibraryFacet(libID, "collection")
-	}
 	h.Tmpl.RenderPage(w, r, "smart_playlist", map[string]any{
-		"PageTitle":   "Smart Playlist Builder",
-		"HasServer":   hasServer,
-		"Genres":      genres,
-		"Moods":       moods,
-		"Countries":   countries,
-		"Collections": collections,
+		"PageTitle": "Smart Playlist Builder",
+		"HasServer": hasServer,
 	})
-}
-
-func (h *PlaylistsHandler) smartPlaylistForm(w http.ResponseWriter, r *http.Request) {
-	user := auth.CurrentUser(r)
-	_, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
-	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
-		http.Error(w, "no server/library selected", http.StatusBadRequest)
-		return
-	}
-	h.Tmpl.RenderPartial(w, "partials/smart_playlist_modal.html", nil)
 }
 
 func (h *PlaylistsHandler) previewSmartPlaylist(w http.ResponseWriter, r *http.Request) {
@@ -1485,26 +1462,26 @@ func (h *PlaylistsHandler) editSmartPlaylistPage(w http.ResponseWriter, r *http.
 		http.Error(w, "smart playlist not found", http.StatusNotFound)
 		return
 	}
-	spec, _ := plex.ParseSmartPlaylistContent(pl.Content)
+	if !pl.Smart {
+		http.Error(w, "playlist is not a smart playlist", http.StatusBadRequest)
+		return
+	}
+	spec, parseErr := plex.ParseSmartPlaylistContent(pl.Content)
 	spec.Title = cleanPlaylistName(pl.Title)
-	specBytes, _ := json.Marshal(spec)
-
-	libID := userServer.LibraryID.String
-	genres, _ := client.GetLibraryFacet(libID, "genre")
-	moods, _ := client.GetLibraryFacet(libID, "mood")
-	countries, _ := client.GetLibraryFacet(libID, "country")
-	collections, _ := client.GetLibraryFacet(libID, "collection")
+	var parseWarning string
+	if parseErr != nil {
+		parseWarning = "Some smart playlist rules could not be parsed cleanly. Review the rules before saving."
+	} else if pl.Content != "" && (spec.Root == nil || (len(spec.Root.Rules) == 0 && len(spec.Root.Groups) == 0)) {
+		parseWarning = "This smart playlist uses filters not supported by the visual builder. Saving will replace its existing rules."
+	}
 
 	h.Tmpl.RenderPage(w, r, "smart_playlist", map[string]any{
-		"PageTitle":       "Edit Smart Playlist",
-		"HasServer":       true,
-		"EditPlexID":      pl.RatingKey,
-		"InitialTitle":    spec.Title,
-		"InitialSpecJSON": string(specBytes),
-		"Genres":          genres,
-		"Moods":           moods,
-		"Countries":       countries,
-		"Collections":     collections,
+		"PageTitle":    "Edit Smart Playlist",
+		"HasServer":    true,
+		"EditPlexID":   pl.RatingKey,
+		"InitialTitle": spec.Title,
+		"InitialSpec":  spec,
+		"ParseWarning": parseWarning,
 	})
 }
 
@@ -1514,6 +1491,15 @@ func (h *PlaylistsHandler) updateSmartPlaylist(w http.ResponseWriter, r *http.Re
 	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
 	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
 		http.Error(w, "no server/library selected", http.StatusBadRequest)
+		return
+	}
+	existing, err := client.GetPlaylist(plexID)
+	if err != nil || existing == nil {
+		http.Error(w, "smart playlist not found", http.StatusNotFound)
+		return
+	}
+	if !existing.Smart {
+		http.Error(w, "playlist is not a smart playlist", http.StatusBadRequest)
 		return
 	}
 	spec := parseSmartPlaylistForm(r)
@@ -2048,6 +2034,10 @@ func (h *PlaylistsHandler) share(w http.ResponseWriter, r *http.Request) {
 	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
 	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
 		http.Error(w, "no server or library selected", http.StatusBadRequest)
+		return
+	}
+	if targetServer.ServerClientID != userServer.ServerClientID {
+		http.Error(w, "target user is on a different Plex server", http.StatusBadRequest)
 		return
 	}
 	tracks, err := client.GetPlaylistTracks(plexID)

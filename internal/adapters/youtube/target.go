@@ -362,6 +362,9 @@ func (t *Target) MatchTracks(ctx context.Context, tracks []adapters.TrackInfo, u
 
 		candidates, err := t.search(ctx, accessToken, query, 5)
 		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			var ae *apiError
 			if errors.As(err, &ae) && (ae.Status == http.StatusUnauthorized || ae.Status == http.StatusForbidden) {
 				return nil, err

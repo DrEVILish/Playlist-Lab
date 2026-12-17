@@ -161,14 +161,30 @@ func (s *Service) GenerateWeeklyMix(serverURL, plexToken, libraryID string, sett
 	})
 
 	var allTracks []string
+	var firstErr error
+	var succeeded int
 	seen := map[string]bool{}
 	for _, l := range perArtist {
+		if l.err != nil {
+			var authErr *plex.AuthError
+			if errors.As(l.err, &authErr) {
+				return MixResult{}, l.err
+			}
+			if firstErr == nil {
+				firstErr = l.err
+			}
+			continue
+		}
+		succeeded++
 		for _, t := range l.tracks {
 			if !seen[t.RatingKey] {
 				allTracks = append(allTracks, t.RatingKey)
 				seen[t.RatingKey] = true
 			}
 		}
+	}
+	if succeeded == 0 && firstErr != nil {
+		return MixResult{}, firstErr
 	}
 
 	return result(shuffle(allTracks)), nil
@@ -1100,7 +1116,7 @@ type GenreEvolutionSettings struct {
 func (s *Service) GenerateGenreEvolutionMix(serverURL, plexToken, libraryID string, settings GenreEvolutionSettings) (MixResult, error) {
 	p := s.client(serverURL, plexToken)
 	allTracks, err := p.GetTracksWithAdvancedFilters(libraryID, plex.AdvancedFilterOptions{
-		Genres: []string{settings.Genre}, SortBy: "releaseDate", SortDirection: "asc", Limit: settings.TrackCount * 3,
+		Genres: []string{settings.Genre}, SortBy: "releaseDate", SortDirection: "asc",
 	})
 	if err != nil {
 		return MixResult{}, err
@@ -1276,8 +1292,12 @@ type GenreBlendSettings struct {
 
 func (s *Service) GenerateGenreBlendMix(serverURL, plexToken, libraryID string, settings GenreBlendSettings) (MixResult, error) {
 	p := s.client(serverURL, plexToken)
+	limit := settings.TrackCount * 3
+	if settings.RequireAllGenres {
+		limit = 0
+	}
 	tracks, err := p.GetTracksWithAdvancedFilters(libraryID, plex.AdvancedFilterOptions{
-		Genres: settings.Genres, Limit: settings.TrackCount * 3,
+		Genres: settings.Genres, Limit: limit,
 	})
 	if err != nil {
 		return MixResult{}, err

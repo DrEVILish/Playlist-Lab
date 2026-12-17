@@ -117,8 +117,14 @@ func AddPlaylistSource(sqlDB *sql.DB, playlistID int64, source, sourceURL, name 
 	if src == "" || u == "" {
 		return nil, sql.ErrNoRows
 	}
+	tx, err := sqlDB.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
 	var existing PlaylistSource
-	err := sqlDB.QueryRow(
+	err = tx.QueryRow(
 		`SELECT id, playlist_id, source, source_url, name, position, created_at
 		 FROM playlist_sources WHERE playlist_id = ? AND source = ? AND source_url = ? LIMIT 1`,
 		playlistID, src, u,
@@ -130,12 +136,12 @@ func AddPlaylistSource(sqlDB *sql.DB, playlistID int64, source, sourceURL, name 
 		return nil, err
 	}
 	var maxPos int
-	if err := sqlDB.QueryRow("SELECT COALESCE(MAX(position), -1) FROM playlist_sources WHERE playlist_id = ?", playlistID).Scan(&maxPos); err != nil {
+	if err := tx.QueryRow("SELECT COALESCE(MAX(position), -1) FROM playlist_sources WHERE playlist_id = ?", playlistID).Scan(&maxPos); err != nil {
 		return nil, err
 	}
 	now := time.Now().Unix()
 	trimmedName := strings.TrimSpace(name)
-	res, err := sqlDB.Exec(
+	res, err := tx.Exec(
 		`INSERT INTO playlist_sources (playlist_id, source, source_url, name, position, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?)`,
 		playlistID, src, u, trimmedName, maxPos+1, now,
@@ -145,6 +151,9 @@ func AddPlaylistSource(sqlDB *sql.DB, playlistID int64, source, sourceURL, name 
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return &PlaylistSource{

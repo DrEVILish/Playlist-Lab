@@ -13,9 +13,41 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
+type suggestItem struct {
+	raw          string
+	punct        string
+	spaced       string
+	compact      string
+	compactRunes []rune
+	words        []string
+	wordRunes    [][]rune
+}
+
 type suggestCacheEntry struct {
-	values  []string
+	items   []suggestItem
 	expires time.Time
+}
+
+func prepareSuggestItems(vals []string) []suggestItem {
+	items := make([]suggestItem, len(vals))
+	for i, v := range vals {
+		spaced, compact := normalizeFuzzy(v)
+		words := strings.Fields(spaced)
+		wRunes := make([][]rune, len(words))
+		for j, w := range words {
+			wRunes[j] = []rune(w)
+		}
+		items[i] = suggestItem{
+			raw:          v,
+			punct:        foldKeepingPunct(v),
+			spaced:       spaced,
+			compact:      compact,
+			compactRunes: []rune(compact),
+			words:        words,
+			wordRunes:    wRunes,
+		}
+	}
+	return items
 }
 
 var (
@@ -35,7 +67,7 @@ func (c *Client) SuggestSmartValues(libraryID, field, query string, limit int) (
 	if limit <= 0 || limit > 25 {
 		limit = 12
 	}
-	var pool []string
+	var pool []suggestItem
 	var err error
 	switch field {
 	case "artist.title":
@@ -45,7 +77,11 @@ func (c *Client) SuggestSmartValues(libraryID, field, query string, limit int) (
 	case "track.title":
 		// Music libraries can have 50k+ tracks; query Plex with the prefix/word
 		// and fuzzy-rank the returned candidates instead of caching all tracks.
-		pool, err = c.searchTrackTitlesForSuggest(libraryID, query)
+		var raw []string
+		raw, err = c.searchTrackTitlesForSuggest(libraryID, query)
+		if err == nil {
+			pool = prepareSuggestItems(raw)
+		}
 	case "artist.genre", "album.genre":
 		pool, err = c.cachedFacetValues(libraryID, "genre")
 	case "track.mood", "album.mood":
@@ -55,14 +91,14 @@ func (c *Client) SuggestSmartValues(libraryID, field, query string, limit int) (
 	case "album.collection":
 		pool, err = c.cachedFacetValues(libraryID, "collection")
 	case "track.audioCodec":
-		pool = commonAudioCodecs
+		pool = prepareSuggestItems(commonAudioCodecs)
 	default:
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	results := rankFuzzySuggestions(pool, query, limit)
+	results := rankPreparedSuggestions(pool, query, limit)
 	// Fallback: if the cached library list returned no matches for an artist or
 	// album query (e.g. brand-new addition within cache TTL or huge library),
 	// query Plex directly using the longest query word and re-rank.
@@ -74,23 +110,26 @@ func (c *Client) SuggestSmartValues(libraryID, field, query string, limit int) (
 	return results, nil
 }
 
-func (c *Client) cachedFacetValues(libraryID, kind string) ([]string, error) {
+func (c *Client) cachedFacetValues(libraryID, kind string) ([]suggestItem, error) {
 	key := c.ServerURL + "|facet|" + libraryID + "|" + kind
-	if vals, ok := getSuggestCache(key); ok {
-		return vals, nil
+	if items, ok := getSuggestCache(key); ok {
+		return items, nil
 	}
 	vals, err := c.GetLibraryFacet(libraryID, kind)
 	if err != nil {
 		return nil, err
 	}
-	setSuggestCache(key, vals)
-	return vals, nil
+	items := prepareSuggestItems(vals)
+	if len(items) > 0 {
+		setSuggestCache(key, items)
+	}
+	return items, nil
 }
 
-func (c *Client) cachedSectionTitles(libraryID, itemType string) ([]string, error) {
+func (c *Client) cachedSectionTitles(libraryID, itemType string) ([]suggestItem, error) {
 	key := c.ServerURL + "|titles|" + libraryID + "|" + itemType
-	if vals, ok := getSuggestCache(key); ok {
-		return vals, nil
+	if items, ok := getSuggestCache(key); ok {
+		return items, nil
 	}
 	const (
 		pageSize = 2500
@@ -138,10 +177,11 @@ func (c *Client) cachedSectionTitles(libraryID, itemType string) ([]string, erro
 	}
 	sort.Strings(vals)
 	slog.Debug("smart suggest section cache loaded", "libraryId", libraryID, "itemType", itemType, "count", len(vals), "totalSize", totalSize)
-	if len(vals) > 0 {
-		setSuggestCache(key, vals)
+	items := prepareSuggestItems(vals)
+	if len(items) > 0 {
+		setSuggestCache(key, items)
 	}
-	return vals, nil
+	return items, nil
 }
 
 func (c *Client) searchSectionTitlesFallback(libraryID, field, query string) ([]string, error) {
@@ -218,19 +258,25 @@ func (c *Client) searchTrackTitlesForSuggest(libraryID, query string) ([]string,
 	return vals, nil
 }
 
-func getSuggestCache(key string) ([]string, bool) {
+func getSuggestCache(key string) ([]suggestItem, bool) {
 	suggestCacheMu.RLock()
 	entry, ok := suggestCache[key]
 	suggestCacheMu.RUnlock()
 	if ok && time.Now().Before(entry.expires) {
-		return entry.values, true
+		return entry.items, true
 	}
 	return nil, false
 }
 
-func setSuggestCache(key string, vals []string) {
+func setSuggestCache(key string, items []suggestItem) {
+	now := time.Now()
 	suggestCacheMu.Lock()
-	suggestCache[key] = suggestCacheEntry{values: vals, expires: time.Now().Add(suggestCacheTTL)}
+	for k, e := range suggestCache {
+		if now.After(e.expires) {
+			delete(suggestCache, k)
+		}
+	}
+	suggestCache[key] = suggestCacheEntry{items: items, expires: now.Add(suggestCacheTTL)}
 	suggestCacheMu.Unlock()
 }
 
@@ -292,6 +338,10 @@ func hasPunctuation(s string) bool {
 }
 
 func rankFuzzySuggestions(pool []string, query string, limit int) []string {
+	return rankPreparedSuggestions(prepareSuggestItems(pool), query, limit)
+}
+
+func rankPreparedSuggestions(pool []suggestItem, query string, limit int) []string {
 	if len(pool) == 0 {
 		return nil
 	}
@@ -299,10 +349,21 @@ func rankFuzzySuggestions(pool []string, query string, limit int) []string {
 	qHasPunct := hasPunctuation(qPunct)
 	qSpaced, qCompact := normalizeFuzzy(query)
 	if qCompact == "" && !qHasPunct {
-		if len(pool) > limit {
-			return pool[:limit]
+		n := len(pool)
+		if n > limit {
+			n = limit
 		}
-		return pool
+		out := make([]string, n)
+		for i := 0; i < n; i++ {
+			out[i] = pool[i].raw
+		}
+		return out
+	}
+	qCompactRunes := []rune(qCompact)
+	qWords := strings.Fields(qSpaced)
+	qWordRunes := make([][]rune, len(qWords))
+	for i, w := range qWords {
+		qWordRunes[i] = []rune(w)
 	}
 
 	type scored struct {
@@ -310,10 +371,10 @@ func rankFuzzySuggestions(pool []string, query string, limit int) []string {
 		score int
 	}
 	var matches []scored
-	for _, cand := range pool {
-		s := fuzzyScore(cand, qPunct, qHasPunct, qSpaced, qCompact)
+	for i := range pool {
+		s := fuzzyScoreItem(&pool[i], qPunct, qHasPunct, qSpaced, qCompact, qCompactRunes, qWords, qWordRunes)
 		if s > 0 {
-			matches = append(matches, scored{val: cand, score: s})
+			matches = append(matches, scored{val: pool[i].raw, score: s})
 		}
 	}
 	sort.Slice(matches, func(i, j int) bool {
@@ -335,75 +396,72 @@ func rankFuzzySuggestions(pool []string, query string, limit int) []string {
 	return out
 }
 
-func fuzzyScore(candidate, qPunct string, qHasPunct bool, qSpaced, qCompact string) int {
-	cSpaced, cCompact := normalizeFuzzy(candidate)
-	if cCompact == "" {
+func fuzzyScoreItem(c *suggestItem, qPunct string, qHasPunct bool, qSpaced, qCompact string, qCompactRunes []rune, qWords []string, qWordRunes [][]rune) int {
+	if c.compact == "" {
 		return 0
 	}
 	if qHasPunct {
-		cPunct := foldKeepingPunct(candidate)
-		if cPunct == qPunct {
+		if c.punct == qPunct {
 			return 1050
 		}
-		if strings.HasPrefix(cPunct, qPunct) {
+		if strings.HasPrefix(c.punct, qPunct) {
 			return 950
 		}
-		if strings.Contains(cPunct, qPunct) {
+		if strings.Contains(c.punct, qPunct) {
 			return 780
 		}
 	}
 	if qCompact == "" {
 		return 0
 	}
-	if cCompact == qCompact || cSpaced == qSpaced {
+	if c.compact == qCompact || c.spaced == qSpaced {
 		return 1000
 	}
-	if strings.HasPrefix(cSpaced, qSpaced) || strings.HasPrefix(cCompact, qCompact) {
+	if strings.HasPrefix(c.spaced, qSpaced) || strings.HasPrefix(c.compact, qCompact) {
 		return 850
 	}
-	cWords := strings.Fields(cSpaced)
 	// Word-boundary prefix match (e.g. "floyd" -> "Pink Floyd")
-	for _, w := range cWords {
+	for _, w := range c.words {
 		if strings.HasPrefix(w, qCompact) {
 			return 750
 		}
 	}
-	if strings.Contains(cSpaced, qSpaced) || strings.Contains(cCompact, qCompact) {
+	if strings.Contains(c.spaced, qSpaced) || strings.Contains(c.compact, qCompact) {
 		return 650
 	}
 	// Multi-word token matching (e.g. "orchestra cinema", "l cinema",
 	// "orchesta cinematiq" -> "L'Orchestra Cinématique"): every query word must
 	// match a candidate word by prefix/contains or small edit distance.
-	if qWords := strings.Fields(qSpaced); len(qWords) >= 2 {
-		if score := multiWordScore(qWords, cWords); score > 0 {
+	if len(qWords) >= 2 {
+		if score := multiWordScore(qWords, qWordRunes, c.words, c.wordRunes); score > 0 {
 			return score
 		}
 	}
 	// Ordered subsequence match (e.g. "rdhd" -> "Radiohead")
-	if len(qCompact) >= 3 && isSubsequence(qCompact, cCompact) {
+	if len(qCompactRunes) >= 3 && isSubsequenceRunes(qCompactRunes, c.compactRunes) {
 		return 500
 	}
 	// Typo tolerance via bounded Levenshtein distance on the whole string or
 	// individual words (e.g. "radohead" -> "Radiohead", "bork" -> "Björk").
 	maxDist := 1
-	if len(qCompact) >= 5 {
+	if len(qCompactRunes) >= 5 {
 		maxDist = 2
 	}
-	if len(qCompact) >= 9 {
+	if len(qCompactRunes) >= 9 {
 		maxDist = 3
 	}
 	bestDist := maxDist + 1
-	// Compare against full compact name and against prefix of same length
-	if d := editDistance(qCompact, cCompact, maxDist); d < bestDist {
+	// Compare against full compact name and against prefix of same rune length
+	if d := editDistanceRunes(qCompactRunes, c.compactRunes, maxDist); d < bestDist {
 		bestDist = d
 	}
-	if len(cCompact) > len(qCompact) {
-		if d := editDistance(qCompact, cCompact[:len(qCompact)], maxDist); d < bestDist {
+	if len(c.compactRunes) > len(qCompactRunes) {
+		if d := editDistanceRunes(qCompactRunes, c.compactRunes[:len(qCompactRunes)], maxDist); d < bestDist {
 			bestDist = d
 		}
 	}
-	for _, w := range cWords {
-		if d := editDistance(qCompact, w, maxDist); d < bestDist {
+	for _, wr := range c.wordRunes {
+		if d := editDistanceRunes(qCompactRunes, wr, maxDist); d < bestDist {
 			bestDist = d
 		}
 	}
@@ -413,28 +471,30 @@ func fuzzyScore(candidate, qPunct string, qHasPunct bool, qSpaced, qCompact stri
 	return 0
 }
 
-func multiWordScore(qWords, cWords []string) int {
+func multiWordScore(qWords []string, qWordRunes [][]rune, cWords []string, cWordRunes [][]rune) int {
 	totalDist := 0
-	for _, qw := range qWords {
+	for qi, qw := range qWords {
+		qwr := qWordRunes[qi]
 		best := -1
 		wMax := 0
-		if len(qw) >= 4 {
+		if len(qwr) >= 4 {
 			wMax = 1
 		}
-		if len(qw) >= 7 {
+		if len(qwr) >= 7 {
 			wMax = 2
 		}
-		for _, cw := range cWords {
-			if cw == qw || strings.HasPrefix(cw, qw) || (len(qw) >= 3 && strings.Contains(cw, qw)) {
+		for ci, cw := range cWords {
+			if cw == qw || strings.HasPrefix(cw, qw) || (len(qwr) >= 3 && strings.Contains(cw, qw)) {
 				best = 0
 				break
 			}
 			if wMax > 0 {
-				if d := editDistance(qw, cw, wMax); d <= wMax && (best == -1 || d < best) {
+				cwr := cWordRunes[ci]
+				if d := editDistanceRunes(qwr, cwr, wMax); d <= wMax && (best == -1 || d < best) {
 					best = d
 				}
-				if len(cw) > len(qw) {
-					if d := editDistance(qw, cw[:len(qw)], wMax); d <= wMax && (best == -1 || d < best) {
+				if len(cwr) > len(qwr) {
+					if d := editDistanceRunes(qwr, cwr[:len(qwr)], wMax); d <= wMax && (best == -1 || d < best) {
 						best = d
 					}
 				}
@@ -455,7 +515,7 @@ func multiWordScore(qWords, cWords []string) int {
 	return score
 }
 
-func isSubsequence(needle, haystack string) bool {
+func isSubsequenceRunes(needle, haystack []rune) bool {
 	ni := 0
 	for hi := 0; hi < len(haystack) && ni < len(needle); hi++ {
 		if haystack[hi] == needle[ni] {
@@ -465,8 +525,7 @@ func isSubsequence(needle, haystack string) bool {
 	return ni == len(needle)
 }
 
-func editDistance(a, b string, limit int) int {
-	ra, rb := []rune(a), []rune(b)
+func editDistanceRunes(ra, rb []rune, limit int) int {
 	la, lb := len(ra), len(rb)
 	if la-lb > limit || lb-la > limit {
 		return limit + 1

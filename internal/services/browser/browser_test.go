@@ -533,3 +533,24 @@ wait "$pid"
 	stopsData, _ := os.ReadFile(stopsFile)
 	t.Fatalf("idle reaper did not stop second server (stops=%d)", len(strings.Fields(string(stopsData))))
 }
+
+func TestBuildServerEnvStripsSecrets(t *testing.T) {
+	t.Setenv("SESSION_SECRET", "super-secret-session")
+	t.Setenv("SPOTIFY_CLIENT_SECRET", "super-secret-spotify")
+	t.Setenv("DEEMIX_ARL", "super-secret-arl")
+	env := buildServerEnv("tok-123")
+	got := map[string]string{}
+	for _, entry := range env {
+		if k, v, ok := strings.Cut(entry, "="); ok {
+			got[k] = v
+		}
+	}
+	for _, forbidden := range []string{"SESSION_SECRET", "SPOTIFY_CLIENT_SECRET", "DEEMIX_ARL"} {
+		if _, leaked := got[forbidden]; leaked {
+			t.Errorf("buildServerEnv leaked secret env var %s", forbidden)
+		}
+	}
+	if got["OBSCURA_CDP_TOKEN"] != "tok-123" {
+		t.Errorf("OBSCURA_CDP_TOKEN = %q, want tok-123", got["OBSCURA_CDP_TOKEN"])
+	}
+}

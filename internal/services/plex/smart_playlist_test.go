@@ -169,6 +169,18 @@ func TestParseSmartPlaylistContentRoundTrip(t *testing.T) {
 	if len(parsed.Root.Groups) != 1 || parsed.Root.Groups[0].MatchMode != "any" || len(parsed.Root.Groups[0].Rules) != 2 {
 		t.Fatalf("root groups = %+v", parsed.Root.Groups)
 	}
+
+	// Low ratings (0.5–2.5 stars = Plex 1–5) and unsorted playlists must round-trip without doubling or forcing random sort.
+	lowParsed, err := ParseSmartPlaylistContent("/library/sections/4/all?type=10&track.userRating>=4&and=1&track.userRating<=5")
+	if err != nil {
+		t.Fatalf("ParseSmartPlaylistContent(low rating): %v", err)
+	}
+	if lowParsed.Sort != "" {
+		t.Fatalf("unsorted Sort = %q, want empty", lowParsed.Sort)
+	}
+	if len(lowParsed.Root.Rules) != 2 || lowParsed.Root.Rules[0].Value != "2" || lowParsed.Root.Rules[1].Value != "2.5" {
+		t.Fatalf("low rating rules = %+v, want values 2 and 2.5", lowParsed.Root.Rules)
+	}
 }
 
 func TestRankFuzzySuggestionsDiacriticsPunctuationAndTypos(t *testing.T) {

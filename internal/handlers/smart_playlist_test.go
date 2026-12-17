@@ -40,14 +40,7 @@ func TestSmartPlaylistFormPreviewAndCreate(t *testing.T) {
 		Notifications: notifications.NewStore(),
 	}
 
-	// 1. Form renders modal
-	formRouter := testRouter(sqlDB, http.MethodGet, "/playlists/smart/form", h.smartPlaylistForm)
-	rec := authedRequest(t, sqlDB, formRouter, user, http.MethodGet, "/playlists/smart/form", "", "")
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "New smart playlist") {
-		t.Fatalf("form status=%d body=%s", rec.Code, rec.Body.String())
-	}
-
-	// 2. Preview returns live count + sample track
+	// 1. Preview returns live count + sample track
 	prevRouter := testRouter(sqlDB, http.MethodPost, "/playlists/smart/preview", h.previewSmartPlaylist)
 	form := url.Values{
 		"matchMode": {"all"},
@@ -56,7 +49,7 @@ func TestSmartPlaylistFormPreviewAndCreate(t *testing.T) {
 		"ruleValue": {"Rock", "0"},
 		"sort":      {"random"},
 	}
-	rec = authedRequest(t, sqlDB, prevRouter, user, http.MethodPost, "/playlists/smart/preview", form.Encode(), "application/x-www-form-urlencoded")
+	rec := authedRequest(t, sqlDB, prevRouter, user, http.MethodPost, "/playlists/smart/preview", form.Encode(), "application/x-www-form-urlencoded")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "42 matching tracks") || !strings.Contains(rec.Body.String(), "Paranoid Android") {
 		t.Fatalf("preview status=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -162,11 +155,24 @@ func TestEditSmartPlaylistAndFuzzySuggest(t *testing.T) {
 		Notifications: notifications.NewStore(),
 	}
 
-	// 1. Edit page loads existing smart playlist rules into InitialSpecJSON.
+	// 1. Edit page loads existing smart playlist rules as a single JSON object (not double-encoded string).
 	editRouter := testRouter(sqlDB, http.MethodGet, "/playlists/{plexId}/smart", h.editSmartPlaylistPage)
 	rec := authedRequest(t, sqlDB, editRouter, user, http.MethodGet, "/playlists/smart-99/smart", "", "")
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Old Smart") || !strings.Contains(rec.Body.String(), "Indie") {
-		t.Fatalf("edit page status=%d body=%s", rec.Code, rec.Body.String())
+	pageBody := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(pageBody, "Old Smart") || !strings.Contains(pageBody, "Indie") {
+		t.Fatalf("edit page status=%d body=%s", rec.Code, pageBody)
+	}
+	const marker = `<script id="smart-initial-spec" type="application/json">`
+	startIdx := strings.Index(pageBody, marker)
+	if startIdx < 0 {
+		t.Fatalf("missing smart-initial-spec script tag")
+	}
+	rawJSON := pageBody[startIdx+len(marker):]
+	if endIdx := strings.Index(rawJSON, `</script>`); endIdx >= 0 {
+		rawJSON = rawJSON[:endIdx]
+	}
+	if !strings.HasPrefix(strings.TrimSpace(rawJSON), "{") {
+		t.Fatalf("smart-initial-spec must be a JSON object literal, not a quoted string: %q", rawJSON)
 	}
 
 	// 2. Saving edited rules updates smart playlist in Plex.

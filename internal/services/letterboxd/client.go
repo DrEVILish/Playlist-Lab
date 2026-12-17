@@ -43,7 +43,9 @@ var (
 )
 
 const listSlugsJS = `(() => {
-	const hrefs = Array.from(document.querySelectorAll('a[href*="/film/"]')).map(a => a.getAttribute('href'));
+	const root = document.querySelector('.poster-list, .film-list, #content .section');
+	const scope = root || document.querySelector('main') || document;
+	const hrefs = Array.from(scope.querySelectorAll('a[href*="/film/"]')).map(a => a.getAttribute('href'));
 	return JSON.stringify([...new Set(hrefs)]);
 })()`
 
@@ -76,6 +78,7 @@ func GetListItems(ctx context.Context, listURL string, limit int) ([]medialist.I
 	// failing the whole request, since page 1 alone already produced usable
 	// results by that point.
 	var slugs []string
+	seenSlugs := make(map[string]bool, limit)
 	for page := 1; len(slugs) < limit && page <= 10; page++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -100,10 +103,17 @@ func GetListItems(ctx context.Context, listURL string, limit int) ([]medialist.I
 			break
 		}
 		pageSlugs := parseFilmSlugs(slugsJSON)
-		if len(pageSlugs) == 0 {
+		added := 0
+		for _, s := range pageSlugs {
+			if !seenSlugs[s] {
+				seenSlugs[s] = true
+				slugs = append(slugs, s)
+				added++
+			}
+		}
+		if added == 0 {
 			break
 		}
-		slugs = append(slugs, pageSlugs...)
 	}
 	if len(slugs) == 0 {
 		return nil, fmt.Errorf("Letterboxd list %s has no films, or the page structure changed", path)

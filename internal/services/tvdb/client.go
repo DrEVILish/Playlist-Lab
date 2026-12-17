@@ -53,6 +53,9 @@ func (c *Client) login() (string, error) {
 		return "", fmt.Errorf("TVDb login failed: %w", err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return "", fmt.Errorf("TVDb login failed: status %d", resp.StatusCode)
+	}
 	var out struct {
 		Status string `json:"status"`
 		Data   struct {
@@ -60,7 +63,7 @@ func (c *Client) login() (string, error) {
 		} `json:"data"`
 		Message string `json:"message"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
 		return "", err
 	}
 	if out.Data.Token == "" {
@@ -98,7 +101,7 @@ func (c *Client) GetListItems(listID, mediaType string) ([]medialist.Item, error
 		return nil, fmt.Errorf("TVDb request failed: %w", err)
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(resp.Body)
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
 	if err != nil {
 		return nil, err
 	}

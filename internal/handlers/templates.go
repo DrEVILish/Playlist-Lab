@@ -106,6 +106,7 @@ var tmplFuncs = template.FuncMap{
 			return ""
 		}
 	},
+	"hasPrefix": strings.HasPrefix,
 	// relativeTime backs the bell's per-item timestamp.
 	"relativeTime": func(t time.Time) string {
 		seconds := int(time.Since(t).Seconds())

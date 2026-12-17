@@ -376,10 +376,14 @@
 {{- if .Sources -}}
 <span class="source-logo-stack" aria-label="Merged from {{len .Sources}} sources">
 {{- range .Sources -}}
+{{- if or (hasPrefix .SourceURL "https://") (hasPrefix .SourceURL "http://") -}}
 <a class="source-logo-link" href="{{.SourceURL}}" target="_blank" rel="noopener noreferrer" title="{{if .Name}}{{.Name}} ({{sourceLabel .Source}}){{else}}Open on {{sourceLabel .Source}}{{end}}" aria-label="{{if .Name}}Open {{.Name}} on {{sourceLabel .Source}}{{else}}Open on {{sourceLabel .Source}}{{end}}">{{template "playlistSourceIcon" .Source}}</a>
+{{- else -}}
+<span class="source-logo" title="{{if .Name}}{{.Name}} ({{sourceLabel .Source}}){{else}}{{sourceLabel .Source}}{{end}}" aria-label="{{sourceLabel .Source}}">{{template "playlistSourceIcon" .Source}}</span>
+{{- end -}}
 {{- end -}}
 </span>
-{{- else if .SourceURL -}}
+{{- else if or (hasPrefix .SourceURL "https://") (hasPrefix .SourceURL "http://") -}}
 <a class="source-logo-link" href="{{.SourceURL}}" target="_blank" rel="noopener noreferrer" title="Open on {{sourceLabel .Source}}" aria-label="Open on {{sourceLabel .Source}}">{{template "playlistSourceIcon" .Source}}</a>
 {{- else -}}
 <span class="source-logo" title="{{sourceLabel .Source}}" aria-label="{{sourceLabel .Source}}">{{template "playlistSourceIcon" .Source}}</span>

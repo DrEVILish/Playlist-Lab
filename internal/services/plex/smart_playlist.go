@@ -361,7 +361,6 @@ func (c *Client) UpdateSmartPlaylist(playlistID, libraryID, machineID string, sp
 // playlists (from Playlist Lab, Plex Web, or Plexamp) can be edited in place.
 func ParseSmartPlaylistContent(content string) (SmartPlaylistSpec, error) {
 	spec := SmartPlaylistSpec{
-		Sort: "random",
 		Root: &SmartRuleGroup{MatchMode: "all"},
 	}
 	idx := strings.Index(content, "?")
@@ -470,7 +469,7 @@ func ParseSmartPlaylistContent(content string) (SmartPlaylistSpec, error) {
 func decodeSmartRule(kind, rawOp, val string) (string, string) {
 	switch kind {
 	case "rating":
-		if f, err := strconv.ParseFloat(val, 64); err == nil && f > 5 {
+		if f, err := strconv.ParseFloat(val, 64); err == nil && f >= 0 {
 			val = strconv.FormatFloat(f/2, 'f', -1, 64)
 		}
 		return decodeNumericOp(rawOp), val

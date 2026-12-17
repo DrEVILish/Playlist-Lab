@@ -61,8 +61,12 @@
     <p class="field-hint">Add a rule value above to preview matching tracks from your Plex library.</p>
   </section>
 
-  {{if .InitialSpecJSON}}
-  <script id="smart-initial-spec" type="application/json">{{.InitialSpecJSON}}</script>
+  {{if .ParseWarning}}
+  <div class="alert alert-warning" role="status">{{.ParseWarning}}</div>
+  {{end}}
+
+  {{if .InitialSpec}}
+  <script id="smart-initial-spec" type="application/json">{{.InitialSpec}}</script>
   {{end}}
 
   {{end}}
@@ -133,7 +137,7 @@
       var parsed = JSON.parse(el.textContent || '{}');
       var sortEl = document.getElementById('smart-sort');
       var limitEl = document.getElementById('smart-limit');
-      if (sortEl && parsed.sort) sortEl.value = parsed.sort;
+      if (sortEl && typeof parsed.sort === 'string') sortEl.value = parsed.sort;
       if (limitEl && parsed.limit > 0) limitEl.value = String(parsed.limit);
       if (parsed.root) state = hydrateGroup(parsed.root);
     } catch (e) {}

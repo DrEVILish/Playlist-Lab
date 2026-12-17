@@ -102,6 +102,31 @@ func runMigrations(sqlDB *sql.DB) error {
 	`); err != nil {
 		return fmt.Errorf("backfilling user_servers.is_default: %w", err)
 	}
+	// Backfill sessions.user_id for pre-migration sessions so OAuth state
+	// checks, Settings > Sessions, and user deletion find them.
+	if _, err := sqlDB.Exec(`
+		UPDATE sessions
+		SET user_id = CAST(json_extract(sess, '$.userId') AS INTEGER)
+		WHERE user_id IS NULL AND json_extract(sess, '$.userId') IS NOT NULL
+	`); err != nil {
+		return fmt.Errorf("backfilling sessions.user_id: %w", err)
+	}
+	// Deduplicate any historical duplicate playlist_sources rows before
+	// enforcing uniqueness at the schema level.
+	if _, err := sqlDB.Exec(`
+		DELETE FROM playlist_sources
+		WHERE id NOT IN (
+			SELECT MIN(id) FROM playlist_sources GROUP BY playlist_id, source, source_url
+		)
+	`); err != nil {
+		return fmt.Errorf("deduplicating playlist_sources: %w", err)
+	}
+	if _, err := sqlDB.Exec(`
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_playlist_sources_unique
+		ON playlist_sources(playlist_id, source, source_url)
+	`); err != nil {
+		return fmt.Errorf("creating playlist_sources unique index: %w", err)
+	}
 	return nil
 }
 
