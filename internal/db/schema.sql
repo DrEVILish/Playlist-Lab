@@ -435,3 +435,18 @@ CREATE INDEX IF NOT EXISTS idx_collections_server_id ON collections(server_id);
 CREATE INDEX IF NOT EXISTS idx_schedules_playlist_id ON schedules(playlist_id);
 CREATE INDEX IF NOT EXISTS idx_schedule_executions_user_started ON schedule_executions(user_id, started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_deemix_downloads_created_at ON deemix_downloads(created_at);
+
+-- Constituent sources for merged playlists. Each row preserves one
+-- independent external source (e.g. Spotify, Deezer, Billboard) so a
+-- single Plex playlist can aggregate multiple sources on every refresh.
+CREATE TABLE IF NOT EXISTS playlist_sources (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  playlist_id INTEGER NOT NULL,
+  source TEXT NOT NULL,
+  source_url TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  position INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY (playlist_id) REFERENCES playlists(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_playlist_sources_playlist_id ON playlist_sources(playlist_id);

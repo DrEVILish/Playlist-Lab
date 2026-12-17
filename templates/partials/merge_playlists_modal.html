@@ -1,0 +1,43 @@
+{{define "partials/merge_playlists_modal.html"}}
+<div class="modal-overlay">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="merge-modal-title">
+    <div class="modal-header">
+      <h2 id="merge-modal-title">Merge playlists</h2>
+      <button type="button" class="btn-close" aria-label="Close" onclick="this.closest('.modal-overlay').remove()"></button>
+    </div>
+    <form hx-post="/playlists/merge" hx-swap="none" hx-disabled-elt="find button[type='submit']"
+      hx-on::after:request="if(event.detail.ctx && event.detail.ctx.response && event.detail.ctx.response.ok) this.closest('.modal-overlay').remove()">
+      <div class="modal-body stack">
+        <p class="text-muted">Combine two or more playlists into one Plex playlist while keeping each playlist's independent source. On refresh, all sources are fetched and aggregated (if any source fails, the refresh stops without modifying Plex). The original separate playlists will be removed from Plex.</p>
+
+        <div class="field">
+          <label class="label" for="merge-target-name">Merged playlist name</label>
+          <input id="merge-target-name" type="text" name="targetName" class="input input-sm" placeholder="e.g. Combined Charts" required autofocus>
+        </div>
+
+        <div class="field">
+          <label class="label">Select playlists to merge (at least 2)</label>
+          {{if not .Playlists}}
+          <p class="field-hint">No audio playlists found on this Plex server.</p>
+          {{else}}
+          <div class="list scroll" style="max-height: 18rem;">
+            {{range .Playlists}}
+            <label class="list-item row is-items-center is-gap-s" style="cursor: pointer;">
+              <input type="checkbox" class="checkbox" name="id" value="{{.PlexID}}">
+              <span class="flex-1">{{.Name}}</span>
+              <span class="badge">{{sourceLabel .Source}}{{if gt .SourceCount 1}} ({{.SourceCount}}){{end}}</span>
+              <span class="mono text-muted">{{.TrackCount}} tracks</span>
+            </label>
+            {{end}}
+          </div>
+          {{end}}
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary btn-sm" onclick="this.closest('.modal-overlay').remove()">Cancel</button>
+        <button type="submit" class="btn btn-primary btn-sm">Merge &amp; remove originals</button>
+      </div>
+    </form>
+  </div>
+</div>
+{{end}}

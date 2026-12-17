@@ -1,0 +1,53 @@
+{{define "partials/manage_sources_modal.html"}}
+<div class="modal-overlay">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="sources-modal-title">
+    <div class="modal-header">
+      <h2 id="sources-modal-title">Sources &mdash; {{.Playlist.Name}}</h2>
+      <button type="button" class="btn-close" aria-label="Close" onclick="this.closest('.modal-overlay').remove(); location.reload();"></button>
+    </div>
+    <div class="modal-body stack">
+      <p class="text-muted">Every source listed below is fetched independently when this playlist refreshes and aggregated into one Plex playlist. If any source fails, the refresh stops with an error.</p>
+
+      {{if .Sources}}
+      <ul class="list">
+        {{range .Sources}}
+        <li class="list-item row is-items-center is-gap-s">
+          <span class="badge">{{sourceLabel .Source}}</span>
+          <div class="stack flex-1" style="gap: 0.1rem; min-width: 0;">
+            {{if .Name}}<strong class="text-truncate">{{.Name}}</strong>{{end}}
+            <a href="{{.SourceURL}}" target="_blank" rel="noopener noreferrer" class="mono text-muted text-truncate" style="font-size: 0.8em;">{{.SourceURL}}</a>
+          </div>
+          <button type="button" class="btn btn-ghost btn-icon btn-sm" title="Remove source" aria-label="Remove {{.SourceURL}}"
+            hx-delete="/playlists/{{$.Playlist.PlexPlaylistID}}/sources/{{.ID}}" hx-target="#modal-root" hx-swap="innerHTML"
+            hx-confirm="Remove this source from {{$.Playlist.Name}}?">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+          </button>
+        </li>
+        {{end}}
+      </ul>
+      {{else if .Playlist.SourceURL.Valid}}
+      <ul class="list">
+        <li class="list-item row is-items-center is-gap-s">
+          <span class="badge">{{sourceLabel .Playlist.Source}}</span>
+          <a href="{{.Playlist.SourceURL.String}}" target="_blank" rel="noopener noreferrer" class="mono text-muted text-truncate flex-1" style="font-size: 0.8em;">{{.Playlist.SourceURL.String}}</a>
+        </li>
+      </ul>
+      {{else}}
+      <p class="field-hint">No external sources attached yet. Add a playlist URL below to make this playlist refreshable.</p>
+      {{end}}
+
+      <form class="stack stack-sm" hx-post="/playlists/{{.Playlist.PlexPlaylistID}}/sources" hx-target="#modal-root" hx-swap="innerHTML">
+        <div class="field-group-title">Add another source</div>
+        <div class="row is-wrap is-items-center is-gap-s">
+          <input type="url" name="sourceUrl" class="input input-sm flex-grow" placeholder="Paste Spotify, Deezer, Billboard, Apple, YouTube URL…" required>
+          <input type="text" name="name" class="input input-sm" style="width: 10rem;" placeholder="Label (optional)">
+          <button type="submit" class="btn btn-primary btn-sm">Add</button>
+        </div>
+      </form>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-secondary btn-sm" onclick="this.closest('.modal-overlay').remove(); location.reload();">Done</button>
+    </div>
+  </div>
+</div>
+{{end}}

@@ -62,7 +62,11 @@ func RegisterPlaylists(r chi.Router, mw *auth.Middleware, h *PlaylistsHandler) {
 		r.Post("/playlists/{plexId}/cover", h.uploadCover)
 		r.Get("/playlists/{plexId}/search-tracks", h.searchTracks)
 		r.Post("/playlists/{plexId}/tracks", h.addTracks)
+		r.Get("/playlists/merge/form", h.mergeForm)
 		r.Post("/playlists/merge", h.merge)
+		r.Get("/playlists/{plexId}/sources", h.sourcesForm)
+		r.Post("/playlists/{plexId}/sources", h.addSource)
+		r.Delete("/playlists/{plexId}/sources/{sourceId}", h.deleteSource)
 		r.Get("/playlists/{plexId}/share", h.shareForm)
 		r.Post("/playlists/{plexId}/share", h.share)
 		r.Get("/playlists/shared-with-me", h.sharedWithMe)
@@ -90,6 +94,7 @@ type playlistRow struct {
 	Name           string
 	Source         string
 	SourceURL      string
+	Sources        []db.PlaylistSource
 	CoverURL       string
 	TrackCount     int
 	Duration       int64
@@ -202,6 +207,15 @@ func (h *PlaylistsHandler) loadPlaylistRows(user *db.User, client *plex.Client, 
 	}
 
 	deemixReady := h.deemixReady()
+	trackedIDs := make([]int64, 0, len(trackedByPlexID))
+	for _, t := range trackedByPlexID {
+		trackedIDs = append(trackedIDs, t.ID)
+	}
+	sourcesByPlaylistID, err := db.GetPlaylistSourcesByPlaylistIDs(h.DB, trackedIDs)
+	if err != nil {
+		slog.Error("failed to load playlist sources", "error", err)
+	}
+
 	var rows []playlistRow
 	totalMissing, totalAttention := len(missingTracks), 0
 	for _, p := range plexPlaylists {
@@ -220,6 +234,7 @@ func (h *PlaylistsHandler) loadPlaylistRows(user *db.User, client *plex.Client, 
 		if t, ok := trackedByPlexID[p.RatingKey]; ok {
 			row.Source = t.Source
 			row.SourceURL = t.SourceURL.String
+			row.Sources = sourcesByPlaylistID[t.ID]
 			row.DBID = t.ID
 			if t.CreatedAt != 0 {
 				row.CreatedAt = t.CreatedAt
@@ -463,7 +478,7 @@ func filterRows(rows []playlistRow, f rowFilter) []playlistRow {
 		if search != "" && !strings.Contains(strings.ToLower(row.Name), search) {
 			continue
 		}
-		if f.Source != "" && row.Source != f.Source {
+		if f.Source != "" && !rowMatchesSource(row, f.Source) {
 			continue
 		}
 		if f.Attention == "1" && !row.NeedsAttention {
@@ -970,10 +985,70 @@ func (h *PlaylistsHandler) bulkDelete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-// merge combines two or more Plex playlists' tracks (deduped by rating
-// key) into a new playlist, or appends them onto an existing one. Runs
-// through the action queue, since fetching every source playlist's tracks
-// can take a while.
+// mergeForm renders the modal for picking 2+ playlists to merge into one
+// live multi-source Plex playlist.
+func (h *PlaylistsHandler) mergeForm(w http.ResponseWriter, r *http.Request) {
+	user := auth.CurrentUser(r)
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
+	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
+		http.Error(w, "no server/library selected", http.StatusBadRequest)
+		return
+	}
+	plexPlaylists, err := client.GetPlaylists()
+	if err != nil {
+		http.Error(w, "failed to load playlists from Plex", http.StatusBadGateway)
+		return
+	}
+	tracked, _ := db.GetUserPlaylistsForServer(h.DB, user.ID, userServer.ServerClientID)
+	trackedByPlexID := make(map[string]db.Playlist, len(tracked))
+	trackedIDs := make([]int64, 0, len(tracked))
+	for _, t := range tracked {
+		trackedByPlexID[t.PlexPlaylistID] = t
+		trackedIDs = append(trackedIDs, t.ID)
+	}
+	sourcesByID, _ := db.GetPlaylistSourcesByPlaylistIDs(h.DB, trackedIDs)
+
+	type mergeOption struct {
+		PlexID      string
+		Name        string
+		Source      string
+		SourceCount int
+		TrackCount  int
+		HasSource   bool
+	}
+	var options []mergeOption
+	for _, p := range plexPlaylists {
+		if p.PlaylistType != "audio" {
+			continue
+		}
+		opt := mergeOption{
+			PlexID: p.RatingKey, Name: cleanPlaylistName(p.Title),
+			Source: "plex", TrackCount: p.LeafCount,
+		}
+		if t, ok := trackedByPlexID[p.RatingKey]; ok {
+			opt.Source = t.Source
+			if srcs := sourcesByID[t.ID]; len(srcs) > 0 {
+				opt.SourceCount = len(srcs)
+				opt.HasSource = true
+			} else if t.SourceURL.Valid && t.SourceURL.String != "" {
+				opt.SourceCount = 1
+				opt.HasSource = true
+			}
+		}
+		options = append(options, opt)
+	}
+	sort.Slice(options, func(i, j int) bool {
+		return strings.ToLower(options[i].Name) < strings.ToLower(options[j].Name)
+	})
+	h.Tmpl.RenderPartial(w, "partials/merge_playlists_modal.html", map[string]any{
+		"Playlists": options,
+	})
+}
+
+// merge combines two or more playlists into one live merged playlist in Plex,
+// preserving every constituent playlist's independent external source in
+// playlist_sources so future refreshes aggregate all of them, and removes
+// the original separate playlists from Plex (and their local rows).
 func (h *PlaylistsHandler) merge(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	_ = r.ParseForm()
@@ -996,6 +1071,11 @@ func (h *PlaylistsHandler) merge(w http.ResponseWriter, r *http.Request) {
 	h.Queue.Enqueue(user.ID, "Merge playlists", notifications.TypeAction, func(notificationID string) error {
 		seen := make(map[string]bool)
 		var merged []string
+		var collectedSources []db.PlaylistSource
+		var origTracked []db.Playlist
+		var origMissing []db.NewMissingTrack
+		seenMissing := make(map[string]bool)
+
 		for _, id := range sourceIDs {
 			tracks, err := client.GetPlaylistTracks(id)
 			if err != nil {
@@ -1005,6 +1085,33 @@ func (h *PlaylistsHandler) merge(w http.ResponseWriter, r *http.Request) {
 				if t.RatingKey != "" && !seen[t.RatingKey] {
 					seen[t.RatingKey] = true
 					merged = append(merged, t.RatingKey)
+				}
+			}
+			if tracked, err := db.GetPlaylistByPlexIDForServer(h.DB, user.ID, userServer.ServerClientID, id); err == nil && tracked != nil {
+				origTracked = append(origTracked, *tracked)
+				if existingSrcs, err := db.GetPlaylistSources(h.DB, tracked.ID); err == nil && len(existingSrcs) > 0 {
+					collectedSources = append(collectedSources, existingSrcs...)
+				} else if tracked.SourceURL.Valid && strings.TrimSpace(tracked.SourceURL.String) != "" {
+					collectedSources = append(collectedSources, db.PlaylistSource{
+						Source:    tracked.Source,
+						SourceURL: tracked.SourceURL.String,
+						Name:      tracked.Name,
+					})
+				}
+				if missing, err := db.GetUserMissingTracks(h.DB, user.ID); err == nil {
+					for _, m := range missing {
+						if m.PlaylistID != tracked.ID {
+							continue
+						}
+						key := strings.ToLower(m.Title) + "\x00" + strings.ToLower(m.Artist)
+						if !seenMissing[key] {
+							seenMissing[key] = true
+							origMissing = append(origMissing, db.NewMissingTrack{
+								Title: m.Title, Artist: m.Artist, Album: m.Album.String,
+								Position: len(origMissing), Source: m.Source,
+							})
+						}
+					}
 				}
 			}
 		}
@@ -1020,18 +1127,188 @@ func (h *PlaylistsHandler) merge(w http.ResponseWriter, r *http.Request) {
 			trackURIs[i] = client.BuildTrackURI(key, machineID)
 		}
 		libraryURI := client.BuildLibraryURI(userServer.LibraryID.String, machineID)
-		if _, err := client.CreatePlaylist(targetName, libraryURI, trackURIs); err != nil {
+		created, err := client.CreatePlaylist(targetName, libraryURI, trackURIs)
+		if err != nil {
 			return err
 		}
+
+		playlistSource := "plex"
+		if len(collectedSources) > 0 {
+			playlistSource = "merged"
+		}
+		newRow, err := db.CreatePlaylistRowForServer(h.DB, user.ID, userServer.ServerClientID, created.RatingKey, targetName, playlistSource, "")
+		if err != nil {
+			return fmt.Errorf("created playlist in Plex but failed to save merged record: %w", err)
+		}
+		if len(collectedSources) > 0 {
+			if err := db.ReplacePlaylistSources(h.DB, newRow.ID, collectedSources); err != nil {
+				return fmt.Errorf("failed to save merged playlist sources: %w", err)
+			}
+		}
+		if len(origMissing) > 0 {
+			if err := db.AddMissingTracks(h.DB, user.ID, newRow.ID, origMissing); err != nil {
+				slog.Warn("merge: failed to copy missing tracks to merged playlist", "error", err)
+			}
+		}
+
+		// Remove the original separate playlists from Plex and clean up their local rows.
+		for _, id := range sourceIDs {
+			if id == created.RatingKey {
+				continue
+			}
+			if err := client.DeletePlaylist(id); err != nil {
+				slog.Warn("merge: failed to delete original playlist from Plex", "plexId", id, "error", err)
+			}
+		}
+		for _, orig := range origTracked {
+			if orig.ID == newRow.ID {
+				continue
+			}
+			if err := db.DeletePlaylistRow(h.DB, orig.ID); err != nil {
+				slog.Warn("merge: failed to delete original playlist row", "playlistId", orig.ID, "error", err)
+			}
+		}
+
 		status, progress := notifications.StatusSuccess, 100
 		h.Notifications.Update(user.ID, notificationID, notifications.Patch{
 			Status: &status, Progress: &progress,
-			Detail: strPtr(fmt.Sprintf("Merged %d tracks into %q", len(merged), targetName)),
+			Detail: strPtr(fmt.Sprintf("Merged %d playlists (%d tracks) into %q", len(sourceIDs), len(merged), targetName)),
 		})
 		return nil
 	})
 	w.Header().Set("HX-Redirect", "/")
 	w.WriteHeader(http.StatusOK)
+}
+
+func rowMatchesSource(row playlistRow, want string) bool {
+	if row.Source == want {
+		return true
+	}
+	for _, s := range row.Sources {
+		if s.Source == want {
+			return true
+		}
+	}
+	return false
+}
+
+// detectSourceFromURL maps a pasted playlist URL to its source id using
+// import.go's sourceHosts table, falling back to fallback if unknown.
+func detectSourceFromURL(rawURL, fallback string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Host == "" {
+		return fallback
+	}
+	host := strings.ToLower(u.Hostname())
+	for _, sh := range sourceHosts {
+		if host == sh.host || strings.HasSuffix(host, "."+sh.host) {
+			return sh.source
+		}
+	}
+	return fallback
+}
+
+func (h *PlaylistsHandler) sourcesForm(w http.ResponseWriter, r *http.Request) {
+	user := auth.CurrentUser(r)
+	plexID := chi.URLParam(r, "plexId")
+	_, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
+	if err != nil || userServer == nil {
+		http.Error(w, "no server selected", http.StatusBadRequest)
+		return
+	}
+	pl, err := db.GetPlaylistByPlexIDForServer(h.DB, user.ID, userServer.ServerClientID, plexID)
+	if err != nil || pl == nil {
+		http.Error(w, "playlist not tracked", http.StatusNotFound)
+		return
+	}
+	sources, err := db.GetPlaylistSources(h.DB, pl.ID)
+	if err != nil {
+		http.Error(w, "failed to load sources", http.StatusInternalServerError)
+		return
+	}
+	h.Tmpl.RenderPartial(w, "partials/manage_sources_modal.html", map[string]any{
+		"Playlist": pl,
+		"Sources":  sources,
+	})
+}
+
+func (h *PlaylistsHandler) addSource(w http.ResponseWriter, r *http.Request) {
+	user := auth.CurrentUser(r)
+	plexID := chi.URLParam(r, "plexId")
+	_ = r.ParseForm()
+	sourceURL := strings.TrimSpace(r.FormValue("sourceUrl"))
+	sourceName := strings.TrimSpace(r.FormValue("name"))
+	pickedSource := strings.TrimSpace(r.FormValue("source"))
+	if sourceURL == "" {
+		http.Error(w, "Paste a source playlist URL.", http.StatusBadRequest)
+		return
+	}
+	detected := detectSourceFromURL(sourceURL, pickedSource)
+	if detected == "" {
+		http.Error(w, "Could not detect source from URL — pick a source from the dropdown.", http.StatusBadRequest)
+		return
+	}
+	_, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
+	if err != nil || userServer == nil {
+		http.Error(w, "no server selected", http.StatusBadRequest)
+		return
+	}
+	pl, err := db.GetPlaylistByPlexIDForServer(h.DB, user.ID, userServer.ServerClientID, plexID)
+	if err != nil || pl == nil {
+		http.Error(w, "playlist not tracked", http.StatusNotFound)
+		return
+	}
+	existing, err := db.GetPlaylistSources(h.DB, pl.ID)
+	if err != nil {
+		http.Error(w, "failed to load sources", http.StatusInternalServerError)
+		return
+	}
+	// If this playlist was a single-source playlist, seed playlist_sources with
+	// its original source first so both sources are preserved.
+	if len(existing) == 0 && pl.SourceURL.Valid && strings.TrimSpace(pl.SourceURL.String) != "" && pl.Source != "merged" {
+		if _, err := db.AddPlaylistSource(h.DB, pl.ID, pl.Source, pl.SourceURL.String, pl.Name); err != nil {
+			http.Error(w, "failed to preserve existing source", http.StatusInternalServerError)
+			return
+		}
+	}
+	if _, err := db.AddPlaylistSource(h.DB, pl.ID, detected, sourceURL, sourceName); err != nil {
+		http.Error(w, "failed to add source", http.StatusInternalServerError)
+		return
+	}
+	if pl.Source != "merged" {
+		_ = db.UpdatePlaylistSource(h.DB, pl.ID, "merged", "")
+	}
+	h.sourcesForm(w, r)
+}
+
+func (h *PlaylistsHandler) deleteSource(w http.ResponseWriter, r *http.Request) {
+	user := auth.CurrentUser(r)
+	plexID := chi.URLParam(r, "plexId")
+	sourceID, err := strconv.ParseInt(chi.URLParam(r, "sourceId"), 10, 64)
+	if err != nil {
+		http.Error(w, "invalid source id", http.StatusBadRequest)
+		return
+	}
+	_, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
+	if err != nil || userServer == nil {
+		http.Error(w, "no server selected", http.StatusBadRequest)
+		return
+	}
+	pl, err := db.GetPlaylistByPlexIDForServer(h.DB, user.ID, userServer.ServerClientID, plexID)
+	if err != nil || pl == nil {
+		http.Error(w, "playlist not tracked", http.StatusNotFound)
+		return
+	}
+	if err := db.DeletePlaylistSource(h.DB, pl.ID, sourceID); err != nil {
+		http.Error(w, "failed to remove source", http.StatusInternalServerError)
+		return
+	}
+	remaining, _ := db.GetPlaylistSources(h.DB, pl.ID)
+	if len(remaining) == 1 && pl.Source == "merged" {
+		_ = db.UpdatePlaylistSource(h.DB, pl.ID, remaining[0].Source, remaining[0].SourceURL)
+		_ = db.DeletePlaylistSource(h.DB, pl.ID, remaining[0].ID)
+	}
+	h.sourcesForm(w, r)
 }
 
 func strPtr(s string) *string { return &s }

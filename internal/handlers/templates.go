@@ -36,7 +36,7 @@ var sourceLabels = map[string]string{
 	"billboard": "Billboard", "deezer": "Deezer", "lastfm": "Last.fm",
 	"listenbrainz": "ListenBrainz", "plex": "Plex", "qobuz": "Qobuz",
 	"spotify": "Spotify", "tidal": "Tidal", "youtube": "YouTube",
-	"youtube-music": "YouTube Music", "ai": "AI", "file": "File",
+	"youtube-music": "YouTube Music", "ai": "AI", "file": "File", "merged": "Merged",
 }
 
 // facetExampleWords backs the "facetExample" template func above - one

@@ -129,6 +129,15 @@ func DeletePlaylistRow(sqlDB *sql.DB, id int64) error {
 	return err
 }
 
+// UpdatePlaylistSource updates a tracked playlist's source type and optional
+// primary source URL (e.g. promoting a single-source playlist to "merged"
+// when a second source is attached, or reverting when only one remains).
+func UpdatePlaylistSource(sqlDB *sql.DB, id int64, source, sourceURL string) error {
+	_, err := sqlDB.Exec("UPDATE playlists SET source = ?, source_url = ?, updated_at = ? WHERE id = ?",
+		source, nullIfEmpty(sourceURL), time.Now().Unix(), id)
+	return err
+}
+
 // GetPlaylistCount is the total-playlists-across-all-users figure for the
 // admin Stats tab.
 func GetPlaylistCount(sqlDB *sql.DB) (int, error) {

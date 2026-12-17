@@ -356,16 +356,30 @@ func executePlaylistRefresh(d Deps, s db.Schedule) error {
 		}
 	}
 	client := buildClient(d, user, server)
-	sourceIdentifier := playlist.SourceURL.String
-	if sourceIdentifier == "" {
-		sourceIdentifier = playlist.PlexPlaylistID
-	}
 	accumulate := s.ParsedConfig().UpdateMode == "accumulate"
 	ctx, cancel := context.WithTimeout(context.Background(), playlistRefreshTimeout)
 	defer cancel()
-	result, err := importsvc.ImportPlaylist(ctx, d.Registry, d.DB, client, playlist.Source, sourceIdentifier,
-		importsvc.Options{UserID: s.UserID, LibraryID: server.LibraryID.String, StrictSearch: !accumulate}, nil,
-		func() bool { return ctx.Err() != nil })
+
+	var result *importsvc.Result
+	sources, srcErr := db.GetPlaylistSources(d.DB, playlist.ID)
+	if srcErr != nil {
+		return fail(fmt.Errorf("loading playlist sources: %w", srcErr))
+	}
+	if playlist.Source == "merged" || len(sources) > 0 {
+		if len(sources) == 0 {
+			return fail(errors.New("merged playlist has no sources configured"))
+		}
+		result, err = importMergedSources(ctx, d.Registry, d.DB, client, sources,
+			importsvc.Options{UserID: s.UserID, LibraryID: server.LibraryID.String, StrictSearch: !accumulate})
+	} else {
+		sourceIdentifier := playlist.SourceURL.String
+		if sourceIdentifier == "" {
+			sourceIdentifier = playlist.PlexPlaylistID
+		}
+		result, err = importsvc.ImportPlaylist(ctx, d.Registry, d.DB, client, playlist.Source, sourceIdentifier,
+			importsvc.Options{UserID: s.UserID, LibraryID: server.LibraryID.String, StrictSearch: !accumulate}, nil,
+			func() bool { return ctx.Err() != nil })
+	}
 	if err != nil {
 		return fail(err)
 	}
@@ -429,6 +443,47 @@ func executePlaylistRefresh(d Deps, s db.Schedule) error {
 		return fail(err)
 	}
 	return db.CompleteScheduleExecution(d.DB, executionID, "success", result.MatchedCount, len(result.Unmatched), "")
+}
+
+// importMergedSources fetches and matches every constituent source of a merged
+// playlist in order and aggregates their matched & unmatched tracks. If ANY
+// source fails, it aborts immediately and returns an error so Plex is never
+// partially overwritten.
+func importMergedSources(
+	ctx context.Context,
+	registry *adapters.Registry,
+	sqlDB *sql.DB,
+	client *plex.Client,
+	sources []db.PlaylistSource,
+	opts importsvc.Options,
+) (*importsvc.Result, error) {
+	agg := &importsvc.Result{}
+	seenUnmatched := make(map[string]bool)
+	for _, src := range sources {
+		res, err := importsvc.ImportPlaylist(ctx, registry, sqlDB, client, src.Source, src.SourceURL, opts, nil,
+			func() bool { return ctx.Err() != nil })
+		if err != nil {
+			label := src.Name
+			if label == "" {
+				label = src.SourceURL
+			}
+			return nil, fmt.Errorf("source %q (%s) failed: %w", label, src.Source, err)
+		}
+		if agg.CoverURL == "" && res.CoverURL != "" {
+			agg.CoverURL = res.CoverURL
+		}
+		agg.Matched = append(agg.Matched, res.Matched...)
+		for _, u := range res.Unmatched {
+			key := strings.ToLower(strings.TrimSpace(u.Title)) + "\x00" + strings.ToLower(strings.TrimSpace(u.Artist))
+			if !seenUnmatched[key] {
+				seenUnmatched[key] = true
+				agg.Unmatched = append(agg.Unmatched, u)
+			}
+		}
+	}
+	agg.Matched = matching.DedupeByPlexRatingKey(agg.Matched)
+	agg.MatchedCount = len(agg.Matched)
+	return agg, nil
 }
 
 // resolveTargetPlaylistID picks the playlist to write into: a refresh/mix-

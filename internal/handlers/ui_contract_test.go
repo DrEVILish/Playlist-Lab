@@ -87,7 +87,7 @@ func TestUIContract_TemplatesStaticChecks(t *testing.T) {
 	bulkBarRe := regexp.MustCompile(`<div\b[^>]*data-bulk-bar[^>]*>`)
 	for path, content := range files {
 		for _, tag := range modalDivRe.FindAllString(content, -1) {
-			if strings.Contains(tag, "modal-overlay") || strings.Contains(tag, "modal-header") || strings.Contains(tag, "modal-footer") {
+			if strings.Contains(tag, "modal-overlay") || strings.Contains(tag, "modal-header") || strings.Contains(tag, "modal-footer") || strings.Contains(tag, "modal-body") {
 				continue
 			}
 			if !strings.Contains(tag, `role="dialog"`) || !strings.Contains(tag, `aria-modal="true"`) {

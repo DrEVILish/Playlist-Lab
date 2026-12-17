@@ -11,6 +11,7 @@
     <div class="cluster cluster-sm push">
       <a class="btn btn-primary btn-sm" href="/import">Browse charts</a>
       <a class="btn btn-secondary btn-sm" href="/mixes">Generate mix</a>
+      <button type="button" class="btn btn-secondary btn-sm" hx-get="/playlists/merge/form" hx-target="#modal-root" hx-swap="innerHTML">Merge</button>
       <button type="button" class="btn btn-ghost btn-icon btn-sm" popovertarget="playlists-page-menu" title="More" aria-label="More playlist actions">
         <svg class="icon" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
       </button>
@@ -370,7 +371,13 @@
 {{end}}
 
 {{define "playlistSource"}}
-{{- if .SourceURL -}}
+{{- if .Sources -}}
+<span class="source-logo-stack" aria-label="Merged from {{len .Sources}} sources">
+{{- range .Sources -}}
+<a class="source-logo-link" href="{{.SourceURL}}" target="_blank" rel="noopener noreferrer" title="{{if .Name}}{{.Name}} ({{sourceLabel .Source}}){{else}}Open on {{sourceLabel .Source}}{{end}}" aria-label="{{if .Name}}Open {{.Name}} on {{sourceLabel .Source}}{{else}}Open on {{sourceLabel .Source}}{{end}}">{{template "playlistSourceIcon" .Source}}</a>
+{{- end -}}
+</span>
+{{- else if .SourceURL -}}
 <a class="source-logo-link" href="{{.SourceURL}}" target="_blank" rel="noopener noreferrer" title="Open on {{sourceLabel .Source}}" aria-label="Open on {{sourceLabel .Source}}">{{template "playlistSourceIcon" .Source}}</a>
 {{- else -}}
 <span class="source-logo" title="{{sourceLabel .Source}}" aria-label="{{sourceLabel .Source}}">{{template "playlistSourceIcon" .Source}}</span>
@@ -382,6 +389,7 @@
 {{define "playlistRowActions"}}
 <a class="context-menu-item" role="menuitem" href="/playlists/{{.PlexID}}">Edit tracks</a>
 {{if .DBID}}
+<button type="button" class="context-menu-item" role="menuitem" hx-get="/playlists/{{.PlexID}}/sources" hx-target="#modal-root" hx-swap="innerHTML">Manage sources&hellip;{{if .Sources}} ({{len .Sources}}){{end}}</button>
 <button type="button" class="context-menu-item" role="menuitem" hx-get="/playlists/{{.PlexID}}/schedule" hx-target="#modal-root" hx-swap="innerHTML">{{if .ScheduleID}}Manage schedule&hellip;{{else}}Create schedule&hellip;{{end}}</button>
 {{if .ScheduleID}}
 <button type="button" class="context-menu-item" role="menuitem" hx-post="/schedules/{{.ScheduleID}}/run" hx-swap="none" hx-confirm="Re-fetch &quot;{{.Name}}&quot; from its source now?">Re-import from source</button>
