@@ -1,0 +1,394 @@
+{{define "content"}}
+<div class="stack">
+  <h1 class="visually-hidden">Smart Playlist Builder</h1>
+
+  <div class="toolbar is-plain">
+    <a class="btn btn-ghost btn-sm" href="/">&larr; Playlists</a>
+    <span class="text-muted">Custom Smart Playlist (live in Plex &amp; Plexamp)</span>
+  </div>
+
+  {{if not .HasServer}}
+  <div class="alert alert-warning">Pick a Plex server and music library first: <a href="/setup">set up your server</a>.</div>
+  {{else}}
+
+  <datalist id="facet-genre">{{range .Genres}}<option value="{{.}}">{{end}}</datalist>
+  <datalist id="facet-mood">{{range .Moods}}<option value="{{.}}">{{end}}</datalist>
+  <datalist id="facet-country">{{range .Countries}}<option value="{{.}}">{{end}}</datalist>
+  <datalist id="facet-collection">{{range .Collections}}<option value="{{.}}">{{end}}</datalist>
+  <datalist id="facet-codec">
+    <option value="flac">
+    <option value="alac">
+    <option value="mp3">
+    <option value="aac">
+    <option value="opus">
+    <option value="ogg">
+    <option value="wav">
+  </datalist>
+
+  <form id="smart-builder-form" class="stack" hx-post="/playlists/smart" hx-swap="none" hx-disabled-elt="#smart-save-btn">
+    <input type="hidden" id="smart-spec-json" name="specJSON" value="">
+
+    <!-- Top Plex-style custom filter + save bar -->
+    <section class="panel stack">
+      <div class="row is-wrap is-items-center is-gap-s">
+        <input id="smart-title" type="text" name="title" class="input input-sm flex-grow" placeholder="Smart playlist name (e.g. Unplayed 4-Star Rock)…" required>
+        <div class="cluster cluster-sm">
+          <label class="label" for="smart-sort" style="margin: 0;">Sort</label>
+          <select id="smart-sort" class="select input-sm is-auto" onchange="smartBuilder.onChange()">
+            <option value="random">Random</option>
+            <option value="addedAt:desc">Date Added (newest)</option>
+            <option value="addedAt:asc">Date Added (oldest)</option>
+            <option value="lastViewedAt:desc">Last Played (recent)</option>
+            <option value="lastViewedAt:asc">Last Played (oldest)</option>
+            <option value="viewCount:desc">Most Played</option>
+            <option value="viewCount:asc">Least Played</option>
+            <option value="userRating:desc">Highest Rated</option>
+            <option value="parentYear:desc">Release Year (newest)</option>
+            <option value="parentYear:asc">Release Year (oldest)</option>
+            <option value="titleSort:asc">Track Title (A&ndash;Z)</option>
+            <option value="artist.titleSort:asc">Artist (A&ndash;Z)</option>
+          </select>
+          <label class="label" for="smart-limit" style="margin: 0;">Limit</label>
+          <input id="smart-limit" type="number" min="1" max="10000" class="input input-sm" style="width: 5.5rem;" placeholder="All" oninput="smartBuilder.onChange()">
+          <button type="submit" id="smart-save-btn" class="btn btn-primary btn-sm" onclick="smartBuilder.syncHidden()">Save as Smart Playlist</button>
+        </div>
+      </div>
+
+      <!-- Root rule group container (rendered & managed by smartBuilder below,
+           mirroring Plex Web / Plexamp's recursive Match all/any rule groups) -->
+      <div id="smart-root-container" class="stack stack-sm"></div>
+
+      <div class="row is-wrap is-items-center is-justify-between is-gap-s">
+        <span class="field-hint">Tip: nest rule groups to combine AND / OR conditions (e.g. <em>Genre is Rock OR Indie</em> AND <em>Rating at least 4★</em>).</span>
+        <div class="cluster cluster-sm">
+          <button type="button" class="btn btn-ghost btn-sm" onclick="smartBuilder.reset()">Reset</button>
+          <button type="button" id="smart-preview-btn" class="btn btn-secondary btn-sm"
+            hx-post="/playlists/smart/preview" hx-include="#smart-spec-json" hx-target="#smart-playlist-preview" hx-swap="innerHTML"
+            onclick="smartBuilder.syncHidden()">Preview matches</button>
+        </div>
+      </div>
+    </section>
+  </form>
+
+  <!-- Live matching tracks view (just like Plex Web's filtered library below the rule bar) -->
+  <section id="smart-playlist-preview" class="stack" aria-live="polite">
+    <p class="field-hint">Add a rule value above to preview matching tracks from your Plex library.</p>
+  </section>
+
+  {{end}}
+</div>
+
+<script>
+(function () {
+  var FIELDS = [
+    { group: 'Track', value: 'track.userRating', label: 'Track Rating', kind: 'rating' },
+    { group: 'Track', value: 'track.viewCount', label: 'Track Plays', kind: 'int', placeholder: 'e.g. 0' },
+    { group: 'Track', value: 'track.skipCount', label: 'Track Skips', kind: 'int', placeholder: 'e.g. 0' },
+    { group: 'Track', value: 'track.lastViewedAt', label: 'Track Last Played', kind: 'date' },
+    { group: 'Track', value: 'track.addedAt', label: 'Track Date Added', kind: 'date' },
+    { group: 'Track', value: 'track.title', label: 'Track Title', kind: 'string', placeholder: 'e.g. Live' },
+    { group: 'Track', value: 'track.mood', label: 'Track Mood', kind: 'tag', list: 'facet-mood', placeholder: 'e.g. Chill' },
+    { group: 'Track', value: 'track.audioCodec', label: 'Audio Codec', kind: 'tag', list: 'facet-codec', placeholder: 'e.g. flac' },
+    { group: 'Artist & Album', value: 'artist.genre', label: 'Artist Genre', kind: 'tag', list: 'facet-genre', placeholder: 'e.g. Rock' },
+    { group: 'Artist & Album', value: 'album.genre', label: 'Album Genre', kind: 'tag', list: 'facet-genre', placeholder: 'e.g. Electronic' },
+    { group: 'Artist & Album', value: 'artist.title', label: 'Artist', kind: 'string', placeholder: 'e.g. Radiohead' },
+    { group: 'Artist & Album', value: 'album.title', label: 'Album', kind: 'string', placeholder: 'e.g. OK Computer' },
+    { group: 'Artist & Album', value: 'album.year', label: 'Album Year', kind: 'int', placeholder: 'e.g. 2020' },
+    { group: 'Artist & Album', value: 'album.mood', label: 'Album Mood', kind: 'tag', list: 'facet-mood', placeholder: 'e.g. Energetic' },
+    { group: 'Artist & Album', value: 'album.collection', label: 'Album Collection', kind: 'tag', list: 'facet-collection', placeholder: 'e.g. Favorites' },
+    { group: 'Artist & Album', value: 'artist.country', label: 'Artist Country', kind: 'tag', list: 'facet-country', placeholder: 'e.g. United Kingdom' }
+  ];
+  var FIELD_MAP = {};
+  FIELDS.forEach(function (f) { FIELD_MAP[f.value] = f; });
+
+  var OPS = {
+    tag: [['is', 'is'], ['is_not', 'is not']],
+    string: [['contains', 'contains'], ['is', 'is'], ['is_not', 'is not'], ['begins', 'begins with'], ['ends', 'ends with']],
+    int: [['is', 'is'], ['gte', 'at least'], ['lte', 'at most'], ['gt', 'is greater than'], ['lt', 'is less than'], ['is_not', 'is not']],
+    rating: [['gte', 'at least'], ['is', 'is'], ['lte', 'at most'], ['gt', 'is above'], ['lt', 'is below']],
+    date: [['in_last', 'in the last'], ['not_in_last', 'not in the last']]
+  };
+
+  function defaultRule() {
+    return { field: 'artist.genre', op: 'is', value: '', dateNum: '30', dateUnit: 'd' };
+  }
+  function defaultState() {
+    return { matchMode: 'all', rules: [defaultRule()], groups: [] };
+  }
+
+  var state = defaultState();
+  var previewTimer = null;
+
+  function toSpecGroup(g) {
+    return {
+      matchMode: g.matchMode,
+      rules: g.rules.map(function (r) {
+        var meta = FIELD_MAP[r.field] || FIELD_MAP['artist.genre'];
+        var val = r.value;
+        if (meta.kind === 'date') {
+          val = (r.dateNum || '').trim() ? (r.dateNum.trim() + (r.dateUnit || 'd')) : '';
+        }
+        return { field: r.field, op: r.op, value: val };
+      }),
+      groups: g.groups.map(toSpecGroup)
+    };
+  }
+
+  function hasAnyValue(g) {
+    if (g.rules.some(function (r) {
+      var meta = FIELD_MAP[r.field] || {};
+      return meta.kind === 'date' ? !!(r.dateNum && r.dateNum.trim()) : !!(r.value && r.value.trim());
+    })) return true;
+    return g.groups.some(hasAnyValue);
+  }
+
+  function syncHidden() {
+    var sortEl = document.getElementById('smart-sort');
+    var limitEl = document.getElementById('smart-limit');
+    var titleEl = document.getElementById('smart-title');
+    var hidden = document.getElementById('smart-spec-json');
+    if (!hidden) return;
+    var spec = {
+      title: titleEl ? titleEl.value.trim() : '',
+      sort: sortEl ? sortEl.value : 'random',
+      limit: limitEl && limitEl.value ? parseInt(limitEl.value, 10) || 0 : 0,
+      root: toSpecGroup(state)
+    };
+    hidden.value = JSON.stringify(spec);
+  }
+
+  function schedulePreview() {
+    syncHidden();
+    clearTimeout(previewTimer);
+    if (!hasAnyValue(state)) return;
+    previewTimer = setTimeout(function () {
+      var btn = document.getElementById('smart-preview-btn');
+      if (btn) btn.click();
+    }, 450);
+  }
+
+  function buildFieldSelect(rule) {
+    var sel = document.createElement('select');
+    sel.className = 'select input-sm is-auto';
+    sel.setAttribute('aria-label', 'Filter field');
+    var groups = {};
+    FIELDS.forEach(function (f) {
+      if (!groups[f.group]) {
+        var og = document.createElement('optgroup');
+        og.label = f.group;
+        groups[f.group] = og;
+        sel.appendChild(og);
+      }
+      var opt = document.createElement('option');
+      opt.value = f.value;
+      opt.textContent = f.label;
+      if (f.value === rule.field) opt.selected = true;
+      groups[f.group].appendChild(opt);
+    });
+    sel.addEventListener('change', function () {
+      rule.field = sel.value;
+      var meta = FIELD_MAP[rule.field] || FIELD_MAP['artist.genre'];
+      rule.op = OPS[meta.kind][0][0];
+      if (meta.kind === 'rating' && !rule.value) rule.value = '4';
+      if (meta.kind === 'date' && !rule.dateNum) { rule.dateNum = '30'; rule.dateUnit = 'd'; }
+      render();
+      schedulePreview();
+    });
+    return sel;
+  }
+
+  function buildOpSelect(rule, meta) {
+    var sel = document.createElement('select');
+    sel.className = 'select input-sm is-auto';
+    sel.setAttribute('aria-label', 'Filter operator');
+    (OPS[meta.kind] || OPS.tag).forEach(function (pair) {
+      var opt = document.createElement('option');
+      opt.value = pair[0];
+      opt.textContent = pair[1];
+      if (pair[0] === rule.op) opt.selected = true;
+      sel.appendChild(opt);
+    });
+    sel.addEventListener('change', function () {
+      rule.op = sel.value;
+      schedulePreview();
+    });
+    return sel;
+  }
+
+  function buildValueControl(rule, meta) {
+    if (meta.kind === 'rating') {
+      var sel = document.createElement('select');
+      sel.className = 'select input-sm is-auto';
+      sel.setAttribute('aria-label', 'Star rating');
+      [['5', '★★★★★ (5)'], ['4', '★★★★ (4)'], ['3', '★★★ (3)'], ['2', '★★ (2)'], ['1', '★ (1)'], ['0', 'Unrated (0)']].forEach(function (p) {
+        var o = document.createElement('option');
+        o.value = p[0];
+        o.textContent = p[1];
+        if ((rule.value || '4') === p[0]) o.selected = true;
+        sel.appendChild(o);
+      });
+      if (!rule.value) rule.value = '4';
+      sel.addEventListener('change', function () { rule.value = sel.value; schedulePreview(); });
+      return sel;
+    }
+    if (meta.kind === 'date') {
+      var wrap = document.createElement('span');
+      wrap.className = 'cluster cluster-sm';
+      var num = document.createElement('input');
+      num.type = 'number';
+      num.min = '1';
+      num.className = 'input input-sm';
+      num.style.width = '5rem';
+      num.value = rule.dateNum || '30';
+      num.setAttribute('aria-label', 'Duration amount');
+      num.addEventListener('input', function () { rule.dateNum = num.value; schedulePreview(); });
+
+      var unit = document.createElement('select');
+      unit.className = 'select input-sm is-auto';
+      unit.setAttribute('aria-label', 'Duration unit');
+      [['d', 'Days'], ['w', 'Weeks'], ['m', 'Months'], ['y', 'Years']].forEach(function (u) {
+        var o = document.createElement('option');
+        o.value = u[0];
+        o.textContent = u[1];
+        if ((rule.dateUnit || 'd') === u[0]) o.selected = true;
+        unit.appendChild(o);
+      });
+      unit.addEventListener('change', function () { rule.dateUnit = unit.value; schedulePreview(); });
+      wrap.appendChild(num);
+      wrap.appendChild(unit);
+      return wrap;
+    }
+    var inp = document.createElement('input');
+    inp.type = meta.kind === 'int' ? 'number' : 'text';
+    inp.className = 'input input-sm flex-1';
+    inp.value = rule.value || '';
+    inp.placeholder = meta.placeholder || 'Value';
+    if (meta.list) inp.setAttribute('list', meta.list);
+    inp.addEventListener('input', function () { rule.value = inp.value; schedulePreview(); });
+    return inp;
+  }
+
+  function renderGroup(group, parent, depth) {
+    var box = document.createElement('div');
+    box.className = depth === 0 ? 'smart-group smart-group-root stack stack-sm' : 'smart-group smart-group-nested stack stack-sm';
+
+    // Group header: Match [all/any] of the following:
+    var header = document.createElement('div');
+    header.className = 'row is-wrap is-items-center is-gap-s';
+    var lbl1 = document.createElement('span');
+    lbl1.textContent = 'Match';
+    lbl1.className = 'text-muted';
+    var modeSel = document.createElement('select');
+    modeSel.className = 'select input-sm is-auto';
+    modeSel.setAttribute('aria-label', 'Match mode');
+    [['all', 'all'], ['any', 'any']].forEach(function (m) {
+      var o = document.createElement('option');
+      o.value = m[0];
+      o.textContent = m[1];
+      if (group.matchMode === m[0]) o.selected = true;
+      modeSel.appendChild(o);
+    });
+    modeSel.addEventListener('change', function () { group.matchMode = modeSel.value; schedulePreview(); });
+    var lbl2 = document.createElement('span');
+    lbl2.textContent = 'of the following:';
+    lbl2.className = 'text-muted';
+    header.appendChild(lbl1);
+    header.appendChild(modeSel);
+    header.appendChild(lbl2);
+
+    if (parent) {
+      var rmGroup = document.createElement('button');
+      rmGroup.type = 'button';
+      rmGroup.className = 'btn btn-ghost btn-sm push';
+      rmGroup.textContent = 'Remove group';
+      rmGroup.addEventListener('click', function () {
+        var idx = parent.groups.indexOf(group);
+        if (idx >= 0) parent.groups.splice(idx, 1);
+        render();
+        schedulePreview();
+      });
+      header.appendChild(rmGroup);
+    }
+    box.appendChild(header);
+
+    // Rules
+    group.rules.forEach(function (rule, idx) {
+      var meta = FIELD_MAP[rule.field] || FIELD_MAP['artist.genre'];
+      var row = document.createElement('div');
+      row.className = 'row is-wrap is-items-center is-gap-s smart-rule-row';
+      row.appendChild(buildFieldSelect(rule));
+      row.appendChild(buildOpSelect(rule, meta));
+      row.appendChild(buildValueControl(rule, meta));
+
+      var rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'btn btn-ghost btn-icon btn-sm';
+      rm.setAttribute('aria-label', 'Remove rule');
+      rm.title = 'Remove rule';
+      rm.innerHTML = '&times;';
+      rm.disabled = (depth === 0 && group.rules.length === 1 && group.groups.length === 0);
+      rm.addEventListener('click', function () {
+        group.rules.splice(idx, 1);
+        render();
+        schedulePreview();
+      });
+      row.appendChild(rm);
+      box.appendChild(row);
+    });
+
+    // Nested child groups
+    group.groups.forEach(function (sub) {
+      box.appendChild(renderGroup(sub, group, depth + 1));
+    });
+
+    // Group action bar: + Add Rule | + Add Rule Group (matching Plex Web / Plexamp)
+    var actions = document.createElement('div');
+    actions.className = 'cluster cluster-sm';
+    var addRule = document.createElement('button');
+    addRule.type = 'button';
+    addRule.className = 'btn btn-secondary btn-sm';
+    addRule.textContent = '+ Add Rule';
+    addRule.addEventListener('click', function () {
+      group.rules.push(defaultRule());
+      render();
+    });
+    actions.appendChild(addRule);
+
+    if (depth < 4) {
+      var addGroup = document.createElement('button');
+      addGroup.type = 'button';
+      addGroup.className = 'btn btn-ghost btn-sm';
+      addGroup.textContent = '+ Add Rule Group';
+      addGroup.addEventListener('click', function () {
+        group.groups.push({ matchMode: group.matchMode === 'all' ? 'any' : 'all', rules: [defaultRule()], groups: [] });
+        render();
+      });
+      actions.appendChild(addGroup);
+    }
+    box.appendChild(actions);
+    return box;
+  }
+
+  function render() {
+    var root = document.getElementById('smart-root-container');
+    if (!root) return;
+    root.innerHTML = '';
+    root.appendChild(renderGroup(state, null, 0));
+    syncHidden();
+  }
+
+  window.smartBuilder = {
+    syncHidden: syncHidden,
+    onChange: schedulePreview,
+    reset: function () {
+      state = defaultState();
+      render();
+      var prev = document.getElementById('smart-playlist-preview');
+      if (prev) prev.innerHTML = '<p class="field-hint">Add a rule value above to preview matching tracks from your Plex library.</p>';
+    }
+  };
+
+  render();
+})();
+</script>
+{{end}}

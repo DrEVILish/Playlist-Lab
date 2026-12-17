@@ -73,3 +73,55 @@ func TestSmartPlaylistFormPreviewAndCreate(t *testing.T) {
 		t.Fatalf("plex create query = %q, want smart=1 and mach-1", createdQuery)
 	}
 }
+
+func TestSmartPlaylistPageAndNestedRuleGroupSpecJSON(t *testing.T) {
+	var createdQuery string
+	plexSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/":
+			_, _ = w.Write([]byte(`{"MediaContainer":{"machineIdentifier":"mach-2"}}`))
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/genre"):
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Directory":[{"title":"Indie"},{"title":"Rock"}]}}`))
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/library/sections/"):
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Directory":[]}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/playlists":
+			createdQuery = r.URL.RawQuery
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"smart-2","title":"Nested Mix","smart":true}]}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer plexSrv.Close()
+
+	sqlDB := newTestDB(t)
+	user := newTestUser(t, sqlDB)
+	seedUserServer(t, sqlDB, user.ID, plexSrv.URL)
+
+	h := &PlaylistsHandler{
+		DB:            sqlDB,
+		PlexAuth:      &auth.PlexClient{ClientID: "cid"},
+		Tmpl:          nopTemplates(),
+		Notifications: notifications.NewStore(),
+	}
+
+	// Full Plex-style builder page loads library genres into datalist.
+	pageRouter := testRouter(sqlDB, http.MethodGet, "/playlists/smart", h.smartPlaylistPage)
+	rec := authedRequest(t, sqlDB, pageRouter, user, http.MethodGet, "/playlists/smart", "", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Indie") || !strings.Contains(rec.Body.String(), "+ Add Rule Group") {
+		t.Fatalf("page status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Posting nested specJSON compiles push=1 ... or=1 ... pop=1 into smart=1 URI.
+	createRouter := testRouter(sqlDB, http.MethodPost, "/playlists/smart", h.createSmartPlaylist)
+	specJSON := `{"title":"Nested Mix","sort":"random","limit":50,"root":{"matchMode":"all","rules":[{"field":"track.userRating","op":"gte","value":"4"}],"groups":[{"matchMode":"any","rules":[{"field":"artist.genre","op":"is","value":"Rock"},{"field":"artist.genre","op":"is","value":"Indie"}]}]}}`
+	body := url.Values{"title": {"Nested Mix"}, "specJSON": {specJSON}}.Encode()
+	rec = authedRequest(t, sqlDB, createRouter, user, http.MethodPost, "/playlists/smart", body, "application/x-www-form-urlencoded")
+	if rec.Code != http.StatusOK || rec.Header().Get("HX-Redirect") != "/" {
+		t.Fatalf("create status=%d redirect=%q body=%s", rec.Code, rec.Header().Get("HX-Redirect"), rec.Body.String())
+	}
+	unescaped, _ := url.QueryUnescape(createdQuery)
+	if !strings.Contains(unescaped, "smart=1") || !strings.Contains(unescaped, "push=1&artist.genre=Rock&or=1&artist.genre=Indie&pop=1") {
+		t.Fatalf("createdQuery = %q, want nested push/or/pop smart=1 URI", unescaped)
+	}
+}

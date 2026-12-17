@@ -64,6 +64,7 @@ func RegisterPlaylists(r chi.Router, mw *auth.Middleware, h *PlaylistsHandler) {
 		r.Post("/playlists/{plexId}/tracks", h.addTracks)
 		r.Get("/playlists/merge/form", h.mergeForm)
 		r.Post("/playlists/merge", h.merge)
+		r.Get("/playlists/smart", h.smartPlaylistPage)
 		r.Get("/playlists/smart/form", h.smartPlaylistForm)
 		r.Post("/playlists/smart/preview", h.previewSmartPlaylist)
 		r.Post("/playlists/smart", h.createSmartPlaylist)
@@ -1337,6 +1338,15 @@ func (h *PlaylistsHandler) deleteSource(w http.ResponseWriter, r *http.Request) 
 
 func parseSmartPlaylistForm(r *http.Request) plex.SmartPlaylistSpec {
 	_ = r.ParseForm()
+	if raw := strings.TrimSpace(r.FormValue("specJSON")); raw != "" {
+		var spec plex.SmartPlaylistSpec
+		if err := json.Unmarshal([]byte(raw), &spec); err == nil {
+			if t := strings.TrimSpace(r.FormValue("title")); t != "" {
+				spec.Title = t
+			}
+			return spec
+		}
+	}
 	fields := r.Form["ruleField"]
 	ops := r.Form["ruleOp"]
 	vals := r.Form["ruleValue"]
@@ -1363,6 +1373,33 @@ func parseSmartPlaylistForm(r *http.Request) plex.SmartPlaylistSpec {
 		Limit:     limit,
 		Rules:     rules,
 	}
+}
+
+func (h *PlaylistsHandler) smartPlaylistPage(w http.ResponseWriter, r *http.Request) {
+	user := auth.CurrentUser(r)
+	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
+	if err != nil {
+		slog.Error("smart playlist page: failed to load server", "error", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	var genres, moods, countries, collections []string
+	hasServer := userServer != nil && userServer.LibraryID.Valid
+	if hasServer && client != nil {
+		libID := userServer.LibraryID.String
+		genres, _ = client.GetLibraryFacet(libID, "genre")
+		moods, _ = client.GetLibraryFacet(libID, "mood")
+		countries, _ = client.GetLibraryFacet(libID, "country")
+		collections, _ = client.GetLibraryFacet(libID, "collection")
+	}
+	h.Tmpl.RenderPage(w, r, "smart_playlist", map[string]any{
+		"PageTitle":   "Smart Playlist Builder",
+		"HasServer":   hasServer,
+		"Genres":      genres,
+		"Moods":       moods,
+		"Countries":   countries,
+		"Collections": collections,
+	})
 }
 
 func (h *PlaylistsHandler) smartPlaylistForm(w http.ResponseWriter, r *http.Request) {

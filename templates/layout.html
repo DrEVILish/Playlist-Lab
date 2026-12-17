@@ -141,6 +141,15 @@
     .source-logo-link { transition: transform 0.12s ease, opacity 0.12s ease; }
     .source-logo-link:hover { transform: scale(1.12); opacity: 0.9; }
     .source-logo-stack { display: inline-flex; align-items: center; gap: 0.2rem; flex: 0 0 auto; }
+    /* Plex-style nested smart playlist rule groups */
+    .smart-group-nested {
+      padding: 0.65rem 0.75rem;
+      margin-inline-start: 0.75rem;
+      border: 1px solid var(--border);
+      border-inline-start: 3px solid var(--accent);
+      border-radius: var(--radius);
+      background: var(--surface-2, rgba(128, 128, 128, 0.06));
+    }
     /* Desktop-only typography scale: mobile & touch/Duo stay at 100% (16px),
        while desktop monitors (viewed farther away) get a comfortable bump
        without overriding explicit Settings > Appearance data-text-size steps. */

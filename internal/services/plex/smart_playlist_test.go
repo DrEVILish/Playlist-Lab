@@ -93,3 +93,40 @@ func TestCreateSmartPlaylistPostsSmart1(t *testing.T) {
 		t.Fatalf("request = %s ?%s, want POST with smart=1 and machine-xyz", gotMethod, gotQuery)
 	}
 }
+
+func TestBuildSmartPlaylistPathNestedRuleGroups(t *testing.T) {
+	// (artist.genre = Rock OR artist.genre = Indie) AND track.userRating >= 4 stars AND (album.year >= 2010 AND track.viewCount = 0)
+	got, err := BuildSmartPlaylistPath("4", SmartPlaylistSpec{
+		Sort:  "random",
+		Limit: 100,
+		Root: &SmartRuleGroup{
+			MatchMode: "all",
+			Rules: []SmartRule{
+				{Field: "track.userRating", Op: "gte", Value: "4"},
+			},
+			Groups: []SmartRuleGroup{
+				{
+					MatchMode: "any",
+					Rules: []SmartRule{
+						{Field: "artist.genre", Op: "is", Value: "Rock"},
+						{Field: "artist.genre", Op: "is", Value: "Indie"},
+					},
+				},
+				{
+					MatchMode: "all",
+					Rules: []SmartRule{
+						{Field: "album.year", Op: "gte", Value: "2010"},
+						{Field: "track.viewCount", Op: "is", Value: "0"},
+					},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("BuildSmartPlaylistPath(nested): %v", err)
+	}
+	want := "/library/sections/4/all?type=10&track.userRating>=8&push=1&artist.genre=Rock&or=1&artist.genre=Indie&pop=1&push=1&album.year>=2010&and=1&track.viewCount=0&pop=1&sort=random&limit=100"
+	if got != want {
+		t.Fatalf("nested path =\n  %s\nwant:\n  %s", got, want)
+	}
+}

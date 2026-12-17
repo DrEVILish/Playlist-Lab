@@ -2,25 +2,43 @@
 {{if .Error}}
 <div class="alert alert-danger">{{.Error}}</div>
 {{else}}
-<div class="card is-compact stack stack-sm">
+<section class="panel stack stack-sm">
   <div class="row is-items-center is-justify-between">
     <strong>{{.Total}} matching track{{if ne .Total 1}}s{{end}}</strong>
     {{if gt .Total (len .Tracks)}}<span class="field-hint">Showing first {{len .Tracks}}</span>{{end}}
   </div>
   {{if .Tracks}}
-  <ul class="list">
-    {{range .Tracks}}
-    <li class="list-item">
-      <div class="list-item-body">
-        <span class="list-item-title">{{.Title}}</span>
-        <span class="list-item-meta">{{.GrandparentTitle}}{{if .ParentTitle}} &middot; {{.ParentTitle}}{{end}}</span>
-      </div>
-    </li>
-    {{end}}
-  </ul>
+  <div class="table-wrap">
+    <table class="table is-stacked-md is-fixed">
+      <colgroup>
+        <col style="width: 38%">
+        <col style="width: 26%">
+        <col style="width: 26%">
+        <col style="width: 10%">
+      </colgroup>
+      <thead>
+        <tr>
+          <th>Track</th>
+          <th>Artist</th>
+          <th>Album</th>
+          <th class="col-actions">Duration</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Tracks}}
+        <tr>
+          <td data-label="Track">{{.Title}}</td>
+          <td data-label="Artist" class="text-muted">{{.GrandparentTitle}}</td>
+          <td data-label="Album" class="text-muted">{{.ParentTitle}}</td>
+          <td data-label="Duration" class="col-actions mono text-muted">{{formatTrackDuration .Duration}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
   {{else}}
   <p class="field-hint">No tracks currently match these rules — Plex will populate the playlist automatically once matching tracks exist.</p>
   {{end}}
-</div>
+</section>
 {{end}}
 {{end}}
