@@ -9,8 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/drevilish/playlist-lab/internal/adapters"
 	"github.com/drevilish/playlist-lab/internal/db"
 	"github.com/drevilish/playlist-lab/internal/db/dbtest"
+	"github.com/drevilish/playlist-lab/internal/services/mixes"
 	"github.com/drevilish/playlist-lab/internal/services/plex"
 )
 
@@ -93,7 +95,19 @@ func TestIsDue(t *testing.T) {
 func TestResolveTargetPlaylistID(t *testing.T) {
 	var searched bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		searched = true
+		switch r.URL.Path {
+		case "/playlists/deleted-789":
+			http.NotFound(w, r)
+			return
+		case "/playlists/empty-790":
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[]}}`))
+			return
+		case "/playlists/broken-000":
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+			return
+		case "/playlists":
+			searched = true
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"MediaContainer": map[string]any{
 				"Metadata": []map[string]any{
@@ -105,7 +119,7 @@ func TestResolveTargetPlaylistID(t *testing.T) {
 	defer srv.Close()
 	client := plex.NewClient(srv.URL, "token", "client-id", "Playlist Lab")
 
-	t.Run("uses the tracked ratingKey without hitting Plex", func(t *testing.T) {
+	t.Run("uses the tracked ratingKey without a name search", func(t *testing.T) {
 		searched = false
 		got, err := resolveTargetPlaylistID(client, "already-tracked-456", "My Playlist")
 		if err != nil {
@@ -115,7 +129,23 @@ func TestResolveTargetPlaylistID(t *testing.T) {
 			t.Fatalf("got %q, want the tracked ratingKey unchanged", got)
 		}
 		if searched {
-			t.Fatal("must not search Plex when a real ratingKey is already tracked")
+			t.Fatal("must not search by name when a real ratingKey is already tracked")
+		}
+	})
+
+	t.Run("a playlist deleted in Plex is created again, not swapped for a namesake", func(t *testing.T) {
+		for _, id := range []string{"deleted-789", "empty-790"} {
+			searched = false
+			got, err := resolveTargetPlaylistID(client, id, "My Playlist")
+			if err != nil || got != "" || searched {
+				t.Fatalf("%s: got %q, %v, searched=%v, want empty without a search", id, got, err, searched)
+			}
+		}
+	})
+
+	t.Run("a Plex error is not a deleted playlist", func(t *testing.T) {
+		if _, err := resolveTargetPlaylistID(client, "broken-000", "My Playlist"); err == nil {
+			t.Fatal("want an error, otherwise every outage creates a duplicate")
 		}
 	})
 
@@ -343,5 +373,102 @@ func TestRun_ScheduledCollectionRefreshDoesNotSelfContend(t *testing.T) {
 
 	if err := Run(Deps{DB: sqlDB, ClientID: "test-cid"}, *sched); err != nil {
 		t.Fatalf("Run(collection_refresh) failed (possible runningTasks self-contention): %v", err)
+	}
+}
+
+func TestExecutePlaylistRefreshRecreatesDeletedPlaylist(t *testing.T) {
+	const hit = `{"ratingKey":"rk-1","title":"Creep","grandparentTitle":"Radiohead","parentTitle":"Pablo Honey","type":"track"}`
+	var created atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/playlists/gone-42":
+			http.NotFound(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/playlists":
+			created.Add(1)
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"recreated-99","title":"My Hits"}]}}`))
+		case r.Method == http.MethodPut && r.URL.Path == "/playlists/recreated-99/items":
+			_, _ = w.Write([]byte(`{"MediaContainer":{}}`))
+		default:
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[` + hit + `],"Hub":[{"type":"track","Metadata":[` + hit + `]}]}}`))
+		}
+	}))
+	defer srv.Close()
+
+	sqlDB := dbtest.New(t)
+	u, err := db.CreateUser(sqlDB, "u-del", "Listener", "tok", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AddUserServer(sqlDB, u.ID, "S", "server-a", srv.URL, "1", "Music", "", false); err != nil {
+		t.Fatal(err)
+	}
+	pl, err := db.CreatePlaylistRowForServer(sqlDB, u.ID, "server-a", "gone-42", "My Hits", "spotify", "https://open.spotify.com/playlist/1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sched, err := db.CreateSchedule(sqlDB, u.ID, pl.ID, 0, "playlist_refresh", "daily", "2026-01-01", `{"updateMode":"replace"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := adapters.NewRegistry()
+	reg.RegisterSource(&stubMergedSource{id: "spotify", tracks: []adapters.TrackInfo{{Title: "Creep", Artist: "Radiohead"}}})
+
+	if err := executePlaylistRefresh(Deps{DB: sqlDB, Registry: reg, ClientID: "cid"}, *sched); err != nil {
+		t.Fatalf("executePlaylistRefresh: %v", err)
+	}
+	if created.Load() != 1 {
+		t.Fatalf("created = %d, want 1", created.Load())
+	}
+	updated, err := db.GetPlaylistByID(sqlDB, pl.ID)
+	if err != nil || updated.PlexPlaylistID != "recreated-99" {
+		t.Fatalf("updated playlist = %+v, %v, want plex_playlist_id=recreated-99", updated, err)
+	}
+}
+
+func TestExecuteMixGenerationUsesSavedMixSettings(t *testing.T) {
+	var requestedContainerSize string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/library/sections/1/recentlyAdded":
+			requestedContainerSize = r.Header.Get("X-Plex-Container-Size")
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"alb-1","title":"A1"},{"ratingKey":"alb-2","title":"A2"}]}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/library/metadata/alb-1/children":
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"tr-1","title":"T1"},{"ratingKey":"tr-2","title":"T2"}]}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/library/metadata/alb-2/children":
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"tr-3","title":"T3"},{"ratingKey":"tr-4","title":"T4"}]}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/playlists":
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[]}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/playlists":
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"mix-77","title":"New Music Mix"}]}}`))
+		default:
+			_, _ = w.Write([]byte(`{"MediaContainer":{}}`))
+		}
+	}))
+	defer srv.Close()
+
+	sqlDB := dbtest.New(t)
+	u, err := db.CreateUser(sqlDB, "u-mix", "Listener", "tok", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AddUserServer(sqlDB, u.ID, "S", "server-a", srv.URL, "1", "Music", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveMixSettingsJSON(sqlDB, u.ID, `{"newMusic":{"AlbumCount":2,"TracksPerAlbum":1}}`); err != nil {
+		t.Fatal(err)
+	}
+	sched, err := db.CreateSchedule(sqlDB, u.ID, 0, 0, "mix_generation", "weekly", "2026-01-01", `{"mixType":"newmusic","playlistName":"New Music Mix"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := executeMixGeneration(Deps{DB: sqlDB, Mixes: mixes.New(), ClientID: "cid"}, *sched); err != nil {
+		t.Fatalf("executeMixGeneration: %v", err)
+	}
+	if requestedContainerSize != "2" {
+		t.Fatalf("recentlyAdded X-Plex-Container-Size = %q, want saved AlbumCount=2", requestedContainerSize)
+	}
+	execs, err := db.GetScheduleExecutions(sqlDB, sched.ID, 5)
+	if err != nil || len(execs) != 1 || execs[0].Status != "success" || execs[0].TracksMatched != 2 {
+		t.Fatalf("executions = %+v, %v, want 1 success with 2 tracks (2 albums x 1 track)", execs, err)
 	}
 }

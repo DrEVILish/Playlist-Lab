@@ -11,6 +11,10 @@
   <div class="alert alert-warning">Pick a Plex server and music library first: <a href="/setup">set up your server</a>.</div>
   {{else}}
 
+  {{if .ParseWarning}}
+  <div class="alert alert-warning" role="alert">{{.ParseWarning}}</div>
+  {{end}}
+
   <form id="smart-builder-form" class="stack" hx-post="{{if .EditPlexID}}/playlists/{{.EditPlexID}}/smart{{else}}/playlists/smart{{end}}" hx-swap="none" hx-disabled-elt="#smart-save-btn">
     <input type="hidden" id="smart-spec-json" name="specJSON" value="">
 
@@ -36,7 +40,7 @@
           </select>
           <label class="label" for="smart-limit" style="margin: 0;">Limit</label>
           <input id="smart-limit" type="number" min="1" max="10000" class="input input-sm" style="width: 5.5rem;" placeholder="All" oninput="smartBuilder.onChange()">
-          <button type="submit" id="smart-save-btn" class="btn btn-primary btn-sm" onclick="smartBuilder.syncHidden()">{{if .EditPlexID}}Save changes{{else}}Save as Smart Playlist{{end}}</button>
+          <button type="submit" id="smart-save-btn" class="btn btn-primary btn-sm" onclick="smartBuilder.syncHidden()"{{if .ParseWarning}} disabled{{end}}>{{if .EditPlexID}}Save changes{{else}}Save as Smart Playlist{{end}}</button>
         </div>
       </div>
 
@@ -60,10 +64,6 @@
   <section id="smart-playlist-preview" class="stack" aria-live="polite">
     <p class="field-hint">Add a rule value above to preview matching tracks from your Plex library.</p>
   </section>
-
-  {{if .ParseWarning}}
-  <div class="alert alert-warning" role="status">{{.ParseWarning}}</div>
-  {{end}}
 
   {{if .InitialSpec}}
   <script id="smart-initial-spec" type="application/json">{{.InitialSpec}}</script>
@@ -99,7 +99,7 @@
     tag: [['is', 'is'], ['is_not', 'is not']],
     string: [['contains', 'contains'], ['is', 'is'], ['is_not', 'is not'], ['begins', 'begins with'], ['ends', 'ends with']],
     int: [['is', 'is'], ['gte', 'at least'], ['lte', 'at most'], ['gt', 'is greater than'], ['lt', 'is less than'], ['is_not', 'is not']],
-    rating: [['gte', 'at least'], ['is', 'is'], ['lte', 'at most'], ['gt', 'is above'], ['lt', 'is below']],
+    rating: [['gte', 'at least'], ['is', 'is'], ['is_not', 'is not'], ['lte', 'at most'], ['gt', 'is above'], ['lt', 'is below']],
     date: [['in_last', 'in the last'], ['not_in_last', 'not in the last']]
   };
 
@@ -116,7 +116,7 @@
       var meta = FIELD_MAP[r.field] || FIELD_MAP['artist.genre'];
       var out = { field: r.field, op: r.op || OPS[meta.kind][0][0], value: r.value || '', dateNum: '30', dateUnit: 'd' };
       if (meta.kind === 'date' && r.value) {
-        var m = String(r.value).match(/^-?(\d+)([hdwmy])$/i);
+        var m = String(r.value).match(/^-?(\d+)(mon|[smhdwy])$/i);
         if (m) { out.dateNum = m[1]; out.dateUnit = m[2].toLowerCase(); }
       }
       return out;
@@ -137,7 +137,12 @@
       var parsed = JSON.parse(el.textContent || '{}');
       var sortEl = document.getElementById('smart-sort');
       var limitEl = document.getElementById('smart-limit');
-      if (sortEl && typeof parsed.sort === 'string') sortEl.value = parsed.sort;
+      if (sortEl && typeof parsed.sort === 'string') {
+        sortEl.value = parsed.sort;
+        if (sortEl.value !== parsed.sort || !parsed.sort) {
+          sortEl.add(new Option(parsed.sort ? 'Current order (' + parsed.sort + ')' : 'Plex default', parsed.sort, true, true), 0);
+        }
+      }
       if (limitEl && parsed.limit > 0) limitEl.value = String(parsed.limit);
       if (parsed.root) state = hydrateGroup(parsed.root);
     } catch (e) {}
@@ -355,7 +360,7 @@
       var sel = document.createElement('select');
       sel.className = 'select input-sm is-auto';
       sel.setAttribute('aria-label', 'Star rating');
-      [['5', '★★★★★ (5)'], ['4', '★★★★ (4)'], ['3', '★★★ (3)'], ['2', '★★ (2)'], ['1', '★ (1)'], ['0', 'Unrated (0)']].forEach(function (p) {
+      [['5', '★★★★★ (5)'], ['4.5', '★★★★½ (4.5)'], ['4', '★★★★ (4)'], ['3.5', '★★★½ (3.5)'], ['3', '★★★ (3)'], ['2.5', '★★½ (2.5)'], ['2', '★★ (2)'], ['1.5', '★½ (1.5)'], ['1', '★ (1)'], ['0.5', '½ (0.5)'], ['0', 'Unrated (0)']].forEach(function (p) {
         var o = document.createElement('option');
         o.value = p[0];
         o.textContent = p[1];
@@ -381,7 +386,7 @@
       var unit = document.createElement('select');
       unit.className = 'select input-sm is-auto';
       unit.setAttribute('aria-label', 'Duration unit');
-      [['d', 'Days'], ['w', 'Weeks'], ['m', 'Months'], ['y', 'Years']].forEach(function (u) {
+      [['s', 'Seconds'], ['m', 'Minutes'], ['h', 'Hours'], ['d', 'Days'], ['w', 'Weeks'], ['mon', 'Months'], ['y', 'Years']].forEach(function (u) {
         var o = document.createElement('option');
         o.value = u[0];
         o.textContent = u[1];

@@ -28,6 +28,7 @@ import (
 	"github.com/drevilish/playlist-lab/internal/db"
 	"github.com/drevilish/playlist-lab/internal/services/ai"
 	"github.com/drevilish/playlist-lab/internal/services/matching"
+	"github.com/drevilish/playlist-lab/internal/services/mixes"
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
 	"github.com/drevilish/playlist-lab/internal/session"
 )
@@ -60,34 +61,6 @@ func RegisterSettings(r chi.Router, mw *auth.Middleware, h *SettingsHandler) {
 	})
 }
 
-// mixDefaults is the per-user mix defaults stored as user_settings.mix_settings
-// JSON (db.SaveMixSettingsJSON/GetMixSettingsJSON) and applied by mixes.go's
-// quickSettingsForm, run, and runAll handlers.
-type mixDefaults struct {
-	WeeklyMix   struct{ TopArtists, TracksPerArtist int }                                     `json:"weeklyMix"`
-	DailyMix    struct{ RecentTracks, RelatedTracks, RediscoveryTracks, RediscoveryDays int } `json:"dailyMix"`
-	TimeCapsule struct{ TrackCount, DaysAgo, MaxPerArtist int }                               `json:"timeCapsule"`
-	NewMusic    struct{ AlbumCount, TracksPerAlbum int }                                      `json:"newMusic"`
-}
-
-func defaultMixDefaults() mixDefaults {
-	var d mixDefaults
-	d.WeeklyMix.TopArtists, d.WeeklyMix.TracksPerArtist = 10, 5
-	d.DailyMix.RecentTracks, d.DailyMix.RelatedTracks, d.DailyMix.RediscoveryTracks, d.DailyMix.RediscoveryDays = 20, 15, 15, 90
-	d.TimeCapsule.TrackCount, d.TimeCapsule.DaysAgo, d.TimeCapsule.MaxPerArtist = 50, 365, 3
-	d.NewMusic.AlbumCount, d.NewMusic.TracksPerAlbum = 10, 3
-	return d
-}
-
-func mixDefaultsFromJSON(raw string) mixDefaults {
-	d := defaultMixDefaults()
-	if raw == "" {
-		return d
-	}
-	_ = json.Unmarshal([]byte(raw), &d)
-	return d
-}
-
 // processStartedAt captures approximately when this binary started (Go
 // initializes package-level vars once, at program startup) - backs Server
 // Info's uptime line. Not a persisted/configured value, so nothing to wire
@@ -111,7 +84,7 @@ func (h *SettingsHandler) page(w http.ResponseWriter, r *http.Request) {
 		"User":      user,
 		"IsAdmin":   isAdmin,
 		"Matching":  matching.SettingsFromJSON(matchingJSON),
-		"Mixes":     mixDefaultsFromJSON(mixJSON),
+		"Mixes":     mixes.DefaultsFromJSON(mixJSON),
 		"AI":        aiSettings,
 		"HasServer": userServer != nil && userServer.LibraryID.Valid,
 		// "small"/"medium"/"large", for the radio group below - deliberately
@@ -227,7 +200,7 @@ func (h *SettingsHandler) saveMixes(w http.ResponseWriter, r *http.Request) {
 		}
 		return def
 	}
-	d := defaultMixDefaults()
+	d := mixes.DefaultsFromJSON("")
 	d.WeeklyMix.TopArtists = getInt("weeklyTopArtists", d.WeeklyMix.TopArtists)
 	d.WeeklyMix.TracksPerArtist = getInt("weeklyTracksPerArtist", d.WeeklyMix.TracksPerArtist)
 	d.DailyMix.RecentTracks = getInt("dailyRecentTracks", d.DailyMix.RecentTracks)
@@ -248,7 +221,7 @@ func (h *SettingsHandler) saveMixes(w http.ResponseWriter, r *http.Request) {
 
 func (h *SettingsHandler) resetMixes(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	raw, _ := json.Marshal(defaultMixDefaults())
+	raw, _ := json.Marshal(mixes.DefaultsFromJSON(""))
 	err := db.SaveMixSettingsJSON(h.DB, user.ID, string(raw))
 	h.notifySettingsSave(user.ID, "Reset mix settings", err)
 	h.renderAlert(w, "Mix defaults reset", err)

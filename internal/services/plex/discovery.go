@@ -314,8 +314,7 @@ var advancedFilterSortFields = map[string]string{
 // GetTracksWithAdvancedFilters supports Plex's full filter-field surface
 // plus complex boolean logic (push/or/pop for "any of several codecs") via
 // raw query-string filters, then applies client-side filtering for the
-// fields Plex can't query server-side (genre/mood/style/collection/label
-// tag lists, artist/album substring match).
+// fields not queried server-side (excluded tags, styles, labels).
 func (c *Client) GetTracksWithAdvancedFilters(libraryID string, opts AdvancedFilterOptions) ([]Track, error) {
 	now := time.Now().Unix()
 	var filters []string
@@ -379,9 +378,8 @@ func (c *Client) GetTracksWithAdvancedFilters(libraryID string, opts AdvancedFil
 	if opts.MinSampleRate > 0 {
 		filters = append(filters, "sampleRate>="+strconv.Itoa(opts.MinSampleRate))
 	}
-	// Push positive tag/title filters server-side so Plex narrows large
-	// libraries before paging; filterAdvancedTracks still runs as a cheap
-	// client-side pass for excludes, styles, labels, and substring matching.
+	// Positive tag/title filters are Plex's alone: genres sit on the artist or
+	// album, so re-checking the track's own tags would drop real matches.
 	if len(opts.Genres) > 0 {
 		filters = appendOrFilter(filters, []string{"artist.genre", "album.genre"}, opts.Genres)
 	}
@@ -485,35 +483,20 @@ func appendOrFilter(filters, fields, values []string) []string {
 }
 
 func hasClientAdvancedFilters(opts AdvancedFilterOptions) bool {
-	return len(opts.Genres) > 0 || len(opts.ExcludeGenres) > 0 ||
-		len(opts.Moods) > 0 || len(opts.ExcludeMoods) > 0 ||
+	return len(opts.ExcludeGenres) > 0 || len(opts.ExcludeMoods) > 0 ||
 		len(opts.Styles) > 0 || len(opts.ExcludeStyles) > 0 ||
-		len(opts.Collections) > 0 || len(opts.Labels) > 0 ||
-		len(opts.ArtistNames) > 0 || len(opts.AlbumTitles) > 0
+		len(opts.Labels) > 0
 }
 
 func filterAdvancedTracks(tracks []Track, opts AdvancedFilterOptions) []Track {
-	tracks = filterByTags(tracks, opts.Genres, opts.ExcludeGenres, func(t Track) []Tag { return t.Genre })
-	tracks = filterByTags(tracks, opts.Moods, opts.ExcludeMoods, func(t Track) []Tag { return t.Mood })
+	tracks = filterByTags(tracks, nil, opts.ExcludeGenres, func(t Track) []Tag { return t.Genre })
+	tracks = filterByTags(tracks, nil, opts.ExcludeMoods, func(t Track) []Tag { return t.Mood })
 	tracks = filterByTags(tracks, opts.Styles, opts.ExcludeStyles, func(t Track) []Tag { return t.Style })
-	tracks = filterByTags(tracks, opts.Collections, nil, func(t Track) []Tag { return t.Collection })
 
 	if len(opts.Labels) > 0 {
 		labels := lowerAll(opts.Labels)
 		tracks = filterSlice(tracks, func(t Track) bool {
 			return containsAnySubstring(labels, strings.ToLower(t.ParentStudio))
-		})
-	}
-	if len(opts.ArtistNames) > 0 {
-		names := lowerAll(opts.ArtistNames)
-		tracks = filterSlice(tracks, func(t Track) bool {
-			return containsAnySubstring(names, strings.ToLower(t.GrandparentTitle))
-		})
-	}
-	if len(opts.AlbumTitles) > 0 {
-		titles := lowerAll(opts.AlbumTitles)
-		tracks = filterSlice(tracks, func(t Track) bool {
-			return containsAnySubstring(titles, strings.ToLower(t.ParentTitle))
 		})
 	}
 	return tracks

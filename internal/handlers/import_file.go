@@ -28,7 +28,7 @@ import (
 // maxFileImportPreviewSize caps the modal's auto-upload at 100KB - playlist
 // export files are plain text and always tiny, so this is a deliberately
 // tight guard against picking the wrong file, well under
-// maxImportFileSize (10MB).
+// maxImportFileSize.
 const maxFileImportPreviewSize = 100 << 10
 
 // pendingFileImport holds one upload's already-parsed name+tracks between

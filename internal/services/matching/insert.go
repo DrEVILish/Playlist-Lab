@@ -78,15 +78,19 @@ func InsertMatchedTrackIntoPlaylist(sqlDB *sql.DB, client *plex.Client, target P
 	return true
 }
 
-// RememberMatches records every matched track from a matching run as a
-// manual match, so a repeated retry/import of the same source track reuses
-// the resolved Plex track instead of re-running the fuzzy search. Batched into one RecordManualMatches call
+// RememberMatches records the certain matches from a matching run (same title
+// and artist, no version penalty) as manual matches, so a repeated
+// retry/import of the same source track reuses the resolved Plex track instead
+// of re-running the fuzzy search. Guesses are searched again every time, so a
+// better copy added later still wins. Batched into one RecordManualMatches call
 // (one transaction) rather than one RecordManualMatch call per track - a
 // large playlist otherwise meant one BEGIN/COMMIT round trip per track.
 func RememberMatches(sqlDB *sql.DB, userID int64, matches []MatchedTrack) {
 	var inputs []db.ManualMatchInput
 	for _, m := range matches {
-		if m.Matched && m.PlexRatingKey != "" {
+		if m.Matched && m.PlexRatingKey != "" && m.Score >= 100 &&
+			normalizeForComparison(m.Title) == normalizeForComparison(m.PlexTitle) &&
+			normalizeForComparison(m.Artist) == normalizeForComparison(m.PlexArtist) {
 			inputs = append(inputs, db.ManualMatchInput{Title: m.Title, Artist: m.Artist, Album: m.Album, PlexRatingKey: m.PlexRatingKey})
 		}
 	}

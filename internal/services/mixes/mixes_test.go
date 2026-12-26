@@ -43,50 +43,35 @@ func TestHasAnyIsCaseInsensitive(t *testing.T) {
 	}
 }
 
-func TestApplyClientSideFilters_RecencyAndAlbumTitles(t *testing.T) {
-	now := time.Now().Unix()
-	tracks := []plex.Track{
-		{
-			RatingKey:    "match",
-			ParentTitle:  "Abbey Road (Deluxe)",
-			LastViewedAt: now - 2*86400,
-			AddedAt:      now - 3*86400,
-		},
-		{
-			RatingKey:    "stale-play",
-			ParentTitle:  "Abbey Road",
-			LastViewedAt: now - 40*86400,
-			AddedAt:      now - 3*86400,
-		},
-		{
-			RatingKey:    "old-add",
-			ParentTitle:  "Abbey Road",
-			LastViewedAt: now - 2*86400,
-			AddedAt:      now - 40*86400,
-		},
-		{
-			RatingKey:    "wrong-album",
-			ParentTitle:  "Let It Be",
-			LastViewedAt: now - 2*86400,
-			AddedAt:      now - 3*86400,
-		},
-	}
+func TestKeepMatchingAsksPlexAndKeepsOrder(t *testing.T) {
+	var query string
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		query = r.URL.RawQuery
+		_, _ = w.Write([]byte(`{"MediaContainer":{"totalSize":2,"Metadata":[{"ratingKey":"a"},{"ratingKey":"c"}]}}`))
+	}))
+	defer srv.Close()
+	p := plex.NewClient(srv.URL, "tok", "cid", "Playlist Lab")
+	tracks := func() []plex.Track { return []plex.Track{{RatingKey: "c"}, {RatingKey: "b"}, {RatingKey: "a"}} }
 
-	got := applyClientSideFilters(tracks, CustomMixSettings{
-		PlayedInLastDays: 7,
-		AddedInLastDays:  7,
-		AlbumTitles:      []string{"abbey road"},
-	})
-	if len(got) != 1 || got[0].RatingKey != "match" {
-		t.Fatalf("got %+v, want only track %q", got, "match")
+	got, err := keepMatching(p, "1", tracks(), CustomMixSettings{Genres: []string{"Rock"}, ArtistNames: []string{"X"}, TrackCount: 1, SortBy: "random"})
+	if err != nil || len(got) != 2 || got[0].RatingKey != "c" || got[1].RatingKey != "a" {
+		t.Fatalf("got %+v, %v, want c then a", got, err)
 	}
-
-	notPlayed := applyClientSideFilters(tracks, CustomMixSettings{
-		NotPlayedInLastDays: 14,
-		AlbumTitles:         []string{"abbey"},
-	})
-	if len(notPlayed) != 1 || notPlayed[0].RatingKey != "stale-play" {
-		t.Fatalf("NotPlayedInLastDays got %+v, want stale-play", notPlayed)
+	if !strings.Contains(query, "artist.genre=Rock") || strings.Contains(query, "artist.title") {
+		t.Fatalf("query = %q", query)
+	}
+	calls = 0
+	if got, err = keepMatching(p, "1", tracks(), CustomMixSettings{
+		TrackCount: 1, SortBy: "random", Genres: []string{}, Moods: []string{}, ExcludeGenres: []string{},
+	}); err != nil || len(got) != 3 || calls != 0 {
+		t.Fatalf("no filters (empty slices): got %d tracks, %v, after %d requests, want all 3 and no request", len(got), err, calls)
+	}
+	zero := 0
+	played := []plex.Track{{RatingKey: "never"}, {RatingKey: "today", ViewCount: 9, LastViewedAt: time.Now().Unix()}}
+	if got, err = keepMatching(p, "1", played, CustomMixSettings{NotPlayedInLastDays: 30, MaxPlayCount: &zero}); err != nil || len(got) != 1 || got[0].RatingKey != "never" || calls != 0 {
+		t.Fatalf("not played recently / maxPlay=0: got %+v, %v, calls=%d, want only never-played with 0 Plex requests", got, err, calls)
 	}
 }
 
@@ -143,5 +128,25 @@ func TestGenerateCustomMix_YearFilterDoesNotTriggerPopularOptimization(t *testin
 	}
 	if len(res.TrackKeys) != 1 || res.TrackKeys[0] != "yr-1" {
 		t.Fatalf("unexpected TrackKeys: %+v", res.TrackKeys)
+	}
+}
+
+func TestGenreBlendRequiresEveryGenreFromPlex(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rock, jazz := strings.Contains(r.URL.RawQuery, "artist.genre=Rock"), strings.Contains(r.URL.RawQuery, "artist.genre=Jazz")
+		var keys []string
+		if rock {
+			keys = append(keys, `{"ratingKey":"rock"}`)
+		}
+		if jazz {
+			keys = append(keys, `{"ratingKey":"jazz"}`)
+		}
+		keys = append(keys, `{"ratingKey":"both"}`)
+		_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[` + strings.Join(keys, ",") + `]}}`))
+	}))
+	defer srv.Close()
+	res, err := New().GenerateGenreBlendMix(srv.URL, "tok", "1", GenreBlendSettings{Genres: []string{"Rock", "Jazz"}, TrackCount: 10, RequireAllGenres: true})
+	if err != nil || len(res.TrackKeys) != 1 || res.TrackKeys[0] != "both" {
+		t.Fatalf("got %+v, %v, want only the track Plex lists under both genres", res.TrackKeys, err)
 	}
 }

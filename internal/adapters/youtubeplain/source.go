@@ -128,23 +128,24 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 
 	continuation := extractPage(contents)
 	if continuation != "" {
-		if apiKey := extractInnertubeAPIKey(body); apiKey != "" {
-			const maxContinuationPages = 200 // safety ceiling (~20,000 tracks); cycle-guarded below
-			seenTokens := map[string]bool{}
-			for page := 0; page < maxContinuationPages && continuation != "" && !seenTokens[continuation]; page++ {
-				seenTokens[continuation] = true
-				nextItems, err := s.fetchContinuation(ctx, apiKey, continuation)
-				if err != nil {
-					if ctx.Err() != nil {
-						return adapters.PlaylistInfo{}, nil, ctx.Err()
-					}
-					break
-				}
-				if len(nextItems) == 0 {
-					break
-				}
-				continuation = extractPage(nextItems)
+		apiKey := extractInnertubeAPIKey(body)
+		if apiKey == "" {
+			return adapters.PlaylistInfo{}, nil, fmt.Errorf("could not read the whole YouTube playlist: page key not found")
+		}
+		const maxContinuationPages = 200 // safety ceiling (~20,000 tracks); cycle-guarded below
+		seenTokens := map[string]bool{}
+		for page := 0; page < maxContinuationPages && continuation != "" && !seenTokens[continuation]; page++ {
+			seenTokens[continuation] = true
+			nextItems, err := s.fetchContinuation(ctx, apiKey, continuation)
+			if err != nil {
+				// Never return just the first pages: a refresh would delete
+				// everything after them.
+				return adapters.PlaylistInfo{}, nil, fmt.Errorf("could not read the whole YouTube playlist, please try again: %w", err)
 			}
+			if len(nextItems) == 0 {
+				break
+			}
+			continuation = extractPage(nextItems)
 		}
 	}
 	if len(contents) > 0 && len(tracks) == 0 {
@@ -169,7 +170,9 @@ func extractContinuationToken(item any) string {
 	if tok, ok := shared.DigString(item, "continuationItemRenderer", "continuationEndpoint", "continuationCommand", "token"); ok {
 		return tok
 	}
-	return ""
+	// The newer shape, served alongside lockupViewModel items.
+	tok, _ := shared.DigString(item, "continuationItemViewModel", "continuationCommand", "innertubeCommand", "continuationCommand", "token")
+	return tok
 }
 
 func (s *Source) fetchContinuation(ctx context.Context, apiKey, token string) ([]any, error) {

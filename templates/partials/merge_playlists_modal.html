@@ -8,7 +8,7 @@
     <form hx-post="/playlists/merge" hx-target="#notifications" hx-swap="innerHTML" hx-disabled-elt="find button[type='submit']"
       hx-on::after:request="if(event.detail.ctx && event.detail.ctx.response && event.detail.ctx.response.status < 400) closeTopModal()">
       <div class="modal-body stack">
-        <p class="text-muted">Combine two or more playlists into one Plex playlist while keeping each playlist's independent source. On refresh, all sources are fetched and aggregated (if any source fails, the refresh stops without modifying Plex). The original separate playlists will be removed from Plex.</p>
+        <p class="text-muted">Combine two or more playlists into one Plex playlist while keeping each playlist's independent source. On refresh, all sources are fetched and aggregated (if any source fails, the refresh stops without modifying Plex). Tracks from playlists without a source are kept: refreshes then only add tracks. The original playlists and their refresh schedules will be removed.</p>
 
         <div class="field">
           <label class="label" for="merge-target-name">Merged playlist name</label>

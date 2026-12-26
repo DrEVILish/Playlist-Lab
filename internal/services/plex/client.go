@@ -20,6 +20,9 @@ import (
 	"github.com/drevilish/playlist-lab/internal/services/limiter"
 )
 
+// ErrNotFound is returned when Plex answers 404 or returns no item for an ID.
+var ErrNotFound = errors.New("not found")
+
 // AuthError is thrown when Plex rejects the stored auth token (revoked,
 // expired, or otherwise invalid), so route handlers can answer 401
 // (prompting re-login) instead of a generic 500.
@@ -413,7 +416,7 @@ func (c *Client) get(path string) (*mediaContainer, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("not found")
+		return nil, ErrNotFound
 	}
 	if resp.StatusCode >= 400 {
 		return nil, readStatusError(resp.StatusCode)
@@ -519,7 +522,7 @@ func (c *Client) GetPlaylist(playlistID string) (*Playlist, error) {
 	}
 	playlists, err := decodePlaylists(mc.MediaContainer.Metadata)
 	if err != nil || len(playlists) == 0 {
-		return nil, fmt.Errorf("playlist not found")
+		return nil, fmt.Errorf("playlist %w", ErrNotFound)
 	}
 	return &playlists[0], nil
 }

@@ -19,6 +19,14 @@ type PlaylistSource struct {
 	CreatedAt  int64
 }
 
+// SourceHandAdded marks a playlist holding tracks no source provides. A
+// refresh of such a playlist only ever adds tracks.
+const SourceHandAdded = "hand-added"
+
+func HandAddedSource() PlaylistSource {
+	return PlaylistSource{Source: SourceHandAdded, SourceURL: "hand-added", Name: "Tracks without a source"}
+}
+
 func GetPlaylistSources(sqlDB *sql.DB, playlistID int64) ([]PlaylistSource, error) {
 	rows, err := sqlDB.Query(
 		`SELECT id, playlist_id, source, source_url, name, position, created_at

@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -21,6 +22,7 @@ import (
 	"github.com/drevilish/playlist-lab/internal/adapters"
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/services/actionqueue"
 	"github.com/drevilish/playlist-lab/internal/services/importsvc"
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
 	"github.com/drevilish/playlist-lab/internal/services/plex"
@@ -31,6 +33,7 @@ type BackupHandler struct {
 	PlexAuth      *auth.PlexClient
 	Tmpl          *Templates
 	Notifications *notifications.Store
+	Queue         *actionqueue.Queue
 }
 
 func RegisterBackup(r chi.Router, mw *auth.Middleware, h *BackupHandler) {
@@ -138,12 +141,10 @@ func (h *BackupHandler) export(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(out)
 }
 
-// restore parses the uploaded backup JSON, then for
-// each selected playlist run it through the same match+create pipeline as
-// a regular file import (importsvc.ImportTracksFromFile / FinalizeImportResult),
-// synchronously (backups are small enough - a handful of playlists, not a
-// bulk external-source scrape) so the result partial can render per-playlist
-// matched/total counts immediately.
+// restore parses the uploaded backup JSON, then queues every playlist in it
+// through the same match+create pipeline as a regular file import
+// (importsvc.ImportTracksFromFile / FinalizeImportResult), so closing the page
+// can't stop it half way. The outcome is reported in the notification.
 func (h *BackupHandler) restore(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	userServer, err := db.GetUserMusicServer(h.DB, user.ID)
@@ -153,7 +154,7 @@ func (h *BackupHandler) restore(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := parseLimitedMultipart(w, r, maxImportFileSize); err != nil {
-		http.Error(w, "invalid or too-large file upload (10MB limit)", http.StatusBadRequest)
+		http.Error(w, "invalid or too-large file upload (50MB limit)", http.StatusBadRequest)
 		return
 	}
 	if r.MultipartForm != nil {
@@ -166,7 +167,7 @@ func (h *BackupHandler) restore(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 	if header.Size > maxImportFileSize {
-		http.Error(w, "backup exceeds 10MB", http.StatusRequestEntityTooLarge)
+		http.Error(w, "backup exceeds 50MB", http.StatusRequestEntityTooLarge)
 		return
 	}
 
@@ -175,58 +176,48 @@ func (h *BackupHandler) restore(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid backup file format", http.StatusBadRequest)
 		return
 	}
+	if len(data.Playlists) == 0 {
+		http.Error(w, "backup file contains no playlists", http.StatusBadRequest)
+		return
+	}
 
 	client := plexClient(h.PlexAuth.ClientID, user, userServer)
 
-	type restoreResult struct {
-		Name    string
-		Matched int
-		Total   int
-		Error   string
+	h.Queue.Enqueue(user.ID, "Restore backup", notifications.TypeAction, func(notificationID string) error {
+		var failures []string
+		for i, p := range data.Playlists {
+			progress, detail := i*100/len(data.Playlists), fmt.Sprintf("Restoring %q (%d of %d)", p.Title, i+1, len(data.Playlists))
+			h.Notifications.Update(user.ID, notificationID, notifications.Patch{Progress: &progress, Detail: &detail})
+			if err := h.restorePlaylist(client, user.ID, userServer, p); err != nil {
+				slog.Warn("[Backup] failed to restore playlist", "playlist", p.Title, "error", err)
+				failures = append(failures, fmt.Sprintf("%s (%v)", p.Title, err))
+			}
+		}
+		restored := len(data.Playlists) - len(failures)
+		if len(failures) > 0 {
+			return fmt.Errorf("restored %d of %d playlist(s). Failed: %s", restored, len(data.Playlists), strings.Join(failures, "; "))
+		}
+		status, progress, detail := notifications.StatusSuccess, 100, fmt.Sprintf("Restored %d playlist(s)", restored)
+		h.Notifications.Update(user.ID, notificationID, notifications.Patch{Status: &status, Progress: &progress, Detail: &detail})
+		return nil
+	})
+
+	w.WriteHeader(http.StatusAccepted)
+	fmt.Fprintf(w, `<p class="text-muted">Restoring %d playlist(s) in the background. You can close this page - the result appears in your notifications.</p>`, len(data.Playlists))
+}
+
+func (h *BackupHandler) restorePlaylist(client *plex.Client, userID int64, userServer *db.UserServer, p backupPlaylist) error {
+	tracks := make([]adapters.TrackInfo, len(p.Tracks))
+	for i, t := range p.Tracks {
+		tracks[i] = adapters.TrackInfo{Title: t.Title, Artist: t.Artist, Album: t.Album}
 	}
-	var results []restoreResult
-
-	for _, p := range data.Playlists {
-		if r.Context().Err() != nil {
-			break
-		}
-		tracks := make([]adapters.TrackInfo, len(p.Tracks))
-		for i, t := range p.Tracks {
-			tracks[i] = adapters.TrackInfo{Title: t.Title, Artist: t.Artist, Album: t.Album}
-		}
-
-		result, err := importsvc.ImportTracksFromFile(h.DB, client, p.Title, tracks, importsvc.Options{
-			UserID: user.ID, LibraryID: userServer.LibraryID.String,
-		}, nil, func() bool { return r.Context().Err() != nil })
-		if err != nil {
-			results = append(results, restoreResult{Name: p.Title, Total: len(p.Tracks), Error: err.Error()})
-			continue
-		}
-		if result.MatchedCount == 0 {
-			results = append(results, restoreResult{Name: p.Title, Total: result.TotalCount, Error: "None of these tracks were found in your Plex library"})
-			continue
-		}
-
-		if _, _, err := importsvc.FinalizeImportResult(h.DB, client, "backup-restore", "backup-"+p.Title, user.ID,
-			userServer.ServerClientID, userServer.LibraryID.String, result, importsvc.FinalizeOpts{PlaylistName: p.Title}); err != nil {
-			results = append(results, restoreResult{Name: p.Title, Total: result.TotalCount, Error: err.Error()})
-			continue
-		}
-		results = append(results, restoreResult{Name: p.Title, Matched: result.MatchedCount, Total: result.TotalCount})
+	result, err := importsvc.ImportTracksFromFile(h.DB, client, p.Title, tracks, importsvc.Options{
+		UserID: userID, LibraryID: userServer.LibraryID.String,
+	}, nil, nil)
+	if err != nil {
+		return err
 	}
-
-	failed := 0
-	for _, res := range results {
-		if res.Error != "" {
-			failed++
-		}
-	}
-	status, detail := notifications.StatusSuccess, fmt.Sprintf("Restored %d playlist(s)", len(results)-failed)
-	if failed > 0 {
-		status = notifications.StatusError
-		detail = fmt.Sprintf("Restored %d of %d playlist(s), %d failed", len(results)-failed, len(results), failed)
-	}
-	h.Notifications.Add(user.ID, notifications.TypeAction, "Restore backup", detail, status, nil)
-
-	h.Tmpl.RenderPartial(w, "partials/backup_restore_results.html", map[string]any{"Results": results})
+	_, _, err = importsvc.FinalizeImportResult(h.DB, client, "backup-restore", "backup-"+p.Title, userID,
+		userServer.ServerClientID, userServer.LibraryID.String, result, importsvc.FinalizeOpts{PlaylistName: p.Title})
+	return err
 }

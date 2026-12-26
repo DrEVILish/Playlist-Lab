@@ -77,9 +77,9 @@ func (c *Client) SuggestSmartValues(libraryID, field, query string, limit int) (
 	case "track.title":
 		// Music libraries can have 50k+ tracks; query Plex with the prefix/word
 		// and fuzzy-rank the returned candidates instead of caching all tracks.
-		var raw []string
-		raw, err = c.searchTrackTitlesForSuggest(libraryID, query)
-		if err == nil {
+		if q := strings.TrimSpace(query); q != "" {
+			var raw []string
+			raw, err = c.searchTitles(libraryID, "10", "track.title", q)
 			pool = prepareSuggestItems(raw)
 		}
 	case "artist.genre", "album.genre":
@@ -205,36 +205,12 @@ func (c *Client) searchSectionTitlesFallback(libraryID, field, query string) ([]
 	if field == "album.title" {
 		itemType = "9"
 	}
-	path := "/library/sections/" + url.PathEscape(libraryID) + "/all?type=" + itemType + "&" + field + "=" + url.QueryEscape(token)
-	mc, err := c.getWithHeaders(path, map[string]string{
-		"X-Plex-Container-Start": "0",
-		"X-Plex-Container-Size":  "60",
-	})
-	if err != nil {
-		return nil, err
-	}
-	tracks, err := DecodeTracks(mc.MediaContainer.Metadata)
-	if err != nil {
-		return nil, err
-	}
-	seen := make(map[string]bool, len(tracks))
-	vals := make([]string, 0, len(tracks))
-	for _, t := range tracks {
-		title := strings.TrimSpace(t.Title)
-		if title != "" && !seen[title] {
-			seen[title] = true
-			vals = append(vals, title)
-		}
-	}
-	return vals, nil
+	return c.searchTitles(libraryID, itemType, field, token)
 }
 
-func (c *Client) searchTrackTitlesForSuggest(libraryID, query string) ([]string, error) {
-	q := strings.TrimSpace(query)
-	if q == "" {
-		return nil, nil
-	}
-	path := "/library/sections/" + url.PathEscape(libraryID) + "/all?type=10&track.title=" + url.QueryEscape(q)
+// searchTitles returns the distinct titles Plex finds for one field filter.
+func (c *Client) searchTitles(libraryID, itemType, field, query string) ([]string, error) {
+	path := "/library/sections/" + url.PathEscape(libraryID) + "/all?type=" + itemType + "&" + field + "=" + url.QueryEscape(query)
 	mc, err := c.getWithHeaders(path, map[string]string{
 		"X-Plex-Container-Start": "0",
 		"X-Plex-Container-Size":  "60",

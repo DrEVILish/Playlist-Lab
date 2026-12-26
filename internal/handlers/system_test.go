@@ -100,7 +100,7 @@ func TestSystem_AuditFixesEndToEnd(t *testing.T) {
 	r := chi.NewRouter()
 	r.Use(mw.WithSession)
 	RegisterPlaylists(r, mw, &PlaylistsHandler{DB: sqlDB, PlexAuth: plexAuth, Tmpl: tmpl, Notifications: store, Queue: queue})
-	RegisterBackup(r, mw, &BackupHandler{DB: sqlDB, PlexAuth: plexAuth, Tmpl: tmpl, Notifications: store})
+	RegisterBackup(r, mw, &BackupHandler{DB: sqlDB, PlexAuth: plexAuth, Tmpl: tmpl, Notifications: store, Queue: queue})
 	RegisterCollections(r, mw, &CollectionsHandler{
 		DB: sqlDB, PlexAuth: plexAuth, Tmpl: tmpl, Notifications: store, Queue: queue,
 	})
@@ -134,7 +134,7 @@ func TestSystem_AuditFixesEndToEnd(t *testing.T) {
 		t.Fatalf("DELETE track status = %d, want 200", rec.Code)
 	}
 
-	// 3. Backup restore renders partials/backup_restore_results.html properly.
+	// 3. Backup restore runs in the background and reports in the notification.
 	var mpBuf bytes.Buffer
 	mwWriter := multipart.NewWriter(&mpBuf)
 	fw, _ := mwWriter.CreateFormFile("file", "backup.json")
@@ -153,8 +153,11 @@ func TestSystem_AuditFixesEndToEnd(t *testing.T) {
 	reqBackup.AddCookie(cookie)
 	recBackup := httptest.NewRecorder()
 	r.ServeHTTP(recBackup, reqBackup)
-	if recBackup.Code != http.StatusOK || !strings.Contains(recBackup.Body.String(), "Restored Mix") {
+	if recBackup.Code != http.StatusAccepted {
 		t.Fatalf("POST /backup/restore status=%d body=%s", recBackup.Code, recBackup.Body.String())
+	}
+	if n := waitForNotification(t, store, user.ID); n.Title != "Restore backup" {
+		t.Fatalf("restore notification = %+v", n)
 	}
 
 	// 4. Collection edit form renders without nested <form>, has collection-rule-row, name="q", outerHTML,

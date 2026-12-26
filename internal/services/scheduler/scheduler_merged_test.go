@@ -7,10 +7,12 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/drevilish/playlist-lab/internal/adapters"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/db/dbtest"
 	"github.com/drevilish/playlist-lab/internal/services/importsvc"
 	"github.com/drevilish/playlist-lab/internal/services/plex"
 )
@@ -117,5 +119,59 @@ func TestImportMergedSourcesFailsFastOnAnySourceError(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "D2") || !strings.Contains(err.Error(), "upstream 503") {
 		t.Fatalf("error = %q, want source name and underlying failure", err.Error())
+	}
+}
+
+// A Replace refresh removes what the sources no longer list, but tracks that
+// never had a source must stay.
+func TestRefreshKeepsHandAddedTracks(t *testing.T) {
+	const items = `{"MediaContainer":{"totalSize":2,"Metadata":[{"ratingKey":"rk-a","playlistItemID":1,"title":"Song A","grandparentTitle":"Artist A","type":"track"},{"ratingKey":"hand","playlistItemID":2,"title":"Mine"}]}}`
+	const hit = `{"ratingKey":"rk-a","title":"Song A","grandparentTitle":"Artist A","parentTitle":"Album A","type":"track"}`
+	for _, protected := range []bool{true, false} {
+		var deletes atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodDelete:
+				deletes.Add(1)
+			case r.URL.Path == "/playlists/42":
+				_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"42","title":"Mix"}]}}`))
+			case r.URL.Path == "/playlists/42/items":
+				_, _ = w.Write([]byte(items))
+			default:
+				_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[` + hit + `],"Hub":[{"type":"track","Metadata":[` + hit + `]}]}}`))
+			}
+		}))
+		sqlDB := dbtest.New(t)
+		u, err := db.CreateUser(sqlDB, "u1", "tester", "tok", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.AddUserServer(sqlDB, u.ID, "S", "server-a", srv.URL, "1", "Music", "", false); err != nil {
+			t.Fatal(err)
+		}
+		pl, err := db.CreatePlaylistRowForServer(sqlDB, u.ID, "server-a", "42", "Mix", "merged", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sources := []db.PlaylistSource{{Source: "spotify", SourceURL: "https://open.spotify.com/playlist/1"}}
+		if protected {
+			sources = append(sources, db.HandAddedSource())
+		}
+		if err := db.ReplacePlaylistSources(sqlDB, pl.ID, sources); err != nil {
+			t.Fatal(err)
+		}
+		sched, err := db.CreateSchedule(sqlDB, u.ID, pl.ID, 0, "playlist_refresh", "daily", "2026-01-01", `{"updateMode":"replace"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reg := adapters.NewRegistry()
+		reg.RegisterSource(&stubMergedSource{id: "spotify", tracks: []adapters.TrackInfo{{Title: "Song A", Artist: "Artist A"}}})
+		if err := executePlaylistRefresh(Deps{DB: sqlDB, Registry: reg, ClientID: "cid"}, *sched); err != nil {
+			t.Fatalf("refresh: %v", err)
+		}
+		if got := deletes.Load() > 0; got == protected {
+			t.Errorf("protected=%v: removed a track = %v", protected, got)
+		}
+		srv.Close()
 	}
 }

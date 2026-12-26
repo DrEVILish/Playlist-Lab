@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -321,31 +322,11 @@ func (h *PlaylistsHandler) exportCSV(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Called from the bulk-actions bar's "Export Selected" button (a GET
-	// form submit, so checked ids arrive as repeated ?id= params, same as
-	// Backup/Merge/Delete Selected reading them from a POST body) - scoped
-	// to just those rows so its behavior matches every other button in that
-	// bar rather than silently exporting the whole filtered table.
-	rows := loaded.Rows
-	if ids := r.URL.Query()["id"]; len(ids) > 0 {
-		wanted := make(map[string]bool, len(ids))
-		for _, id := range ids {
-			wanted[id] = true
-		}
-		filtered := make([]playlistRow, 0, len(ids))
-		for _, row := range rows {
-			if wanted[row.PlexID] {
-				filtered = append(filtered, row)
-			}
-		}
-		rows = filtered
-	}
-
 	w.Header().Set("Content-Type", "text/csv")
 	w.Header().Set("Content-Disposition", `attachment; filename="playlists.csv"`)
 	cw := csv.NewWriter(w)
 	cw.Write([]string{"Playlist Name", "Date Added", "Source", "Tracks", "Duration", "Missing Tracks", "Schedule", "Next Run", "Last Run"})
-	for _, row := range rows {
+	for _, row := range loaded.Rows {
 		dateAdded, schedule, nextRun, lastRun := "", "off", "", ""
 		if row.DBID != 0 {
 			dateAdded = dateFromUnix(row.CreatedAt)
@@ -957,9 +938,7 @@ func (h *PlaylistsHandler) deletePlaylist(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusOK)
 }
 
-// deleteOnePlaylist is deletePlaylist's Plex-call-plus-DB-cleanup, factored
-// out so bulkDelete (delete Selected on the Playlists page) can run it per
-// id without duplicating the logic.
+// deleteOnePlaylist is deletePlaylist's Plex-call-plus-DB-cleanup.
 func deleteOnePlaylist(sqlDB *sql.DB, client *plex.Client, userID int64, serverClientID, plexID string) error {
 	if err := client.DeletePlaylist(plexID); err != nil {
 		return err
@@ -999,11 +978,10 @@ func (h *PlaylistsHandler) mergeForm(w http.ResponseWriter, r *http.Request) {
 		Source      string
 		SourceCount int
 		TrackCount  int
-		HasSource   bool
 	}
 	var options []mergeOption
 	for _, p := range plexPlaylists {
-		if p.PlaylistType != "audio" {
+		if p.PlaylistType != "audio" || p.Smart {
 			continue
 		}
 		opt := mergeOption{
@@ -1014,10 +992,6 @@ func (h *PlaylistsHandler) mergeForm(w http.ResponseWriter, r *http.Request) {
 			opt.Source = t.Source
 			if srcs := sourcesByID[t.ID]; len(srcs) > 0 {
 				opt.SourceCount = len(srcs)
-				opt.HasSource = true
-			} else if t.SourceURL.Valid && t.SourceURL.String != "" {
-				opt.SourceCount = 1
-				opt.HasSource = true
 			}
 		}
 		options = append(options, opt)
@@ -1070,7 +1044,12 @@ func (h *PlaylistsHandler) merge(w http.ResponseWriter, r *http.Request) {
 		var origMissing []db.NewMissingTrack
 		seenMissing := make(map[string]bool)
 
-		allUserMissing, _ := db.GetUserMissingTracks(h.DB, user.ID)
+		// The originals are deleted below, so any failed read must stop the merge.
+		handAdded, schedulesLost := false, 0
+		allUserMissing, err := db.GetUserMissingTracks(h.DB, user.ID)
+		if err != nil {
+			return fmt.Errorf("failed to load missing tracks: %w", err)
+		}
 		missingByPlaylist := make(map[int64][]db.MissingTrack)
 		for _, m := range allUserMissing {
 			missingByPlaylist[m.PlaylistID] = append(missingByPlaylist[m.PlaylistID], m)
@@ -1087,16 +1066,37 @@ func (h *PlaylistsHandler) merge(w http.ResponseWriter, r *http.Request) {
 					merged = append(merged, t.RatingKey)
 				}
 			}
-			if tracked, err := db.GetPlaylistByPlexIDForServer(h.DB, user.ID, userServer.ServerClientID, id); err == nil && tracked != nil {
+			tracked, err := db.GetPlaylistByPlexIDForServer(h.DB, user.ID, userServer.ServerClientID, id)
+			if err != nil {
+				return fmt.Errorf("failed to load playlist %s: %w", id, err)
+			}
+			if tracked == nil {
+				handAdded = true
+			} else {
 				origTracked = append(origTracked, *tracked)
-				if existingSrcs, err := db.GetPlaylistSources(h.DB, tracked.ID); err == nil && len(existingSrcs) > 0 {
+				existingSrcs, err := db.GetPlaylistSources(h.DB, tracked.ID)
+				if err != nil {
+					return fmt.Errorf("failed to load sources of %q: %w", tracked.Name, err)
+				}
+				schedule, err := db.GetScheduleByPlaylistID(h.DB, tracked.ID)
+				if err != nil {
+					return fmt.Errorf("failed to load the schedule of %q: %w", tracked.Name, err)
+				}
+				if schedule != nil {
+					schedulesLost++
+					// An archive also holds tracks its source has since dropped.
+					handAdded = handAdded || schedule.ParsedConfig().UpdateMode == "accumulate"
+				}
+				if len(existingSrcs) > 0 {
 					collectedSources = append(collectedSources, existingSrcs...)
-				} else if tracked.SourceURL.Valid && strings.TrimSpace(tracked.SourceURL.String) != "" {
+				} else if hasLiveSource(tracked) {
 					collectedSources = append(collectedSources, db.PlaylistSource{
 						Source:    tracked.Source,
 						SourceURL: tracked.SourceURL.String,
 						Name:      tracked.Name,
 					})
+				} else {
+					handAdded = true
 				}
 				for _, m := range missingByPlaylist[tracked.ID] {
 					key := strings.ToLower(m.Title) + "\x00" + strings.ToLower(m.Artist)
@@ -1130,6 +1130,9 @@ func (h *PlaylistsHandler) merge(w http.ResponseWriter, r *http.Request) {
 		playlistSource := "plex"
 		if len(collectedSources) > 0 {
 			playlistSource = "merged"
+			if handAdded {
+				collectedSources = append(collectedSources, db.HandAddedSource())
+			}
 		}
 		newRow, err := db.CreatePlaylistRowForServer(h.DB, user.ID, userServer.ServerClientID, created.RatingKey, targetName, playlistSource, "")
 		if err != nil {
@@ -1142,21 +1145,27 @@ func (h *PlaylistsHandler) merge(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(origMissing) > 0 {
 			if err := db.AddMissingTracks(h.DB, user.ID, newRow.ID, origMissing); err != nil {
-				slog.Warn("merge: failed to copy missing tracks to merged playlist", "error", err)
+				return fmt.Errorf("failed to copy missing tracks to the merged playlist: %w", err)
 			}
 		}
 
-		// Remove the original separate playlists from Plex and clean up their local rows.
+		// Remove the originals, keeping the local row of any Plex refused to delete.
+		keep := map[int64]bool{newRow.ID: true}
 		for _, id := range sourceIDs {
 			if id == created.RatingKey {
 				continue
 			}
 			if err := client.DeletePlaylist(id); err != nil {
 				slog.Warn("merge: failed to delete original playlist from Plex", "plexId", id, "error", err)
+				for _, orig := range origTracked {
+					if orig.PlexPlaylistID == id {
+						keep[orig.ID] = true
+					}
+				}
 			}
 		}
 		for _, orig := range origTracked {
-			if orig.ID == newRow.ID {
+			if keep[orig.ID] {
 				continue
 			}
 			if err := db.DeletePlaylistRow(h.DB, orig.ID); err != nil {
@@ -1165,13 +1174,24 @@ func (h *PlaylistsHandler) merge(w http.ResponseWriter, r *http.Request) {
 		}
 
 		status, progress := notifications.StatusSuccess, 100
-		h.Notifications.Update(user.ID, notificationID, notifications.Patch{
-			Status: &status, Progress: &progress,
-			Detail: strPtr(fmt.Sprintf("Merged %d playlists (%d tracks) into %q", len(sourceIDs), len(merged), targetName)),
-		})
+		detail := fmt.Sprintf("Merged %d playlists (%d tracks) into %q", len(sourceIDs), len(merged), targetName)
+		if schedulesLost > 0 {
+			detail += fmt.Sprintf(". %d refresh schedule(s) were removed - set up a new one for the merged playlist", schedulesLost)
+		}
+		h.Notifications.Update(user.ID, notificationID, notifications.Patch{Status: &status, Progress: &progress, Detail: &detail})
 		return nil
 	})
 	renderNotifications(w, h.Tmpl, h.Notifications, user.ID, http.StatusAccepted)
+}
+
+// hasLiveSource reports whether pl's own source can be read again on refresh.
+// Files, backups and AI prompts store a label, not something to re-read.
+func hasLiveSource(pl *db.Playlist) bool {
+	switch pl.Source {
+	case "file", "backup-restore", "ai", "merged":
+		return false
+	}
+	return strings.TrimSpace(pl.SourceURL.String) != ""
 }
 
 func rowMatchesSource(row playlistRow, want string) bool {
@@ -1257,10 +1277,14 @@ func (h *PlaylistsHandler) addSource(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "failed to load sources", http.StatusInternalServerError)
 		return
 	}
-	// If this playlist was a single-source playlist, seed playlist_sources with
-	// its original source first so both sources are preserved.
-	if len(existing) == 0 && pl.SourceURL.Valid && strings.TrimSpace(pl.SourceURL.String) != "" && pl.Source != "merged" {
-		if _, err := db.AddPlaylistSource(h.DB, pl.ID, pl.Source, pl.SourceURL.String, pl.Name); err != nil {
+	// Seed playlist_sources with what the playlist already holds: its original
+	// source, or a marker that keeps hand-added tracks through a refresh.
+	if len(existing) == 0 {
+		seed := db.HandAddedSource()
+		if hasLiveSource(pl) {
+			seed = db.PlaylistSource{Source: pl.Source, SourceURL: pl.SourceURL.String, Name: pl.Name}
+		}
+		if _, err := db.AddPlaylistSource(h.DB, pl.ID, seed.Source, seed.SourceURL, seed.Name); err != nil {
 			http.Error(w, "failed to preserve existing source", http.StatusInternalServerError)
 			return
 		}
@@ -1299,7 +1323,10 @@ func (h *PlaylistsHandler) deleteSource(w http.ResponseWriter, r *http.Request) 
 	}
 	remaining, _ := db.GetPlaylistSources(h.DB, pl.ID)
 	if pl.Source == "merged" {
-		if len(remaining) == 1 {
+		if len(remaining) == 1 && remaining[0].Source == db.SourceHandAdded {
+			_ = db.UpdatePlaylistSource(h.DB, pl.ID, "plex", "")
+			_ = db.DeletePlaylistSource(h.DB, pl.ID, remaining[0].ID)
+		} else if len(remaining) == 1 {
 			_ = db.UpdatePlaylistSource(h.DB, pl.ID, remaining[0].Source, remaining[0].SourceURL)
 			_ = db.DeletePlaylistSource(h.DB, pl.ID, remaining[0].ID)
 		} else if len(remaining) == 0 {
@@ -1420,6 +1447,22 @@ func (h *PlaylistsHandler) createSmartPlaylist(w http.ResponseWriter, r *http.Re
 	w.WriteHeader(http.StatusOK)
 }
 
+// parseEditableSmartPlaylist returns an error when saving pl from the visual
+// builder would change more than what the user edited.
+func parseEditableSmartPlaylist(pl *plex.Playlist, libraryID string) (plex.SmartPlaylistSpec, error) {
+	spec, err := plex.ParseSmartPlaylistContent(pl.Content)
+	content := pl.Content
+	if !strings.Contains(content, "?") {
+		if decoded, uerr := url.PathUnescape(content); uerr == nil {
+			content = decoded
+		}
+	}
+	if err == nil && !strings.Contains(content, "/library/sections/"+libraryID+"/") {
+		err = errors.New("it belongs to a different Plex library")
+	}
+	return spec, err
+}
+
 func (h *PlaylistsHandler) editSmartPlaylistPage(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	plexID := chi.URLParam(r, "plexId")
@@ -1437,13 +1480,11 @@ func (h *PlaylistsHandler) editSmartPlaylistPage(w http.ResponseWriter, r *http.
 		http.Error(w, "playlist is not a smart playlist", http.StatusBadRequest)
 		return
 	}
-	spec, parseErr := plex.ParseSmartPlaylistContent(pl.Content)
-	spec.Title = cleanPlaylistName(pl.Title)
+	spec, parseErr := parseEditableSmartPlaylist(pl, userServer.LibraryID.String)
+	spec.Title = pl.Title
 	var parseWarning string
 	if parseErr != nil {
-		parseWarning = "Some smart playlist rules could not be parsed cleanly. Review the rules before saving."
-	} else if pl.Content != "" && (spec.Root == nil || (len(spec.Root.Rules) == 0 && len(spec.Root.Groups) == 0)) {
-		parseWarning = "This smart playlist uses filters not supported by the visual builder. Saving will replace its existing rules."
+		parseWarning = "This playlist can't be saved here without losing some of its rules. Edit it in Plex instead. Reason: " + parseErr.Error()
 	}
 
 	h.Tmpl.RenderPage(w, r, "smart_playlist", map[string]any{
@@ -1471,6 +1512,10 @@ func (h *PlaylistsHandler) updateSmartPlaylist(w http.ResponseWriter, r *http.Re
 	}
 	if !existing.Smart {
 		http.Error(w, "playlist is not a smart playlist", http.StatusBadRequest)
+		return
+	}
+	if _, err := parseEditableSmartPlaylist(existing, userServer.LibraryID.String); err != nil {
+		http.Error(w, "This playlist can't be saved here without losing some of its rules: "+err.Error(), http.StatusConflict)
 		return
 	}
 	spec := parseSmartPlaylistForm(r)
@@ -1671,14 +1716,6 @@ func (h *PlaylistsHandler) sortTracks(w http.ResponseWriter, r *http.Request) {
 		h.Notifications.Update(user.ID, notificationID, notifications.Patch{Status: &status, Detail: &detail})
 		return nil
 	})
-	// 202 Accepted, with the notifications fragment rendered
-	// immediately into the body - same as every other action-queue trigger
-	// (missing.go's deemixAll, retry, etc.) - rather than an empty response.
-	// This is what actually swaps into #notifications first, before the SSE
-	// stream catches up with the same content a moment later; an empty body
-	// would blank the bell out to nothing the instant the request completes,
-	// since the button's hx-target="#notifications" hx-swap="innerHTML" has
-	// nothing else to put there.
 	renderNotifications(w, h.Tmpl, h.Notifications, user.ID, http.StatusAccepted)
 }
 
@@ -1724,14 +1761,6 @@ func (h *PlaylistsHandler) dedupe(w http.ResponseWriter, r *http.Request) {
 		h.Notifications.Update(user.ID, notificationID, notifications.Patch{Status: &status, Detail: &detail})
 		return nil
 	})
-	// 202 Accepted, with the notifications fragment rendered
-	// immediately into the body - same as every other action-queue trigger
-	// (missing.go's deemixAll, retry, etc.) - rather than an empty response.
-	// This is what actually swaps into #notifications first, before the SSE
-	// stream catches up with the same content a moment later; an empty body
-	// would blank the bell out to nothing the instant the request completes,
-	// since the button's hx-target="#notifications" hx-swap="innerHTML" has
-	// nothing else to put there.
 	renderNotifications(w, h.Tmpl, h.Notifications, user.ID, http.StatusAccepted)
 }
 
@@ -1778,14 +1807,6 @@ func (h *PlaylistsHandler) split(w http.ResponseWriter, r *http.Request) {
 		h.Notifications.Update(user.ID, notificationID, notifications.Patch{Status: &status, Detail: &detail})
 		return nil
 	})
-	// 202 Accepted, with the notifications fragment rendered
-	// immediately into the body - same as every other action-queue trigger
-	// (missing.go's deemixAll, retry, etc.) - rather than an empty response.
-	// This is what actually swaps into #notifications first, before the SSE
-	// stream catches up with the same content a moment later; an empty body
-	// would blank the bell out to nothing the instant the request completes,
-	// since the button's hx-target="#notifications" hx-swap="innerHTML" has
-	// nothing else to put there.
 	renderNotifications(w, h.Tmpl, h.Notifications, user.ID, http.StatusAccepted)
 }
 
@@ -1825,7 +1846,7 @@ func (h *PlaylistsHandler) rename(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-// maxCoverUploadSize caps a cover image upload at 5MB.
+// maxCoverUploadSize caps a cover image upload at 15MB.
 const maxCoverUploadSize = 15 << 20
 
 // uploadCover uploads a local image file as a playlist's poster.
@@ -1835,7 +1856,7 @@ func (h *PlaylistsHandler) uploadCover(w http.ResponseWriter, r *http.Request) {
 	plexID := chi.URLParam(r, "plexId")
 
 	if err := parseLimitedMultipart(w, r, maxCoverUploadSize); err != nil {
-		http.Error(w, "cover image too large (max 5MB)", http.StatusRequestEntityTooLarge)
+		http.Error(w, "cover image too large (max 15MB)", http.StatusRequestEntityTooLarge)
 		return
 	}
 	if r.MultipartForm != nil {
@@ -1853,7 +1874,7 @@ func (h *PlaylistsHandler) uploadCover(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(body) > maxCoverUploadSize {
-		http.Error(w, "cover image too large (max 5MB)", http.StatusRequestEntityTooLarge)
+		http.Error(w, "cover image too large (max 15MB)", http.StatusRequestEntityTooLarge)
 		return
 	}
 	contentType := plex.RasterContentType(body)

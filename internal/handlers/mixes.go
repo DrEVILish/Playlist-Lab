@@ -151,7 +151,7 @@ func (h *MixesHandler) quickSettingsForm(w http.ResponseWriter, r *http.Request)
 	mixJSON, _ := db.GetMixSettingsJSON(h.DB, user.ID)
 	h.Tmpl.RenderPartial(w, "partials/mix_quick_settings_form.html", map[string]any{
 		"MixType": mixType, "Title": meta[0], "Description": meta[1], "DefaultName": meta[2],
-		"Mix": mixDefaultsFromJSON(mixJSON),
+		"Mix": mixes.DefaultsFromJSON(mixJSON),
 	})
 }
 
@@ -322,7 +322,7 @@ func (h *MixesHandler) run(userID int64, userServer *db.UserServer, mixType stri
 	}
 
 	mixJSON, _ := db.GetMixSettingsJSON(h.DB, userID)
-	defaults := mixDefaultsFromJSON(mixJSON)
+	defaults := mixes.DefaultsFromJSON(mixJSON)
 
 	var (
 		result      mixes.MixResult
@@ -507,14 +507,7 @@ func (h *MixesHandler) runAll(userID int64, userServer *db.UserServer, notificat
 	libraryID := userServer.LibraryID.String
 
 	mixJSON, _ := db.GetMixSettingsJSON(h.DB, userID)
-	defaults := mixDefaultsFromJSON(mixJSON)
-
-	results, err := h.Mixes.GenerateAllMixes(serverURL, token, libraryID, mixes.AllMixSettings{
-		Weekly:      mixes.WeeklyMixSettings{TopArtists: defaults.WeeklyMix.TopArtists, TracksPerArtist: defaults.WeeklyMix.TracksPerArtist},
-		Daily:       mixes.DailyMixSettings{RecentTracks: defaults.DailyMix.RecentTracks, RelatedTracks: defaults.DailyMix.RelatedTracks, RediscoveryTracks: defaults.DailyMix.RediscoveryTracks, RediscoveryDays: defaults.DailyMix.RediscoveryDays},
-		TimeCapsule: mixes.TimeCapsuleSettings{TrackCount: defaults.TimeCapsule.TrackCount, DaysAgo: defaults.TimeCapsule.DaysAgo, MaxPerArtist: defaults.TimeCapsule.MaxPerArtist},
-		NewMusic:    mixes.NewMusicSettings{AlbumCount: defaults.NewMusic.AlbumCount, TracksPerAlbum: defaults.NewMusic.TracksPerAlbum},
-	})
+	results, err := h.Mixes.GenerateAllMixes(serverURL, token, libraryID, mixes.DefaultsFromJSON(mixJSON).Settings())
 	if err != nil {
 		return err
 	}

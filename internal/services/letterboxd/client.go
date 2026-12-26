@@ -4,29 +4,25 @@
 // two-hop scrape (confirmed live against a real public Letterboxd list and
 // a real film page, via the app's existing headless-browser scraper,
 // internal/services/browser):
-//  1. the list page's poster grid links to each film's own page
-//     ("/film/<slug>/") - confirmed live these are plain <a href> links, no
-//     data-film-slug attribute (older markup some scrapers assume no
-//     longer exists).
+//  1. every poster on the list page carries its film's slug in a
+//     data-item-slug attribute (confirmed live).
 //  2. each film's own page embeds a direct link to its TMDb entry
 //     (confirmed live: <a href="https://www.themoviedb.org/movie/550/">
 //     on Fight Club's page) - that TMDb id is what's actually matched
 //     against a Plex library's Guid data, via the same "tmdb://" key
 //     tmdb.Client's own items use.
 //
-// ponytail: this is N+1 page loads (the list page, then one per film), all
-// sequential against the app's single shared headless-Chrome instance - a
-// 100-item list is on the order of minutes per refresh, not seconds. Bound
-// by Limit (small by default) rather than fetched concurrently, since
-// browser.Scrape's shared allocator isn't designed for many parallel tabs
-// hammering one target site. Upgrade path if this matters: cache each
-// film-page resolution by slug (a film's TMDb id never changes) so a
-// second collection referencing the same film doesn't re-scrape it.
+// ponytail: this is N+1 page loads (the list page, then one per film, up to 3
+// at a time) against the app's single headless browser - a 100-item list is on
+// the order of minutes per refresh, not seconds. Upgrade path if this matters:
+// cache each film-page resolution by slug (a film's TMDb id never changes) so
+// a second collection referencing the same film doesn't re-scrape it.
 package letterboxd
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -43,17 +39,34 @@ var (
 	tmdbLinkPattern = regexp.MustCompile(`themoviedb\.org/movie/(\d+)`)
 )
 
+// The slugs come from the attribute every poster has. Plain film links would
+// miss posters that haven't finished loading, and pick up films mentioned in
+// the list's description. "end" means a page past the last one: an empty list
+// page, or "Not Found".
 const listSlugsJS = `(() => {
-	const root = document.querySelector('.poster-list, .film-list, #content .section');
-	const scope = root || document.querySelector('main') || document;
-	const hrefs = Array.from(scope.querySelectorAll('a[href*="/film/"]')).map(a => a.getAttribute('href'));
-	return JSON.stringify([...new Set(hrefs)]);
+	const slugs = Array.from(document.querySelectorAll('[data-item-slug]')).map(e => '/film/' + e.getAttribute('data-item-slug') + '/');
+	if (!slugs.length && /not found|a list of films by/i.test(document.title)) return 'end';
+	return JSON.stringify([...new Set(slugs)]);
 })()`
 
+// Every loaded film page has a TMDb link; TV entries just don't have a movie
+// one. No link at all means the page isn't the film's.
 const filmTMDbLinkJS = `(() => {
-	const a = document.querySelector('a[href*="themoviedb.org/movie/"]');
+	const a = document.querySelector('a[href*="themoviedb.org/movie/"]') || document.querySelector('a[href*="themoviedb.org/"]');
 	return a ? a.getAttribute('href') : '';
 })()`
+
+// browserScrape is a variable so tests can run without a browser.
+var browserScrape = browser.Scrape
+
+// scrapePage retries once, so one slow film page doesn't fail a long list.
+func scrapePage(ctx context.Context, label string, timeout time.Duration, pageURL string, domains []string, fn func(context.Context, *browser.Page) error) error {
+	err := browserScrape(ctx, label, timeout, pageURL, domains, fn)
+	if err != nil && ctx.Err() == nil {
+		err = browserScrape(ctx, label, timeout, pageURL, domains, fn)
+	}
+	return err
+}
 
 // GetListItems fetches a public Letterboxd list's items, resolving each
 // film to its TMDb id. listID accepts either a full list URL or the
@@ -74,10 +87,8 @@ func GetListItems(ctx context.Context, listURL string, limit int) ([]medialist.I
 	// single-page scrape silently truncated to whatever happened to be on
 	// page 1 (confirmed live: a large list returned only 14 films that
 	// way). Walk pages until enough slugs are gathered or a page comes back
-	// empty (past the end); a later page failing to load (e.g. Letterboxd
-	// 404s past the real last page) just stops pagination rather than
-	// failing the whole request, since page 1 alone already produced usable
-	// results by that point.
+	// empty (past the end). A page that fails to load fails the whole request:
+	// a collection sync removes every film missing from this result.
 	var slugs []string
 	seenSlugs := make(map[string]bool, limit)
 	for page := 1; len(slugs) < limit && page <= 50; page++ {
@@ -89,7 +100,7 @@ func GetListItems(ctx context.Context, listURL string, limit int) ([]medialist.I
 			pageURL = "https://letterboxd.com/" + path + "/page/" + strconv.Itoa(page) + "/"
 		}
 		var slugsJSON string
-		err := browser.Scrape(ctx, "Letterboxd list", browser.DefaultTimeout, pageURL, []string{"letterboxd.com", "ltrbxd.com", "letterboxdusercontent.com"},
+		err := scrapePage(ctx, "Letterboxd list", browser.DefaultTimeout, pageURL, []string{"letterboxd.com", "ltrbxd.com", "letterboxdusercontent.com"},
 			func(ctx context.Context, p *browser.Page) error {
 				if err := p.Sleep(ctx, 2*time.Second); err != nil {
 					return err
@@ -98,12 +109,15 @@ func GetListItems(ctx context.Context, listURL string, limit int) ([]medialist.I
 			},
 		)
 		if err != nil {
-			if page == 1 || ctx.Err() != nil {
-				return nil, fmt.Errorf("Letterboxd list scrape failed: %w", err)
-			}
+			return nil, fmt.Errorf("Letterboxd list page %d failed to load: %w", page, err)
+		}
+		if slugsJSON == "end" {
 			break
 		}
 		pageSlugs := parseFilmSlugs(slugsJSON)
+		if len(pageSlugs) == 0 {
+			return nil, fmt.Errorf("Letterboxd list page %d had no films on it", page)
+		}
 		added := 0
 		for _, s := range pageSlugs {
 			if !seenSlugs[s] {
@@ -153,7 +167,7 @@ func GetListItems(ctx context.Context, listURL string, limit int) ([]medialist.I
 				}
 				slug := slugs[idx]
 				var href string
-				err := browser.Scrape(ctx, "Letterboxd film", browser.DefaultTimeout, "https://letterboxd.com/film/"+slug+"/", []string{"letterboxd.com", "ltrbxd.com", "letterboxdusercontent.com"},
+				err := scrapePage(ctx, "Letterboxd film", browser.DefaultTimeout, "https://letterboxd.com/film/"+slug+"/", []string{"letterboxd.com", "ltrbxd.com", "letterboxdusercontent.com"},
 					func(ctx context.Context, p *browser.Page) error {
 						if err := p.Sleep(ctx, 1*time.Second); err != nil {
 							return err
@@ -166,6 +180,7 @@ func GetListItems(ctx context.Context, listURL string, limit int) ([]medialist.I
 					continue
 				}
 				if href == "" {
+					results[idx] = filmResult{err: errors.New("no TMDb link on the page")}
 					continue
 				}
 				if m := tmdbLinkPattern.FindStringSubmatch(href); m != nil {
@@ -182,21 +197,16 @@ func GetListItems(ctx context.Context, listURL string, limit int) ([]medialist.I
 		return nil, err
 	}
 
-	var lastErr error
 	out := make([]medialist.Item, 0, len(slugs))
-	for _, r := range results {
+	for i, r := range results {
 		if r.err != nil {
-			lastErr = r.err
-			continue
+			return nil, fmt.Errorf("Letterboxd film %q failed to load: %w", slugs[i], r.err)
 		}
 		if r.ok {
 			out = append(out, r.item)
 		}
 	}
 	if len(out) == 0 {
-		if lastErr != nil {
-			return nil, fmt.Errorf("Letterboxd film scrapes failed: %w", lastErr)
-		}
 		return nil, fmt.Errorf("Letterboxd list %s yielded no TMDb matches", path)
 	}
 	return out, nil

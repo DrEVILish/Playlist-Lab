@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -196,5 +197,53 @@ func TestEditSmartPlaylistAndFuzzySuggest(t *testing.T) {
 	rec = authedRequest(t, sqlDB, sugRouter, user, http.MethodGet, "/playlists/smart/suggest?field=artist.title&q=radohead", "", "")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Radiohead") {
 		t.Fatalf("suggest(radohead) status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+// Saving from the builder must never drop a rule it can't show.
+func TestEditSmartPlaylistRefusesToDropRules(t *testing.T) {
+	content := "/library/sections/1/all?type=10&artist.genre=Rock&album.studio=ECM"
+	var writes int
+	srv := newFakePlexServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			writes++
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"MediaContainer": map[string]any{
+			"machineIdentifier": "m", "Metadata": []map[string]any{{"ratingKey": "7", "title": "Chill - Chill Rock", "smart": true, "content": content}},
+		}})
+	})
+	sqlDB := newTestDB(t)
+	user := newTestUser(t, sqlDB)
+	seedUserServer(t, sqlDB, user.ID, srv.URL)
+	h := newPlaylistsHandler(sqlDB)
+
+	page := testRouter(sqlDB, http.MethodGet, "/playlists/{plexId}/smart", h.editSmartPlaylistPage)
+	rec := authedRequest(t, sqlDB, page, user, http.MethodGet, "/playlists/7/smart", "", "")
+	if !strings.Contains(rec.Body.String(), "album.studio=ECM") || !strings.Contains(rec.Body.String(), "Chill - Chill Rock") {
+		t.Fatalf("page must name the unsupported rule and keep the title; body=%s", rec.Body.String())
+	}
+	save := testRouter(sqlDB, http.MethodPost, "/playlists/{plexId}/smart", h.updateSmartPlaylist)
+	body := url.Values{"specJSON": {`{"title":"X","root":{"matchMode":"all","rules":[{"field":"artist.genre","op":"is","value":"Rock"}]}}`}}.Encode()
+	for _, c := range []string{
+		content,
+		"/library/sections/2/all?type=10&artist.genre=Rock",
+		"%2Flibrary%2Fsections%2F2%2Fall%3Ftype%3D10%26artist.genre%3DRock",
+	} {
+		content = c
+		rec = authedRequest(t, sqlDB, save, user, http.MethodPost, "/playlists/7/smart", body, "application/x-www-form-urlencoded")
+		if rec.Code != http.StatusConflict || writes != 0 {
+			t.Fatalf("%s: status = %d, writes = %d, want 409 and no change in Plex", c, rec.Code, writes)
+		}
+	}
+
+	// A double-encoded smart URI belonging to the user's own library (section 1) must be editable and savable.
+	content = "%2Flibrary%2Fsections%2F1%2Fall%3Ftype%3D10%26artist.genre%3DR%2526B"
+	rec = authedRequest(t, sqlDB, page, user, http.MethodGet, "/playlists/7/smart", "", "")
+	if strings.Contains(rec.Body.String(), "different Plex library") {
+		t.Fatalf("double-encoded same-library playlist wrongly blocked: body=%s", rec.Body.String())
+	}
+	rec = authedRequest(t, sqlDB, save, user, http.MethodPost, "/playlists/7/smart", body, "application/x-www-form-urlencoded")
+	if rec.Code != http.StatusOK || writes == 0 {
+		t.Fatalf("double-encoded same-library save: status=%d writes=%d body=%s", rec.Code, writes, rec.Body.String())
 	}
 }

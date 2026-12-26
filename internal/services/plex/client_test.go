@@ -156,8 +156,9 @@ func TestGetTracksWithAdvancedFilters_RandomSortAndPagedClientFilters(t *testing
 		starts = append(starts, start)
 		switch start {
 		case "", "0":
-			// First page has 1 match ("rk-1") plus duplicate "rk-1"
-			_, _ = w.Write([]byte(`{"MediaContainer":{"totalSize":2000,"Metadata":[{"ratingKey":"rk-1","Genre":[{"tag":"Rock"}]},{"ratingKey":"rk-1","Genre":[{"tag":"Rock"}]},{"ratingKey":"rk-skip","Genre":[{"tag":"Jazz"}]}]}}`))
+			// First page has 1 match ("rk-1") plus duplicate "rk-1". It has no
+			// genre of its own: Plex matched it on the artist or album.
+			_, _ = w.Write([]byte(`{"MediaContainer":{"totalSize":2000,"Metadata":[{"ratingKey":"rk-1"},{"ratingKey":"rk-1"},{"ratingKey":"rk-skip","Genre":[{"tag":"Jazz"}]}]}}`))
 		case "3":
 			// Second page adds two more matches; limit=2 should stop at 2!
 			_, _ = w.Write([]byte(`{"MediaContainer":{"totalSize":2000,"Metadata":[{"ratingKey":"rk-2","Genre":[{"tag":"Rock"}]},{"ratingKey":"rk-3","Genre":[{"tag":"Rock"}]}]}}`))
@@ -169,9 +170,10 @@ func TestGetTracksWithAdvancedFilters_RandomSortAndPagedClientFilters(t *testing
 
 	client := NewClient(srv.URL, "token", "client-id", "Playlist Lab")
 	got, err := client.GetTracksWithAdvancedFilters("1", AdvancedFilterOptions{
-		Genres: []string{"Rock"},
-		SortBy: "random",
-		Limit:  2,
+		Genres:        []string{"Rock"},
+		ExcludeGenres: []string{"Jazz"},
+		SortBy:        "random",
+		Limit:         2,
 	})
 	if err != nil {
 		t.Fatalf("GetTracksWithAdvancedFilters: %v", err)
@@ -228,5 +230,16 @@ func TestSearchByTitleOnly_Requests200ContainerSize(t *testing.T) {
 	}
 	if gotSize != "200" {
 		t.Fatalf("X-Plex-Container-Size = %q, want 200", gotSize)
+	}
+}
+
+func TestSearchLibraryItems_KeepsTracksTaggedOnlyOnTheArtist(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"MediaContainer":{"totalSize":1,"Metadata":[{"ratingKey":"untagged"}]}}`))
+	}))
+	defer srv.Close()
+	got, err := NewClient(srv.URL, "token", "client-id", "Playlist Lab").SearchLibraryItems("1", 10, LibraryFilterOptions{Genres: []string{"Rock"}, Moods: []string{"Chill"}})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("got %v, %v, want the track Plex matched", got, err)
 	}
 }

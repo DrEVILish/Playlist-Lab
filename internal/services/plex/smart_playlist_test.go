@@ -223,3 +223,159 @@ func TestRankFuzzySuggestionsDiacriticsPunctuationAndTypos(t *testing.T) {
 		t.Errorf("rankFuzzySuggestions(\"pink\") = %v, want [Pink Floyd P!nk]", pinkMatches)
 	}
 }
+
+func TestSmartPlaylistMonthsAreNotMinutes(t *testing.T) {
+	path, err := BuildSmartPlaylistPath("4", SmartPlaylistSpec{
+		Rules: []SmartRule{{Field: "track.addedAt", Op: "in_last", Value: "6mon"}},
+	})
+	if err != nil || !strings.HasSuffix(path, "track.addedAt>>=-6mon") {
+		t.Fatalf("path = %q, err = %v, want Plex's month unit", path, err)
+	}
+	spec, err := ParseSmartPlaylistContent(path)
+	if err != nil || spec.Root.Rules[0] != (SmartRule{Field: "track.addedAt", Op: "in_last", Value: "6mon"}) {
+		t.Fatalf("parsed = %+v, err = %v", spec.Root, err)
+	}
+}
+
+// Content written by Plex itself must survive being opened and saved again.
+func TestParseSmartPlaylistContentKeepsPlexWrittenRules(t *testing.T) {
+	cases := map[string]string{
+		"escaped operator":  "/library/sections/4/all?type=10&track.addedAt%3E%3E=-6mon&artist.genre=Rock",
+		"escaped not-equal": "/library/sections/4/all?type=10&artist.genre%21=Rock",
+		"exact title":       "/library/sections/4/all?type=10&track.title%3D=Creep",
+		"value with equals": "/library/sections/4/all?type=10&track.title=%3DX%3E",
+		"wrapped path":      "%2Flibrary%2Fsections%2F4%2Fall%3Ftype%3D10%26artist.genre%3DR%2526B",
+		"unlisted sort":     "/library/sections/4/all?type=10&artist.genre=Rock&sort=artist.titleSort%2Calbum.year%3Adesc",
+		"half-star rating":  "/library/sections/4/all?type=10&track.userRating>=7&track.userRating!=2",
+		"minutes and secs":  "/library/sections/4/all?type=10&track.addedAt>>=-15m&track.lastViewedAt<<=-30s",
+	}
+	want := map[string]string{
+		"escaped operator":  "track.addedAt>>=-6mon&artist.genre=Rock",
+		"escaped not-equal": "artist.genre!=Rock",
+		"exact title":       "track.title==Creep",
+		"value with equals": "track.title=%3DX%3E",
+		"wrapped path":      "artist.genre=R%26B",
+		"unlisted sort":     "artist.genre=Rock&sort=artist.titleSort%2Calbum.year%3Adesc",
+		"half-star rating":  "track.userRating>=7&track.userRating!=2",
+		"minutes and secs":  "track.addedAt>>=-15m&track.lastViewedAt<<=-30s",
+	}
+	for name, content := range cases {
+		spec, err := ParseSmartPlaylistContent(content)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		got, err := BuildSmartPlaylistPath("4", spec)
+		if err != nil || got != "/library/sections/4/all?type=10&"+want[name] {
+			t.Errorf("%s: saved as %q (%v), want %q", name, got, err, want[name])
+		}
+	}
+}
+
+func TestParseSmartPlaylistContentReportsWhatItWouldLose(t *testing.T) {
+	for _, query := range []string{
+		"type=10&artist.genre=Rock&album.studio=ECM",
+		"type=10&push=1&artist.genre=Rock&or=1&album.studio=ECM&pop=1",
+		"type=10&track.title!==Creep",
+		"type=10&track.addedAt>>=2024-01-01",
+		"type=10&push=1&artist.genre=A&or=1&artist.genre=B&and=1&artist.genre=C&pop=1",
+		"type=9&artist.genre=Rock",
+		"type=10&track.userRating>=12",
+		"type=10&track.viewCount=1.5",
+		"type=10&artist.genre=Rock&limit=20000",
+	} {
+		if _, err := ParseSmartPlaylistContent("/library/sections/4/all?" + query); err == nil {
+			t.Errorf("%s: want an error, saving this would change the playlist", query)
+		}
+	}
+	if _, err := ParseSmartPlaylistContent(""); err == nil {
+		t.Error("missing content must not look like a playlist without rules")
+	}
+}
+
+func TestUpdateSmartPlaylistFailureLeavesPlaylistAlone(t *testing.T) {
+	var methods []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		methods = append(methods, r.Method)
+		http.Error(w, "busy", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	_, err := NewClient(srv.URL, "tok", "cid", "Playlist Lab").UpdateSmartPlaylist("9", "4", "machine", SmartPlaylistSpec{
+		Title: "Rock", Rules: []SmartRule{{Field: "artist.genre", Op: "is", Value: "Rock"}},
+	})
+	if err == nil || strings.Join(methods, ",") != "PUT" {
+		t.Fatalf("err = %v, requests = %v, want an error after a single PUT", err, methods)
+	}
+}
+
+func TestUpdateSmartPlaylistSuccessAndRenameFailure(t *testing.T) {
+	failRename := false
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.Method+" "+r.URL.Path)
+		if r.URL.Path == "/playlists/9" && failRename {
+			http.Error(w, "rename failed", http.StatusInternalServerError)
+			return
+		}
+		_, _ = w.Write([]byte(`{"MediaContainer":{}}`))
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, "tok", "cid", "Playlist Lab")
+	spec := SmartPlaylistSpec{Title: "New Name", Rules: []SmartRule{{Field: "artist.genre", Op: "is", Value: "Rock"}}}
+
+	pl, err := c.UpdateSmartPlaylist("9", "4", "machine", spec)
+	if err != nil || pl.RatingKey != "9" || pl.Title != "New Name" {
+		t.Fatalf("UpdateSmartPlaylist = (%+v, %v)", pl, err)
+	}
+	if strings.Join(paths, ",") != "PUT /playlists/9/items,PUT /playlists/9" {
+		t.Fatalf("requests = %v", paths)
+	}
+
+	failRename = true
+	if _, err := c.UpdateSmartPlaylist("9", "4", "machine", spec); err == nil || !strings.Contains(err.Error(), "new name") {
+		t.Fatalf("expected rename error, got %v", err)
+	}
+}
+
+func TestSuggestSmartValuesAllFieldKindsAndFallback(t *testing.T) {
+	var queries []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queries = append(queries, r.URL.RequestURI())
+		switch {
+		case r.URL.Path == "/library/sections/1/genre":
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Directory":[{"title":"Post-Rock"},{"title":"Ambient"}]}}`))
+		case r.URL.Query().Get("track.title") != "":
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"title":"Paranoid Android"},{"title":"Paranoid Android"},{"title":"Paranoia"}]}}`))
+		case r.URL.Query().Get("artist.title") != "":
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"title":"Newcomer Band"}]}}`))
+		case r.URL.Query().Get("type") == "8":
+			_, _ = w.Write([]byte(`{"MediaContainer":{"totalSize":2,"Metadata":[{"title":"Radiohead"},{"title":"Björk"}]}}`))
+		case r.URL.Query().Get("type") == "9":
+			_, _ = w.Write([]byte(`{"MediaContainer":{"totalSize":1,"Metadata":[{"title":"OK Computer"}]}}`))
+		default:
+			_, _ = w.Write([]byte(`{"MediaContainer":{}}`))
+		}
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, "tok", "cid", "Playlist Lab")
+
+	if got, err := c.SuggestSmartValues("1", "track.title", "paranoid", 10); err != nil || len(got) != 2 || got[0] != "Paranoid Android" {
+		t.Fatalf("track.title suggest = %v, %v", got, err)
+	}
+	if got, err := c.SuggestSmartValues("1", "artist.title", "bjork", 10); err != nil || len(got) != 1 || got[0] != "Björk" {
+		t.Fatalf("artist.title suggest = %v, %v", got, err)
+	}
+	// Cache miss fallback queries Plex directly via searchSectionTitlesFallback -> searchTitles.
+	if got, err := c.SuggestSmartValues("1", "artist.title", "newcomer", 10); err != nil || len(got) != 1 || got[0] != "Newcomer Band" {
+		t.Fatalf("artist.title fallback = %v, %v", got, err)
+	}
+	if got, err := c.SuggestSmartValues("1", "album.title", "computer", 10); err != nil || len(got) != 1 || got[0] != "OK Computer" {
+		t.Fatalf("album.title suggest = %v, %v", got, err)
+	}
+	if got, err := c.SuggestSmartValues("1", "artist.genre", "rock", 10); err != nil || len(got) != 1 || got[0] != "Post-Rock" {
+		t.Fatalf("artist.genre suggest = %v, %v", got, err)
+	}
+	if got, err := c.SuggestSmartValues("1", "track.audioCodec", "fla", 10); err != nil || len(got) == 0 || got[0] != "flac" {
+		t.Fatalf("track.audioCodec suggest = %v, %v", got, err)
+	}
+}

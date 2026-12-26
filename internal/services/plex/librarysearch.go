@@ -71,8 +71,14 @@ func (c *Client) SearchLibraryItems(libraryID string, itemType int, opts Library
 	}
 
 	var items []Track
+	pageOpts := opts
+	if itemType == 10 {
+		// Plex matched these on the artist or album; the track itself is
+		// usually untagged.
+		pageOpts.Genres, pageOpts.Moods = nil, nil
+	}
 	if err := c.forEachTrackPage(path, func(page []Track) (bool, error) {
-		for _, it := range filterLibraryPage(page, opts) {
+		for _, it := range filterLibraryPage(page, pageOpts) {
 			items = append(items, it)
 			if opts.Limit > 0 && len(items) >= opts.Limit {
 				return false, nil

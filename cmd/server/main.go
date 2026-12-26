@@ -187,10 +187,10 @@ func main() {
 	// see internal/handlers/proxy.go for why.
 	handlers.RegisterProxy(r, mw, &handlers.ProxyHandler{DB: sqlDB, PlexAuth: plexClient})
 	handlers.RegisterAdminLogs(r, mw, &handlers.AdminLogsHandler{DB: sqlDB, Tmpl: tmpl, LogDir: cfg.LogDir, Notifications: notificationStore})
-	handlers.RegisterBackup(r, mw, &handlers.BackupHandler{DB: sqlDB, PlexAuth: plexClient, Tmpl: tmpl, Notifications: notificationStore})
+	actionQueue := actionqueue.New(notificationStore)
+	handlers.RegisterBackup(r, mw, &handlers.BackupHandler{DB: sqlDB, PlexAuth: plexClient, Tmpl: tmpl, Notifications: notificationStore, Queue: actionQueue})
 	handlers.RegisterNotifications(r, mw, &handlers.NotificationsHandler{Store: notificationStore, Tmpl: tmpl})
 
-	actionQueue := actionqueue.New(notificationStore)
 	playlistsHandler := &handlers.PlaylistsHandler{
 		DB: sqlDB, PlexAuth: plexClient, Tmpl: tmpl, Notifications: notificationStore, Queue: actionQueue,
 	}

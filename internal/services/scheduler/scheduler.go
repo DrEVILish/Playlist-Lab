@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -350,6 +351,10 @@ func executePlaylistRefresh(d Deps, s db.Schedule) error {
 	if srcErr != nil {
 		return fail(fmt.Errorf("loading playlist sources: %w", srcErr))
 	}
+	// Tracks no source provides would be lost by a replace.
+	withHandAdded := len(sources)
+	sources = slices.DeleteFunc(sources, func(src db.PlaylistSource) bool { return src.Source == db.SourceHandAdded })
+	keepsHandAdded := len(sources) < withHandAdded
 	needsPlexServerGuard := playlist.Source == "plex"
 	for _, src := range sources {
 		if src.Source == "plex" {
@@ -367,7 +372,7 @@ func executePlaylistRefresh(d Deps, s db.Schedule) error {
 		}
 	}
 	client := buildClient(d, user, server)
-	accumulate := s.ParsedConfig().UpdateMode == "accumulate"
+	accumulate := s.ParsedConfig().UpdateMode == "accumulate" || keepsHandAdded
 	ctx, cancel := context.WithTimeout(context.Background(), playlistRefreshTimeout)
 	defer cancel()
 
@@ -495,10 +500,18 @@ func importMergedSources(
 
 // resolveTargetPlaylistID picks the playlist to write into: a refresh/mix-
 // generation run always writes into the playlist it already tracks, falling
-// back to a name search in Plex only for a stale/missing ratingKey (e.g. a
-// "pending-..." placeholder from an interrupted first import).
+// back to a name search in Plex only for a missing ratingKey (e.g. a
+// "pending-..." placeholder from an interrupted first import). "" means the
+// caller must create it - also when the tracked playlist was deleted in Plex,
+// where a name search could overwrite an unrelated playlist.
 func resolveTargetPlaylistID(client *plex.Client, trackedPlexID, playlistName string) (string, error) {
 	if trackedPlexID != "" && !isPendingID(trackedPlexID) {
+		if _, err := client.GetPlaylist(trackedPlexID); err != nil {
+			if errors.Is(err, plex.ErrNotFound) {
+				return "", nil
+			}
+			return "", err
+		}
 		return trackedPlexID, nil
 	}
 	playlists, err := client.GetPlaylists()
@@ -669,7 +682,11 @@ func executeMixGeneration(d Deps, s db.Schedule) error {
 	token := plex.ResolveToken(user.PlexToken, server.AccessToken.String)
 	serverURL, libraryID := server.ServerURL, server.LibraryID.String
 
-	result, err := generateMixByType(d.Mixes, cfg.MixType, serverURL, token, libraryID)
+	mixJSON, err := db.GetMixSettingsJSON(d.DB, s.UserID)
+	if err != nil {
+		return fail(err)
+	}
+	result, err := generateMixByType(d.Mixes, mixes.DefaultsFromJSON(mixJSON).Settings(), cfg.MixType, serverURL, token, libraryID)
 	if err != nil {
 		return fail(err)
 	}
@@ -1111,19 +1128,18 @@ func reconcileCollectionMembership(client *plex.Client, plexCollectionID string,
 }
 
 // generateMixByType dispatches to the mixes.Service method for mixType,
-// using each mix's own documented defaults (the schedule and quick-mix
-// forms don't expose per-mix settings for scheduling, only
-// which mix and what to name it).
-func generateMixByType(svc *mixes.Service, mixType, serverURL, token, libraryID string) (mixes.MixResult, error) {
+// using the user's Settings > Mixes values, or the mix's own documented
+// defaults for the ones that page doesn't cover.
+func generateMixByType(svc *mixes.Service, saved mixes.AllMixSettings, mixType, serverURL, token, libraryID string) (mixes.MixResult, error) {
 	switch mixType {
 	case "weekly":
-		return svc.GenerateWeeklyMix(serverURL, token, libraryID, mixes.WeeklyMixSettings{TopArtists: 10, TracksPerArtist: 5})
+		return svc.GenerateWeeklyMix(serverURL, token, libraryID, saved.Weekly)
 	case "daily":
-		return svc.GenerateDailyMix(serverURL, token, libraryID, mixes.DailyMixSettings{RecentTracks: 20, RelatedTracks: 15, RediscoveryTracks: 15, RediscoveryDays: 90})
+		return svc.GenerateDailyMix(serverURL, token, libraryID, saved.Daily)
 	case "timecapsule":
-		return svc.GenerateTimeCapsule(serverURL, token, libraryID, mixes.TimeCapsuleSettings{TrackCount: 50, DaysAgo: 365, MaxPerArtist: 3})
+		return svc.GenerateTimeCapsule(serverURL, token, libraryID, saved.TimeCapsule)
 	case "newmusic":
-		return svc.GenerateNewMusicMix(serverURL, token, libraryID, mixes.NewMusicSettings{AlbumCount: 10, TracksPerAlbum: 3})
+		return svc.GenerateNewMusicMix(serverURL, token, libraryID, saved.NewMusic)
 	case "deep-cuts", "deepcuts":
 		return svc.GenerateDeepCutsMix(serverURL, token, libraryID, mixes.DeepCutsSettings{TrackCount: 50, MaxPlayCount: 5})
 	case "workout":

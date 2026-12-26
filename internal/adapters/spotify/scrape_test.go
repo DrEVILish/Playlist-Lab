@@ -149,15 +149,12 @@ func TestFetchTracksByScraping_EscalatesToBrowserAt100(t *testing.T) {
 		t.Fatalf("unexpected result: info=%+v len=%d", info, len(tracks))
 	}
 
-	// Case 2: Browser scrape fails -> gracefully falls back to the 100 embed tracks.
+	// Case 2: a failed browser read must not pass off the first 100
+	// tracks as the whole playlist - a refresh would delete the rest.
 	browserScrapeFn = func(ctx context.Context, playlistID string) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
 		return adapters.PlaylistInfo{}, nil, fmt.Errorf("browser timeout")
 	}
-	info, tracks, err = fetchTracksByScraping(context.Background(), "5jTkE0z8RM5ijInIHTOixF")
-	if err != nil {
-		t.Fatalf("expected fallback to embed tracks on browser failure, got err: %v", err)
-	}
-	if len(tracks) != 100 || info.Name != "137 Tracks" {
-		t.Fatalf("unexpected fallback result: info=%+v len=%d", info, len(tracks))
+	if _, tracks, err = fetchTracksByScraping(context.Background(), "5jTkE0z8RM5ijInIHTOixF"); err == nil {
+		t.Fatalf("browser failure returned %d tracks as if complete", len(tracks))
 	}
 }

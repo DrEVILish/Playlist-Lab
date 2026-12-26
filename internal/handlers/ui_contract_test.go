@@ -178,7 +178,7 @@ func TestUIContract_SettingsAndCorePagesLoad(t *testing.T) {
 	RegisterSettings(r, mw, &SettingsHandler{DB: sqlDB, PlexAuth: plexAuth, Tmpl: tmpl, Store: sessStore, Notifications: store})
 	RegisterServers(r, mw, &ServersHandler{DB: sqlDB, Plex: plexAuth, Tmpl: tmpl})
 	RegisterStatus(r, mw, &StatusHandler{DB: sqlDB, PlexAuth: plexAuth, Tmpl: tmpl})
-	RegisterBackup(r, mw, &BackupHandler{DB: sqlDB, PlexAuth: plexAuth, Tmpl: tmpl, Notifications: store})
+	RegisterBackup(r, mw, &BackupHandler{DB: sqlDB, PlexAuth: plexAuth, Tmpl: tmpl, Notifications: store, Queue: queue})
 	ytTarget := youtube.NewTarget(sqlDB, "", "", "", "")
 	RegisterAdmin(r, mw, &AdminHandler{DB: sqlDB, Tmpl: tmpl, Notifications: store, Deemix: deemixSvc, Lidarr: lidarrSvc, YouTube: ytTarget})
 	RegisterAdminLogs(r, mw, &AdminLogsHandler{DB: sqlDB, Tmpl: tmpl, LogDir: t.TempDir(), Notifications: store})

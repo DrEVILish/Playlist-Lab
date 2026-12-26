@@ -29,8 +29,8 @@ const embedTrackCap = 100
 // returns fewer than 100 tracks, we already have the full playlist and return
 // immediately. When embed hits its 100-track ceiling (or fails/returns 0), we
 // scroll the full playlist in the headless browser so playlists with >100
-// tracks aren't truncated, falling back to the 100 embed tracks if the browser
-// scrape fails or yields fewer tracks.
+// tracks aren't truncated. A failed browser read is an error, never the
+// first 100 tracks: a refresh would delete everything after them.
 func fetchTracksByScraping(ctx context.Context, playlistID string) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
 	embedInfo, embedTracks, embedErr := fetchTracksFromEmbed(ctx, playlistID)
 	if embedErr == nil && len(embedTracks) > 0 && len(embedTracks) < embedTrackCap {
@@ -41,7 +41,7 @@ func fetchTracksByScraping(ctx context.Context, playlistID string) (adapters.Pla
 	}
 
 	browserInfo, browserTracks, browserErr := browserScrapeFn(ctx, playlistID)
-	if browserErr == nil && len(browserTracks) >= len(embedTracks) {
+	if browserErr == nil {
 		if browserInfo.CoverURL == "" {
 			browserInfo.CoverURL = embedInfo.CoverURL
 		}
@@ -50,10 +50,7 @@ func fetchTracksByScraping(ctx context.Context, playlistID string) (adapters.Pla
 		}
 		return browserInfo, browserTracks, nil
 	}
-	if embedErr == nil && len(embedTracks) > 0 {
-		return embedInfo, embedTracks, nil
-	}
-	return adapters.PlaylistInfo{}, nil, browserErr
+	return adapters.PlaylistInfo{}, nil, fmt.Errorf("could not read the whole Spotify playlist, please try again: %w", browserErr)
 }
 
 func fetchTracksFromEmbed(ctx context.Context, playlistID string) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
@@ -147,13 +144,13 @@ func scrapeWithBrowser(ctx context.Context, playlistID string) (adapters.Playlis
 			if err := p.WaitSelector(ctx, `a[href*="/track/"]`, 25*time.Second); err != nil {
 				return err
 			}
-			if err := p.Eval(ctx, `window.__plTracks = new Map()`, nil); err != nil {
+			if err := p.Eval(ctx, `window.__plTracks = new Map(); window.__plRows = new Set()`, nil); err != nil {
 				return err
 			}
 			if err := collectPlaylist(ctx, p); err != nil {
 				return err
 			}
-			return p.Eval(ctx, `JSON.stringify(Array.from(window.__plTracks.values()))`, &raw)
+			return p.Eval(ctx, `JSON.stringify(Array.from(window.__plTracks).sort((a, b) => a[0] - b[0]).map(e => e[1]))`, &raw)
 		},
 	)
 	if err != nil {
@@ -173,23 +170,22 @@ func scrapeWithBrowser(ctx context.Context, playlistID string) (adapters.Playlis
 
 func collectPlaylist(ctx context.Context, p *browser.Page) error {
 	type scrollState struct {
-		Count      int
+		Rows       int
 		TotalCount int
-		AtEnd      bool
 		ScrollTop  int
 	}
 	var prev scrollState
-	stable := 0
 	const maxIterations = 1500
-	for i := 0; i < maxIterations && stable < 4; i++ {
+	const maxStable = 40 // 10 seconds without a new row
+	for i, stable := 0, 0; i < maxIterations && stable < maxStable; i++ {
 		var current scrollState
 		if err := p.Eval(ctx, collectTracksJS, &current); err != nil {
 			return err
 		}
-		if current.TotalCount > 0 && current.Count >= current.TotalCount {
-			break
+		if current.TotalCount > 0 && current.Rows >= current.TotalCount {
+			return nil
 		}
-		if (current.AtEnd && current.Count == prev.Count) || (i > 0 && current.Count == prev.Count && current.ScrollTop == prev.ScrollTop) {
+		if current == prev {
 			stable++
 		} else {
 			stable = 0
@@ -199,34 +195,37 @@ func collectPlaylist(ctx context.Context, p *browser.Page) error {
 			return fmt.Errorf("Spotify playlist did not finish loading: %w", err)
 		}
 	}
-	return nil
+	return fmt.Errorf("only %d of %d rows loaded", prev.Rows, prev.TotalCount)
 }
 
+// collectTracksJS reads only the playlist's own grid: the page also has grids
+// for the library sidebar and for "Recommended" songs that aren't in the
+// playlist. Rows without a track link (local files, episodes) count as loaded.
 const collectTracksJS = `(() => {
-  document.querySelectorAll('a[href*="/track/"]').forEach(link => {
-    const href = link.getAttribute('href') || '';
-    const m = href.match(/\/track\/([A-Za-z0-9]+)/);
-    if (!m) return;
-    const row = link.closest('[data-testid="tracklist-row"]') || link.closest('[role="row"]') || link.parentElement;
-    if (!row) return;
-    const id = row.getAttribute('aria-rowindex') || m[1];
-    if (window.__plTracks.has(id)) return;
-    const title = (link.textContent || '').trim();
-    const artist = Array.from(row.querySelectorAll('a[href*="/artist/"]'))
-      .map(a => (a.textContent || '').trim()).filter(Boolean).join(', ');
-    if (title && artist) window.__plTracks.set(id, { title, artist, album: '' });
+  const first = document.querySelector('[data-testid="tracklist-row"]');
+  const grid = first && first.closest('[role="grid"][aria-rowcount]');
+  if (!grid) return {Rows: 0, TotalCount: 0, ScrollTop: 0};
+  grid.querySelectorAll('[role="row"][aria-rowindex]').forEach(row => {
+    const index = parseInt(row.getAttribute('aria-rowindex'), 10);
+    if (!(index > 1) || !row.querySelector('[data-testid="tracklist-row"]')) return; // 1 is the header
+    const link = row.querySelector('a[href*="/track/"]');
+    if (link) {
+      const title = (link.textContent || '').trim();
+      const artist = Array.from(row.querySelectorAll('a[href*="/artist/"]'))
+        .map(a => (a.textContent || '').trim()).filter(Boolean).join(', ');
+      if (!title || !artist) return;
+      window.__plTracks.set(index, { title, artist, album: '' });
+    }
+    window.__plRows.add(index);
   });
-  const track = document.querySelector('a[href*="/track/"]');
-  let scroller = track?.closest('[data-overlayscrollbars-viewport]') || track?.parentElement;
+  let scroller = first.closest('[data-overlayscrollbars-viewport]') || first.parentElement;
   while (scroller && (scroller.scrollHeight <= scroller.clientHeight || !/auto|scroll/.test(getComputedStyle(scroller).overflowY))) {
     scroller = scroller.parentElement;
   }
   scroller ||= document.scrollingElement;
-  const grid = document.querySelector('[role="grid"][aria-rowcount]');
-  const rowCount = grid ? Math.max(0, parseInt(grid.getAttribute('aria-rowcount'), 10) - 1) : 0;
   const atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
   if (!atEnd) scroller.scrollBy(0, Math.max(100, Math.floor(scroller.clientHeight * .75)));
-  return {Count: window.__plTracks.size, TotalCount: isNaN(rowCount) ? 0 : rowCount, AtEnd: atEnd, ScrollTop: Math.round(scroller.scrollTop)};
+  return {Rows: window.__plRows.size, TotalCount: parseInt(grid.getAttribute('aria-rowcount'), 10) - 1 || 0, ScrollTop: Math.round(scroller.scrollTop)};
 })()`
 
 // oembedTitle gets the playlist's display name from Spotify's public,
