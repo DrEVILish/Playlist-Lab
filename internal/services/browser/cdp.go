@@ -20,6 +20,11 @@ import (
 
 const cdpWriteTimeout = 10 * time.Second
 
+// cdpMaxMessageSize caps a single CDP WebSocket message (including across
+// fragments) so an unexpectedly huge page evaluation cannot exhaust server
+// memory. Overridden only in tests.
+var cdpMaxMessageSize int64 = 64 << 20
+
 type fetchPausedEvent struct {
 	SessionID    string
 	RequestID    string
@@ -69,17 +74,18 @@ type fetchPausedParams struct {
 }
 
 type cdpConn struct {
-	conn          net.Conn
-	writeMu       sync.Mutex
-	pendingMu     sync.Mutex
-	pendingClosed bool
-	nextID        int64
-	pending       map[int64]chan cdpReply
-	onFetchPaused func(fetchPausedEvent)
-	closed        chan struct{}
-	closeOnce     sync.Once
-	errMu         sync.Mutex
-	readErr       error
+	conn           net.Conn
+	maxMessageSize int64
+	writeMu        sync.Mutex
+	pendingMu      sync.Mutex
+	pendingClosed  bool
+	nextID         int64
+	pending        map[int64]chan cdpReply
+	onFetchPaused  func(fetchPausedEvent)
+	closed         chan struct{}
+	closeOnce      sync.Once
+	errMu          sync.Mutex
+	readErr        error
 }
 
 func dialCDP(ctx context.Context, wsURL, bearerToken string, onFetchPaused func(fetchPausedEvent)) (*cdpConn, error) {
@@ -106,10 +112,11 @@ func dialCDP(ctx context.Context, wsURL, bearerToken string, onFetchPaused func(
 	}
 
 	c := &cdpConn{
-		conn:          conn,
-		pending:       make(map[int64]chan cdpReply),
-		onFetchPaused: onFetchPaused,
-		closed:        make(chan struct{}),
+		conn:           conn,
+		maxMessageSize: cdpMaxMessageSize,
+		pending:        make(map[int64]chan cdpReply),
+		onFetchPaused:  onFetchPaused,
+		closed:         make(chan struct{}),
 	}
 	go c.readLoop(reader)
 	return c, nil
@@ -121,7 +128,7 @@ func (c *cdpConn) readLoop(r io.Reader) {
 	var msgs []wsutil.Message
 	for {
 		var err error
-		msgs, err = wsutil.ReadServerMessage(r, msgs[:0])
+		msgs, err = readCDPMessage(r, c.maxMessageSize, msgs[:0])
 		if err != nil {
 			c.setReadErr(err)
 			return
@@ -147,6 +154,32 @@ func (c *cdpConn) readLoop(r io.Reader) {
 			}
 		}
 	}
+}
+
+func readCDPMessage(r io.Reader, maxMessageSize int64, msgs []wsutil.Message) ([]wsutil.Message, error) {
+	rd := &wsutil.Reader{
+		Source:         r,
+		State:          ws.StateClientSide,
+		CheckUTF8:      true,
+		MaxMessageSize: maxMessageSize,
+		OnIntermediate: func(hdr ws.Header, src io.Reader) error {
+			bts, err := io.ReadAll(src)
+			if err != nil {
+				return err
+			}
+			msgs = append(msgs, wsutil.Message{OpCode: hdr.OpCode, Payload: bts})
+			return nil
+		},
+	}
+	hdr, err := rd.NextFrame()
+	if err != nil {
+		return msgs, err
+	}
+	payload, err := io.ReadAll(rd)
+	if err != nil {
+		return msgs, err
+	}
+	return append(msgs, wsutil.Message{OpCode: hdr.OpCode, Payload: payload}), nil
 }
 
 func (c *cdpConn) handleText(payload []byte) {

@@ -3,6 +3,7 @@ package browser
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -552,5 +553,48 @@ func TestBuildServerEnvStripsSecrets(t *testing.T) {
 	}
 	if got["OBSCURA_CDP_TOKEN"] != "tok-123" {
 		t.Errorf("OBSCURA_CDP_TOKEN = %q, want tok-123", got["OBSCURA_CDP_TOKEN"])
+	}
+}
+
+func TestCDPRejectsOversizedMessage(t *testing.T) {
+	origLimit := cdpMaxMessageSize
+	cdpMaxMessageSize = 1024
+	t.Cleanup(func() { cdpMaxMessageSize = origLimit })
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, _, _, err := ws.UpgradeHTTP(r, w)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+
+		payload, err := wsutil.ReadClientText(conn)
+		if err != nil {
+			return
+		}
+		var req cdpReq
+		if err := json.Unmarshal(payload, &req); err != nil {
+			return
+		}
+		huge, _ := json.Marshal(map[string]any{
+			"id":     req.ID,
+			"result": map[string]any{"blob": strings.Repeat("x", 2048)},
+		})
+		_ = wsutil.WriteServerText(conn, huge)
+	}))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/devtools/browser"
+	c, err := dialCDP(context.Background(), wsURL, "", nil)
+	if err != nil {
+		t.Fatalf("dialCDP: %v", err)
+	}
+	defer c.close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	err = c.call(ctx, "", "Runtime.evaluate", nil, nil)
+	if !errors.Is(err, wsutil.ErrMessageTooLarge) {
+		t.Fatalf("oversized reply err = %v, want wsutil.ErrMessageTooLarge", err)
 	}
 }
