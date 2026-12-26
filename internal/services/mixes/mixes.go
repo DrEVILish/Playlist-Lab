@@ -877,9 +877,6 @@ func keepMatching(p *plex.Client, libraryID string, tracks []plex.Track, setting
 		if opts.MinBitrate > 0 && (len(t.Media) == 0 || t.Media[0].Bitrate < opts.MinBitrate) {
 			return false
 		}
-		if opts.MinSampleRate > 0 && (len(t.Media) == 0 || t.Media[0].AudioSampleRate < opts.MinSampleRate) {
-			return false
-		}
 		if opts.LosslessOnly && !t.IsLossless() {
 			return false
 		}
@@ -901,7 +898,7 @@ func keepMatching(p *plex.Client, libraryID string, tracks []plex.Track, setting
 	opts.MinPlayCount, opts.MaxPlayCount = nil, nil
 	opts.MinDuration, opts.MaxDuration = 0, 0
 	opts.MinTrackNumber, opts.MaxTrackNumber, opts.DiscNumber = 0, 0, 0
-	opts.MinBitrate, opts.AudioCodec, opts.MinSampleRate, opts.LosslessOnly = 0, nil, 0, false
+	opts.MinBitrate, opts.AudioCodec, opts.LosslessOnly = 0, nil, false
 	opts.Labels, opts.AlbumTitles = nil, nil
 
 	if len(tracks) == 0 || !hasAdvancedFilters(opts) {

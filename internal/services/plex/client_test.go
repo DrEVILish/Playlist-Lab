@@ -222,6 +222,27 @@ func TestGetTracksWithAdvancedFilters_SendsStylesExcludesAndRequiredGenresServer
 	}
 }
 
+func TestGetTracksDetails_BatchesAndPreservesOrder(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"k2","title":"Two"},{"ratingKey":"k1","title":"One"}]}}`))
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL, "tok", "cid", "Playlist Lab")
+	got, err := c.GetTracksDetails([]string{"k1", "k2", "missing"})
+	if err != nil {
+		t.Fatalf("GetTracksDetails: %v", err)
+	}
+	if len(paths) != 1 || paths[0] != "/library/metadata/k1,k2,missing" {
+		t.Fatalf("paths = %v, want 1 batched call", paths)
+	}
+	if len(got) != 2 || got[0].RatingKey != "k1" || got[1].RatingKey != "k2" {
+		t.Fatalf("got = %+v, want [k1, k2] in caller order", got)
+	}
+}
+
 func TestSearchLibraryItems_ParentYearForMusicVsYearForMovie(t *testing.T) {
 	var seenMusicQuery, seenMovieQuery string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -22,15 +22,37 @@ import (
 var httpClient = &http.Client{Timeout: 15 * time.Second}
 
 func getJSON(rawURL string, out any) error {
-	resp, err := httpClient.Get(rawURL)
-	if err != nil {
-		return err
+	for attempt := 0; attempt < 2; attempt++ {
+		resp, err := httpClient.Get(rawURL)
+		if err != nil {
+			return err
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+		resp.Body.Close()
+		if readErr != nil {
+			return readErr
+		}
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("unexpected status %d from %s", resp.StatusCode, rawURL)
+		}
+		if strings.Contains(rawURL, "api.deezer.com") {
+			var dzErr struct {
+				Error *struct {
+					Code    int    `json:"code"`
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			if json.Unmarshal(body, &dzErr) == nil && dzErr.Error != nil && dzErr.Error.Code != 0 {
+				if dzErr.Error.Code == 4 && attempt == 0 {
+					time.Sleep(time.Second)
+					continue
+				}
+				return fmt.Errorf("deezer api error %d: %s", dzErr.Error.Code, dzErr.Error.Message)
+			}
+		}
+		return json.Unmarshal(body, out)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("unexpected status %d from %s", resp.StatusCode, rawURL)
-	}
-	return json.NewDecoder(io.LimitReader(resp.Body, 10<<20)).Decode(out)
+	return fmt.Errorf("deezer quota exceeded for %s", rawURL)
 }
 
 // PopularPlaylist is one playlist returned by DeezerPopularPlaylists/etc.

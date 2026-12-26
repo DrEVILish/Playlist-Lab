@@ -188,6 +188,14 @@ func TestCancelDownloadAndClearCompletedQueue(t *testing.T) {
 	if svc.CancelDownload("active_1", 2, false) {
 		t.Fatalf("expected user 2 CancelDownload(active_1) to return false")
 	}
+	// If User 2 also requests the same already-queued track, User 2 can see it but still cannot cancel User 1's download.
+	svc.setQueueOwner("active_1", 2)
+	if got := svc.ListQueue(2, false); len(got) != 2 {
+		t.Fatalf("user 2 ListQueue after shared queue = %+v, want 2 items", got)
+	}
+	if svc.CancelDownload("active_1", 2, false) {
+		t.Fatalf("watcher user 2 must not cancel owner user 1's download")
+	}
 
 	// Owner can cancel their own active download.
 	if !svc.CancelDownload("active_1", 1, false) {

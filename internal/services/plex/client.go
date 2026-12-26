@@ -74,10 +74,9 @@ type Playlist struct {
 }
 
 type media struct {
-	AudioCodec      string `json:"audioCodec"`
-	Bitrate         int    `json:"bitrate"`
-	AudioSampleRate int    `json:"audioSampleRate"`
-	Part            []part `json:"Part"`
+	AudioCodec string `json:"audioCodec"`
+	Bitrate    int    `json:"bitrate"`
+	Part       []part `json:"Part"`
 }
 
 // part is a track's on-disk file location, used by playlist export
@@ -731,6 +730,50 @@ func (c *Client) GetTrackDetails(ratingKey string) (*Track, error) {
 		return nil, err
 	}
 	return &t, nil
+}
+
+// GetTracksDetails fetches metadata for multiple ratingKeys in batches of 50
+// using Plex's comma-separated /library/metadata/{k1,k2,...} endpoint,
+// preserving the caller's key order and skipping missing keys.
+func (c *Client) GetTracksDetails(ratingKeys []string) ([]Track, error) {
+	if len(ratingKeys) == 0 {
+		return nil, nil
+	}
+	const batchSize = 50
+	byKey := make(map[string]Track, len(ratingKeys))
+	for i := 0; i < len(ratingKeys); i += batchSize {
+		end := min(i+batchSize, len(ratingKeys))
+		escaped := make([]string, 0, end-i)
+		for _, k := range ratingKeys[i:end] {
+			if k != "" {
+				escaped = append(escaped, url.PathEscape(k))
+			}
+		}
+		if len(escaped) == 0 {
+			continue
+		}
+		mc, err := c.get("/library/metadata/" + strings.Join(escaped, ","))
+		if err != nil {
+			if err.Error() == "not found" {
+				continue
+			}
+			return nil, err
+		}
+		tracks, err := DecodeTracks(mc.MediaContainer.Metadata)
+		if err != nil {
+			return nil, err
+		}
+		for _, t := range tracks {
+			byKey[t.RatingKey] = t
+		}
+	}
+	out := make([]Track, 0, len(byKey))
+	for _, k := range ratingKeys {
+		if t, ok := byKey[k]; ok {
+			out = append(out, t)
+		}
+	}
+	return out, nil
 }
 
 func decodePlaylists(raw []json.RawMessage) ([]Playlist, error) {

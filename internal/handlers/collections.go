@@ -1152,14 +1152,7 @@ func (h *CollectionsHandler) edit(w http.ResponseWriter, r *http.Request) {
 	var manualItems []trackRow
 	if coll.BuilderType == "manual" && len(coll.ParsedManualItems()) > 0 {
 		client := plexClient(h.PlexAuth.ClientID, user, server)
-		for _, key := range coll.ParsedManualItems() {
-			t, err := client.GetTrackDetails(key)
-			if err != nil || t == nil {
-				logging.Check(err)
-				continue
-			}
-			manualItems = append(manualItems, toTrackRow(*t))
-		}
+		manualItems = loadManualItemRows(client, coll.ParsedManualItems())
 	}
 
 	sched := logging.Value(db.GetScheduleByCollectionID(h.DB, coll.ID))
@@ -1324,7 +1317,13 @@ func (h *CollectionsHandler) bulkDelete(w http.ResponseWriter, r *http.Request) 
 	// are cached per server since a bulk Plex cleanup can easily select
 	// dozens/hundreds of rows on the same server (a real account had 921
 	// collections).
+	type unmanagedTarget struct {
+		serverID int64
+		plexID   string
+		client   *plex.Client
+	}
 	clients := map[int64]*plex.Client{}
+	var unmanagedTargets []unmanagedTarget
 	for _, raw := range r.Form["unmanaged"] {
 		serverIDStr, plexID, ok := strings.Cut(raw, "|")
 		if !ok || plexID == "" {
@@ -1347,9 +1346,36 @@ func (h *CollectionsHandler) bulkDelete(w http.ResponseWriter, r *http.Request) 
 		if client == nil {
 			continue
 		}
-		if err := client.DeleteCollection(plexID); err != nil {
-			slog.Error("bulk delete: failed to delete unmanaged collection from Plex", "serverId", serverID, "plexId", plexID, "error", err)
-			failed++
+		unmanagedTargets = append(unmanagedTargets, unmanagedTarget{serverID: serverID, plexID: plexID, client: client})
+	}
+
+	const asyncBulkDeleteThreshold = 10
+	if len(unmanagedTargets) > asyncBulkDeleteThreshold && h.Queue != nil {
+		targets := unmanagedTargets
+		h.Queue.Enqueue(user.ID, fmt.Sprintf("Deleting %d Plex collections", len(targets)), notifications.TypeAction, func(notificationID string) error {
+			var bgFailed int
+			for i, t := range targets {
+				if err := t.client.DeleteCollection(t.plexID); err != nil {
+					slog.Error("bulk delete: failed to delete unmanaged collection from Plex", "serverId", t.serverID, "plexId", t.plexID, "error", err)
+					bgFailed++
+				}
+				if h.Notifications != nil && ((i+1)%5 == 0 || i+1 == len(targets)) {
+					pct := (i + 1) * 100 / len(targets)
+					detail := fmt.Sprintf("Deleted %d of %d", i+1-bgFailed, len(targets))
+					h.Notifications.Update(user.ID, notificationID, notifications.Patch{Progress: &pct, Detail: &detail})
+				}
+			}
+			if bgFailed > 0 {
+				return fmt.Errorf("failed to delete %d of %d collections from Plex", bgFailed, len(targets))
+			}
+			return nil
+		})
+	} else {
+		for _, t := range unmanagedTargets {
+			if err := t.client.DeleteCollection(t.plexID); err != nil {
+				slog.Error("bulk delete: failed to delete unmanaged collection from Plex", "serverId", t.serverID, "plexId", t.plexID, "error", err)
+				failed++
+			}
 		}
 	}
 
@@ -1565,19 +1591,25 @@ func (h *CollectionsHandler) removeManualItem(w http.ResponseWriter, r *http.Req
 	h.renderManualItems(w, user, coll)
 }
 
+func loadManualItemRows(client *plex.Client, keys []string) []trackRow {
+	tracks, err := client.GetTracksDetails(keys)
+	if err != nil {
+		logging.Check(err)
+		return nil
+	}
+	rows := make([]trackRow, 0, len(tracks))
+	for _, t := range tracks {
+		rows = append(rows, toTrackRow(t))
+	}
+	return rows
+}
+
 func (h *CollectionsHandler) renderManualItems(w http.ResponseWriter, user *db.User, coll *db.Collection) {
 	server, err := db.GetUserServerByID(h.DB, coll.ServerID)
 	var rows []trackRow
 	if err == nil && server != nil {
 		client := plexClient(h.PlexAuth.ClientID, user, server)
-		for _, key := range coll.ParsedManualItems() {
-			t, err := client.GetTrackDetails(key)
-			if err != nil || t == nil {
-				logging.Check(err)
-				continue
-			}
-			rows = append(rows, toTrackRow(*t))
-		}
+		rows = loadManualItemRows(client, coll.ParsedManualItems())
 	}
 	h.Tmpl.RenderPartial(w, "partials/collection_manual_items.html", map[string]any{
 		"CollectionID": coll.ID,

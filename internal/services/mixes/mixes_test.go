@@ -220,6 +220,20 @@ func TestDailyWorkoutAndKeepMatchingEdgeCases(t *testing.T) {
 	if err != nil || plexCalls != 0 || len(filtered) != 1 || filtered[0].RatingKey != "new-high" {
 		t.Fatalf("keepMatching track-level: filtered=%+v err=%v plexCalls=%d, want [new-high] with 0 Plex calls", filtered, err, plexCalls)
 	}
+
+	// MinSampleRate is not present on Plex's track Media JSON, so keepMatching must delegate it to Plex.
+	var srQuery string
+	srSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srQuery = r.URL.RawQuery
+		_, _ = w.Write([]byte(`{"MediaContainer":{"totalSize":1,"Metadata":[{"ratingKey":"new-high"}]}}`))
+	}))
+	defer srSrv.Close()
+	pSR := plex.NewClient(srSrv.URL, "tok", "cid", "Playlist Lab")
+	srCands := []plex.Track{{RatingKey: "old-low"}, {RatingKey: "new-high"}}
+	srFiltered, err := keepMatching(pSR, "1", srCands, CustomMixSettings{MinSampleRate: 48000})
+	if err != nil || len(srFiltered) != 1 || srFiltered[0].RatingKey != "new-high" || !strings.Contains(srQuery, "sampleRate>=48000") {
+		t.Fatalf("keepMatching MinSampleRate: filtered=%+v err=%v query=%q", srFiltered, err, srQuery)
+	}
 }
 
 func TestLimitPerArtistAlbum(t *testing.T) {

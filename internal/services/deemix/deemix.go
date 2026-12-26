@@ -102,8 +102,9 @@ type queueError struct {
 // QueueItem is one in-progress or finished download's state, keyed by uuid
 // in Service.queue. Status is one of inQueue|downloading|completed|withErrors|failed.
 type QueueItem struct {
-	UserID     int64        `json:"-"`
-	Source     string       `json:"source,omitempty"`
+	UserID     int64          `json:"-"`
+	Watchers   map[int64]bool `json:"-"`
+	Source     string         `json:"source,omitempty"`
 	Type       string       `json:"type,omitempty"`
 	ItemID     string       `json:"id,omitempty"`
 	Bitrate    string       `json:"bitrate,omitempty"`
@@ -431,7 +432,7 @@ func (s *Service) ListQueue(userID int64, isAdmin bool) []QueueEntry {
 	active := make([]QueueEntry, 0, len(s.queue))
 	finished := make([]QueueEntry, 0, len(s.queue))
 	for uuid, item := range s.queue {
-		if !isAdmin && item.UserID != userID {
+		if !isAdmin && item.UserID != userID && !item.Watchers[userID] {
 			continue
 		}
 		entry := QueueEntry{UUID: uuid, Item: item, Active: item.active()}
@@ -717,6 +718,9 @@ func (s *Service) setQueueItem(uuid string, item QueueItem) {
 	}
 	if item.UserID == 0 {
 		item.UserID = previous.UserID
+	}
+	if len(item.Watchers) == 0 && len(previous.Watchers) > 0 {
+		item.Watchers = previous.Watchers
 	}
 	if item.Source == "" {
 		item.Source = previous.Source
@@ -1221,10 +1225,25 @@ func (s *Service) setQueueOwner(uuid string, userID int64) {
 		return
 	}
 	s.queueMu.Lock()
-	if item, ok := s.queue[uuid]; ok && item.UserID == 0 {
-		item.UserID = userID
-		s.queue[uuid] = item
-		s.QueueChanged.Notify()
+	if item, ok := s.queue[uuid]; ok {
+		changed := false
+		if item.UserID == 0 {
+			item.UserID = userID
+			changed = true
+		}
+		if !item.Watchers[userID] {
+			watchers := make(map[int64]bool, len(item.Watchers)+1)
+			for id := range item.Watchers {
+				watchers[id] = true
+			}
+			watchers[userID] = true
+			item.Watchers = watchers
+			changed = true
+		}
+		if changed {
+			s.queue[uuid] = item
+			s.QueueChanged.Notify()
+		}
 	}
 	s.queueMu.Unlock()
 }
