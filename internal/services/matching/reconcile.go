@@ -64,18 +64,11 @@ func ReconcileMissingTrack(sqlDB *sql.DB, notif *notifications.Store, opts Recon
 		// Create a fresh Plex client per attempt so plex.Client's 5-minute
 		// artist/search cache from attempt 1 doesn't hide newly scanned tracks.
 		client := plex.NewClient(opts.ServerURL, opts.PlexToken, "", "Playlist Lab")
-		tracks, err := db.GetUserMissingTracks(sqlDB, opts.UserID)
+		track, err := db.GetMissingTrackByID(sqlDB, opts.UserID, opts.MissingTrackID)
 		if err != nil {
 			logging.Check(err)
 			time.Sleep(opts.PollInterval)
 			continue
-		}
-		var track *db.MissingTrack
-		for i := range tracks {
-			if tracks[i].ID == opts.MissingTrackID {
-				track = &tracks[i]
-				break
-			}
 		}
 		if track == nil {
 			status, detail, progress := notifications.StatusSuccess, opts.AlreadyDetail, 100

@@ -119,7 +119,7 @@ func (h *DynamicCollectionsHandler) listFragment(w http.ResponseWriter, r *http.
 				namesByServer[d.ServerID] = map[string]string{}
 			} else {
 				serverNames[d.ServerID] = server.ServerName
-				namesByServer[d.ServerID] = h.libraryNamesForUser(user, server)
+				namesByServer[d.ServerID] = libraryNamesForUser(h.PlexAuth.ClientID, user, server)
 			}
 		}
 		libDisplay := d.LibraryType
@@ -133,21 +133,6 @@ func (h *DynamicCollectionsHandler) listFragment(w http.ResponseWriter, r *http.
 		"Sets":        views,
 		"MultiServer": multiServer,
 	})
-}
-
-// libraryNamesForUser mirrors collections.go's own helper of the same name
-// (best-effort: an unreachable server just falls back to raw ids/types).
-func (h *DynamicCollectionsHandler) libraryNamesForUser(user *db.User, server *db.UserServer) map[string]string {
-	names := map[string]string{}
-	libs, err := plexClient(h.PlexAuth.ClientID, user, server).GetLibraries()
-	if err != nil {
-		logging.Check(err)
-		return names
-	}
-	for _, l := range libs {
-		names[l.ID] = l.Name
-	}
-	return names
 }
 
 func (h *DynamicCollectionsHandler) newForm(w http.ResponseWriter, r *http.Request) {
@@ -303,7 +288,7 @@ func (h *DynamicCollectionsHandler) edit(w http.ResponseWriter, r *http.Request)
 		httpError(w, r, err, "no Plex server configured", http.StatusInternalServerError)
 		return
 	}
-	names := h.libraryNamesForUser(auth.CurrentUser(r), server)
+	names := libraryNamesForUser(h.PlexAuth.ClientID, auth.CurrentUser(r), server)
 	generated := logging.Value(db.GetGeneratedCollections(h.DB, dyn.ID))
 	h.Tmpl.RenderPartial(w, "partials/dynamic_collection_form.html", map[string]any{
 		"Set": h.buildView(*dyn, server.ServerName, names[dyn.LibrarySectionID], len(generated)),

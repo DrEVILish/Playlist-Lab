@@ -605,7 +605,10 @@ func (h *MissingHandler) deemixAll(w http.ResponseWriter, r *http.Request) {
 				h.retryChanged.Notify()
 			}
 			h.mu.Unlock()
-			if !retryBusy {
+			if retryBusy {
+				return fmt.Errorf("a Plex retry is already running; wait for it to finish before running Deemix All")
+			}
+			{
 				detail := fmt.Sprintf("Matching %d track(s) against Plex first...", len(stillMissing))
 				h.Notifications.Update(user.ID, notificationID, notifications.Patch{Detail: &detail})
 				h.startRetryChain(user.ID, user, userServer, stillMissing)

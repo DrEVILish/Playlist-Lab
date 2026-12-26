@@ -169,21 +169,22 @@ func TestGetOAuthURL_UsesPassedRedirectURIWithFallback(t *testing.T) {
 	if err := db.SaveSpotifyCredentials(sqlDB, userID, encCID, encCSec); err != nil {
 		t.Fatal(err)
 	}
-	target := NewTarget(sqlDB, testSecret, "http://default.local/cb")
 
-	u1, err := target.GetOAuthURL(context.Background(), userID, "https://app.example/cb")
+	configured := NewTarget(sqlDB, testSecret, "http://default.local/cb")
+	u1, err := configured.GetOAuthURL(context.Background(), userID, "https://app.example/cb")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(u1, "https%3A%2F%2Fapp.example%2Fcb") {
-		t.Fatalf("expected explicit redirectURI in %q", u1)
+	if !strings.Contains(u1, "http%3A%2F%2Fdefault.local%2Fcb") {
+		t.Fatalf("expected configured RedirectURI to take precedence in %q", u1)
 	}
 
-	u2, err := target.GetOAuthURL(context.Background(), userID, "")
+	dynamic := NewTarget(sqlDB, testSecret, "")
+	u2, err := dynamic.GetOAuthURL(context.Background(), userID, "https://app.example/cb")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(u2, "http%3A%2F%2Fdefault.local%2Fcb") {
-		t.Fatalf("expected fallback RedirectURI in %q", u2)
+	if !strings.Contains(u2, "https%3A%2F%2Fapp.example%2Fcb") {
+		t.Fatalf("expected request redirectURI fallback in %q", u2)
 	}
 }

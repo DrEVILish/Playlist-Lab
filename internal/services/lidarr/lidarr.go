@@ -541,32 +541,36 @@ const (
 // its playlist on match. importedFiles (optional relative path suffixes from a
 // Lidarr import webhook) provide a file-path fallback if tags don't match.
 func (s *Service) tryMatchOnce(userID int64, target matching.ReconcileTarget, importedFiles []string) matchOutcome {
+	return s.tryMatchWithClient(userID, target, importedFiles, nil, nil)
+}
+
+func (s *Service) tryMatchWithClient(userID int64, target matching.ReconcileTarget, importedFiles []string, client *plex.Client, settings *matching.Settings) matchOutcome {
 	if s.db == nil || target.ServerURL == "" || target.LibraryID == "" {
 		return matchNotYet
 	}
-	tracks, err := db.GetUserMissingTracks(s.db, userID)
+	track, err := db.GetMissingTrackByID(s.db, userID, target.MissingTrackID)
 	if err != nil {
 		logging.Check(err)
 		return matchNotYet
-	}
-	var track *db.MissingTrack
-	for i := range tracks {
-		if tracks[i].ID == target.MissingTrackID {
-			track = &tracks[i]
-			break
-		}
 	}
 	if track == nil {
 		logging.Check(db.DeleteLidarrRequestByMissingTrack(s.db, target.MissingTrackID))
 		return matchAlreadyGone
 	}
 
-	client := plex.NewClient(target.ServerURL, target.PlexToken, "", "Playlist Lab")
-	settingsJSON := logging.Value(db.GetMatchingSettingsJSON(s.db, userID))
-	settings := matching.SettingsFromJSON(settingsJSON)
+	if client == nil {
+		client = plex.NewClient(target.ServerURL, target.PlexToken, "", "Playlist Lab")
+	}
+	var matchSettings matching.Settings
+	if settings != nil {
+		matchSettings = *settings
+	} else {
+		settingsJSON := logging.Value(db.GetMatchingSettingsJSON(s.db, userID))
+		matchSettings = matching.SettingsFromJSON(settingsJSON)
+	}
 	matched, err := matching.MatchPlaylist(
 		[]matching.Track{{Title: track.Title, Artist: track.Artist, Album: track.Album.String}},
-		client, target.LibraryID, settings, nil, nil, nil,
+		client, target.LibraryID, matchSettings, nil, nil, nil,
 	)
 	if err != nil {
 		slog.Warn("[Lidarr] Reconciliation attempt failed", "error", err, "missingTrackId", target.MissingTrackID)
@@ -791,15 +795,37 @@ func (s *Service) CheckPending() {
 		slog.Warn("[Lidarr] Failed to load pending requests", "error", err)
 		return
 	}
+	type userSweepCtx struct {
+		target   matching.ReconcileTarget
+		client   *plex.Client
+		settings matching.Settings
+		ok       bool
+	}
+	userCache := map[int64]userSweepCtx{}
 	for _, req := range active {
 		if s.hasWaiter(req.MissingTrackID) {
 			continue
 		}
-		target, ok := s.resolveReconcileTarget(req)
-		if !ok {
+		uc, cached := userCache[req.UserID]
+		if !cached {
+			t, ok := s.resolveReconcileTarget(req)
+			if ok {
+				settingsJSON := logging.Value(db.GetMatchingSettingsJSON(s.db, req.UserID))
+				uc = userSweepCtx{
+					target:   t,
+					client:   plex.NewClient(t.ServerURL, t.PlexToken, "", "Playlist Lab"),
+					settings: matching.SettingsFromJSON(settingsJSON),
+					ok:       true,
+				}
+			}
+			userCache[req.UserID] = uc
+		}
+		if !uc.ok {
 			continue
 		}
-		if s.tryMatchOnce(req.UserID, target, nil) == matchInserted && s.notifications != nil {
+		target := uc.target
+		target.MissingTrackID = req.MissingTrackID
+		if s.tryMatchWithClient(req.UserID, target, nil, uc.client, &uc.settings) == matchInserted && s.notifications != nil {
 			title := req.TrackTitle
 			if title == "" {
 				title = "Lidarr import"

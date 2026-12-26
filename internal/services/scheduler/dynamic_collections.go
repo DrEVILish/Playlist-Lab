@@ -147,35 +147,71 @@ func GenerateDynamicCollections(sqlDB *sql.DB, client *plex.Client, dyn *db.Dyna
 		return 0, 0, 0, []error{ErrScheduleRunning}
 	}
 	defer runningTasks.Delete(lockKey)
-	items, err := client.SearchLibraryItems(dyn.LibrarySectionID, itemTypeForLibraryType(dyn.LibraryType), plex.LibraryFilterOptions{})
-	if err != nil {
-		return 0, 0, 0, []error{err}
-	}
-
-	displayKey := map[string]string{}
 	targetsByLower := map[string][]string{}
-	seenItemForKey := map[string]map[string]bool{}
-	for _, item := range items {
-		vals, _ := extractItemFacetValues(item, dyn.FacetType)
-		for _, v := range vals {
-			lower := strings.ToLower(v)
-			if _, ok := displayKey[lower]; !ok {
-				displayKey[lower] = v
-				seenItemForKey[lower] = map[string]bool{}
+	var keys []string
+
+	// Plex stores music genre/mood/style on artists and albums rather than
+	// tracks, so a single track scan finds no tags; query Plex's facet list
+	// and resolve each key server-side instead.
+	if dyn.LibraryType == "artist" && (dyn.FacetType == "genre" || dyn.FacetType == "mood" || dyn.FacetType == "style") {
+		allKeys, err := client.GetLibraryFacet(dyn.LibrarySectionID, dyn.FacetType)
+		if err != nil {
+			return 0, 0, 0, []error{err}
+		}
+		for _, k := range filterKeys(allKeys, dyn) {
+			var opts plex.LibraryFilterOptions
+			switch dyn.FacetType {
+			case "genre":
+				opts.Genres = []string{k}
+			case "mood":
+				opts.Moods = []string{k}
+			case "style":
+				opts.Styles = []string{k}
 			}
-			if !seenItemForKey[lower][item.RatingKey] {
-				seenItemForKey[lower][item.RatingKey] = true
-				targetsByLower[lower] = append(targetsByLower[lower], item.RatingKey)
+			matched, err := client.SearchLibraryItems(dyn.LibrarySectionID, 10, opts)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", k, err))
+				continue
+			}
+			if len(matched) == 0 {
+				continue
+			}
+			lower := strings.ToLower(k)
+			keys = append(keys, k)
+			for _, it := range matched {
+				targetsByLower[lower] = append(targetsByLower[lower], it.RatingKey)
 			}
 		}
-	}
+	} else {
+		items, err := client.SearchLibraryItems(dyn.LibrarySectionID, itemTypeForLibraryType(dyn.LibraryType), plex.LibraryFilterOptions{})
+		if err != nil {
+			return 0, 0, 0, []error{err}
+		}
 
-	keys := make([]string, 0, len(displayKey))
-	for _, k := range displayKey {
-		keys = append(keys, k)
+		displayKey := map[string]string{}
+		seenItemForKey := map[string]map[string]bool{}
+		for _, item := range items {
+			vals, _ := extractItemFacetValues(item, dyn.FacetType)
+			for _, v := range vals {
+				lower := strings.ToLower(v)
+				if _, ok := displayKey[lower]; !ok {
+					displayKey[lower] = v
+					seenItemForKey[lower] = map[string]bool{}
+				}
+				if !seenItemForKey[lower][item.RatingKey] {
+					seenItemForKey[lower][item.RatingKey] = true
+					targetsByLower[lower] = append(targetsByLower[lower], item.RatingKey)
+				}
+			}
+		}
+
+		keys = make([]string, 0, len(displayKey))
+		for _, k := range displayKey {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		keys = filterKeys(keys, dyn)
 	}
-	sort.Strings(keys)
-	keys = filterKeys(keys, dyn)
 
 	existing, err := db.GetGeneratedCollections(sqlDB, dyn.ID)
 	if err != nil {

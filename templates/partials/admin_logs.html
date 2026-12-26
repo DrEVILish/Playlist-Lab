@@ -83,7 +83,7 @@
       <button type="button" class="btn btn-secondary btn-sm"
         hx-get="/admin/logs" hx-target="#settings-panel-admin-logs" hx-swap="outerHTML"
         hx-include="closest .admin-logs-toolbar">Refresh</button>
-      <a class="btn btn-secondary btn-sm" href="/admin/logs/export?filter={{.Filter}}&q={{urlquery .Query}}&limit={{.Limit}}" title="Download the currently-filtered entries as CSV">Export CSV</a>
+      <a class="btn btn-secondary btn-sm" href="/admin/logs/export?filter={{.Filter}}&q={{.Query}}&limit={{.Limit}}" title="Download the currently-filtered entries as CSV">Export CSV</a>
       <button type="button" class="btn btn-danger btn-sm"
         hx-post="/admin/logs/clear" hx-target="#settings-panel-admin-logs" hx-swap="outerHTML"
         hx-include="closest .admin-logs-toolbar"

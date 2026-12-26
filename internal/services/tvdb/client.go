@@ -131,9 +131,9 @@ func decodeListResponse(b []byte, mediaType string) ([]medialist.Item, error) {
 	for _, e := range body.Data.Entities {
 		var guidKey, itemType string
 		switch {
-		case e.MovieID != nil:
+		case e.MovieID != nil && *e.MovieID > 0:
 			guidKey, itemType = "tvdb://"+strconv.Itoa(*e.MovieID), "movie"
-		case e.SeriesID != nil:
+		case e.SeriesID != nil && *e.SeriesID > 0:
 			guidKey, itemType = "tvdb://"+strconv.Itoa(*e.SeriesID), "tv"
 		default:
 			continue

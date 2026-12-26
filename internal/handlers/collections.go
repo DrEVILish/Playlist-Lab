@@ -30,6 +30,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -49,6 +50,13 @@ type CollectionsHandler struct {
 	Tmpl          *Templates
 	Notifications *notifications.Store
 	Queue         *actionqueue.Queue
+
+	manualMu sync.Mutex
+}
+
+type plexCollectionKey struct {
+	serverID int64
+	plexID   string
 }
 
 func RegisterCollections(r chi.Router, mw *auth.Middleware, h *CollectionsHandler) {
@@ -195,9 +203,9 @@ func (h *CollectionsHandler) buildView(c db.Collection, serverName string, libra
 // by section id, to label each collection row with something friendlier
 // than its raw stored library_type - best-effort: a collection whose
 // library no longer exists just falls back to showing its stored type.
-func (h *CollectionsHandler) libraryNamesForUser(user *db.User, server *db.UserServer) map[string]string {
+func libraryNamesForUser(clientID string, user *db.User, server *db.UserServer) map[string]string {
 	names := map[string]string{}
-	libs, err := plexClient(h.PlexAuth.ClientID, user, server).GetLibraries()
+	libs, err := plexClient(clientID, user, server).GetLibraries()
 	if err != nil {
 		logging.Check(err)
 		return names
@@ -276,11 +284,11 @@ func (h *CollectionsHandler) renderList(w http.ResponseWriter, r *http.Request) 
 		namesByServer[c.ServerID] = names
 	}
 
-	dbRowsByPlexID := map[string]bool{}
+	dbRowsByPlexID := map[plexCollectionKey]bool{}
 	views := make([]CollectionView, 0, len(rows))
 	for _, c := range rows {
 		if c.PlexCollectionID.Valid && c.PlexCollectionID.String != "" {
-			dbRowsByPlexID[c.PlexCollectionID.String] = true
+			dbRowsByPlexID[plexCollectionKey{serverID: c.ServerID, plexID: c.PlexCollectionID.String}] = true
 		}
 		views = append(views, h.buildView(c, serverNames[c.ServerID], namesByServer[c.ServerID], missingByCollection[c.ID], latestStatus, scheduleByCollection[c.ID]))
 	}
@@ -594,7 +602,7 @@ func sortCollectionViews(views []CollectionView, sortKey, dir string) {
 // happens to already reference. Best-effort: an unreachable server is
 // skipped rather than failing the whole list, same tolerance newForm's
 // library picker already has.
-func (h *CollectionsHandler) unmanagedCollectionViews(user *db.User, dbRowsByPlexID map[string]bool, libsByServer map[int64][]plex.Library) ([]CollectionView, []db.UserServer) {
+func (h *CollectionsHandler) unmanagedCollectionViews(user *db.User, dbRowsByPlexID map[plexCollectionKey]bool, libsByServer map[int64][]plex.Library) ([]CollectionView, []db.UserServer) {
 	servers, err := db.GetUserServers(h.DB, user.ID)
 	if err != nil {
 		logging.Check(err)
@@ -623,7 +631,7 @@ func (h *CollectionsHandler) unmanagedCollectionViews(user *db.User, dbRowsByPle
 				continue
 			}
 			for _, pc := range plexColls {
-				if dbRowsByPlexID[pc.RatingKey] {
+				if dbRowsByPlexID[plexCollectionKey{serverID: server.ID, plexID: pc.RatingKey}] {
 					continue
 				}
 				views = append(views, unmanagedCollectionView(server, lib, pc))
@@ -1122,7 +1130,7 @@ func (h *CollectionsHandler) edit(w http.ResponseWriter, r *http.Request) {
 		httpError(w, r, err, "no Plex server configured", http.StatusInternalServerError)
 		return
 	}
-	names := h.libraryNamesForUser(user, server)
+	names := libraryNamesForUser(h.PlexAuth.ClientID, user, server)
 
 	var manualItems []trackRow
 	if coll.BuilderType == "manual" && len(coll.ParsedManualItems()) > 0 {
@@ -1471,19 +1479,22 @@ func itemTypeForLibraryType(libraryType string) int {
 func (h *CollectionsHandler) addManualItem(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
-	coll, err := h.ownedCollection(r, id)
-	if err != nil || coll == nil {
-		httpError(w, r, err, "Collection not found", http.StatusNotFound)
-		return
-	}
 	ratingKey := r.FormValue("ratingKey")
 	if ratingKey == "" {
 		http.Error(w, "ratingKey is required", http.StatusBadRequest)
 		return
 	}
+	h.manualMu.Lock()
+	coll, err := h.ownedCollection(r, id)
+	if err != nil || coll == nil {
+		h.manualMu.Unlock()
+		httpError(w, r, err, "Collection not found", http.StatusNotFound)
+		return
+	}
 	items := coll.ParsedManualItems()
 	for _, existing := range items {
 		if existing == ratingKey {
+			h.manualMu.Unlock()
 			h.renderManualItems(w, user, coll)
 			return
 		}
@@ -1492,24 +1503,28 @@ func (h *CollectionsHandler) addManualItem(w http.ResponseWriter, r *http.Reques
 	b, _ := json.Marshal(items)
 	s := string(b)
 	if err := db.UpdateCollection(h.DB, id, db.CollectionUpdate{ManualItems: &s}); err != nil {
+		h.manualMu.Unlock()
 		slog.Error("failed to add manual item to collection", "error", err, "collectionId", id)
 		h.Notifications.Add(user.ID, notifications.TypeAction, "Add item to collection", err.Error(), notifications.StatusError, nil)
 		http.Error(w, "Failed to update collection", http.StatusInternalServerError)
 		return
 	}
 	coll.ManualItems = sql.NullString{String: s, Valid: true}
+	h.manualMu.Unlock()
 	h.renderManualItems(w, user, coll)
 }
 
 func (h *CollectionsHandler) removeManualItem(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	ratingKey := chi.URLParam(r, "ratingKey")
+	h.manualMu.Lock()
 	coll, err := h.ownedCollection(r, id)
 	if err != nil || coll == nil {
+		h.manualMu.Unlock()
 		httpError(w, r, err, "Collection not found", http.StatusNotFound)
 		return
 	}
-	ratingKey := chi.URLParam(r, "ratingKey")
 	var kept []string
 	for _, existing := range coll.ParsedManualItems() {
 		if existing != ratingKey {
@@ -1522,12 +1537,14 @@ func (h *CollectionsHandler) removeManualItem(w http.ResponseWriter, r *http.Req
 	b, _ := json.Marshal(kept)
 	s := string(b)
 	if err := db.UpdateCollection(h.DB, id, db.CollectionUpdate{ManualItems: &s}); err != nil {
+		h.manualMu.Unlock()
 		slog.Error("failed to remove manual item from collection", "error", err, "collectionId", id)
 		h.Notifications.Add(user.ID, notifications.TypeAction, "Remove item from collection", err.Error(), notifications.StatusError, nil)
 		http.Error(w, "Failed to update collection", http.StatusInternalServerError)
 		return
 	}
 	coll.ManualItems = sql.NullString{String: s, Valid: true}
+	h.manualMu.Unlock()
 	h.renderManualItems(w, user, coll)
 }
 

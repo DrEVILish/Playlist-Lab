@@ -64,9 +64,9 @@ func (t *Target) GetOAuthURL(ctx context.Context, userID int64, redirectURI stri
 		"playlist-read-private", "playlist-read-collaborative",
 		"playlist-modify-public", "playlist-modify-private", "user-library-read",
 	}, " ")
-	cbURI := redirectURI
+	cbURI := t.RedirectURI
 	if cbURI == "" {
-		cbURI = t.RedirectURI
+		cbURI = redirectURI
 	}
 	params := url.Values{
 		"response_type": {"code"}, "client_id": {clientID}, "scope": {scopes},
@@ -80,9 +80,9 @@ func (t *Target) HandleOAuthCallback(ctx context.Context, code string, userID in
 	if err != nil {
 		return err
 	}
-	cbURI := redirectURI
+	cbURI := t.RedirectURI
 	if cbURI == "" {
-		cbURI = t.RedirectURI
+		cbURI = redirectURI
 	}
 	form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {cbURI}}
 	tokens, err := requestToken(ctx, clientID, clientSecret, form)

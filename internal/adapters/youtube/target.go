@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log/slog"
 	"net/http"
@@ -316,7 +317,7 @@ func (t *Target) search(ctx context.Context, accessToken, query string, maxResul
 		if item.ID.VideoID == "" {
 			continue
 		}
-		videos = append(videos, ytVideo{ID: item.ID.VideoID, Title: item.Snippet.Title, Channel: item.Snippet.ChannelTitle})
+		videos = append(videos, ytVideo{ID: item.ID.VideoID, Title: html.UnescapeString(item.Snippet.Title), Channel: html.UnescapeString(item.Snippet.ChannelTitle)})
 	}
 	return videos, nil
 }

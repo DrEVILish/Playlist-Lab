@@ -433,14 +433,15 @@ func (h *CrossImportHandler) execute(w http.ResponseWriter, r *http.Request) {
 	jobID := sess.JobID
 
 	h.Queue.Enqueue(user.ID, "Import: "+playlistName, notifications.TypeImport, func(notificationID string) error {
-		playlistID, name, added, err := target.CreatePlaylist(context.Background(), playlistName, results, user.ID)
-		created := err == nil || playlistID != ""
+		created := false
 		defer func() {
 			sess.FinishExecution(created)
 			if created {
 				h.Sessions.Delete(sessionID)
 			}
 		}()
+		playlistID, name, added, err := target.CreatePlaylist(context.Background(), playlistName, results, user.ID)
+		created = err == nil || playlistID != ""
 		if err != nil {
 			logging.Check(db.UpdateCrossImportJobStatus(h.DB, jobID, "failed"))
 			return err

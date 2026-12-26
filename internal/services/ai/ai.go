@@ -221,18 +221,17 @@ func GetSearchQueries(ctx context.Context, providerName, prompt, apiKey string) 
 
 // GeneratePlaylistName asks the provider for a short playlist name, falling
 // back to one derived from the prompt.
-func GeneratePlaylistName(ctx context.Context, providerName, prompt, apiKey string) (string, error) {
+func GeneratePlaylistName(ctx context.Context, providerName, prompt, apiKey string) string {
 	generate, _ := provider(providerName)
 	text, err := generate(ctx, apiKey, namePrompt(prompt), 0.8, 50)
 	if err != nil {
 		logging.Check(err)
-		// Falls back, never propagates.
-		return generatePlaylistName(prompt), nil
+		return generatePlaylistName(prompt)
 	}
 	if name := cleanName(text); name != "" {
-		return name, nil
+		return name
 	}
-	return generatePlaylistName(prompt), nil
+	return generatePlaylistName(prompt)
 }
 
 // Test checks the API key works with a tiny prompt.

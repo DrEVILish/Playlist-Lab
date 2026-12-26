@@ -2,6 +2,7 @@ package plex
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -47,5 +48,18 @@ func TestFilterLibraryPage_FallsBackToParentStudio(t *testing.T) {
 	got := filterLibraryPage(items, LibraryFilterOptions{Studios: []string{"warp records"}})
 	if len(got) != 1 || got[0].RatingKey != "1" {
 		t.Fatalf("filterLibraryPage studio fallback = %+v, want only track 1", got)
+	}
+}
+
+func TestGetCollectionItems_Maps404ToErrNotFound(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	client := NewClient(srv.URL, "tok", "client-id", "machine-id")
+	_, err := client.GetCollectionItems("deleted-coll")
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("GetCollectionItems(404) err = %v, want ErrNotFound", err)
 	}
 }

@@ -444,6 +444,9 @@ func (c *Client) getWithHeaders(path string, headers map[string]string) (*mediaC
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, ErrNotFound
+	}
 	if resp.StatusCode >= 400 {
 		return nil, readStatusError(resp.StatusCode)
 	}

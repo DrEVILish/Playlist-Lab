@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"log/slog"
 	"strings"
+	"sync"
 
 	"github.com/drevilish/playlist-lab/internal/db"
 	"github.com/drevilish/playlist-lab/internal/services/plex"
@@ -21,6 +22,15 @@ type PlaylistTarget struct {
 	LibraryID      string
 }
 
+var playlistInsertLocks sync.Map // playlistID (int64) -> *sync.Mutex
+
+func lockPlaylistInsert(playlistID int64) func() {
+	mu, _ := playlistInsertLocks.LoadOrStore(playlistID, &sync.Mutex{})
+	m := mu.(*sync.Mutex)
+	m.Lock()
+	return m.Unlock
+}
+
 // InsertMatchedTrackIntoPlaylist adds a resolved Plex track to the playlist
 // a missing_tracks row belongs to (creating the Plex playlist first if it
 // only exists as a pending-placeholder row),
@@ -28,6 +38,8 @@ type PlaylistTarget struct {
 // failure (log-and-continue): the
 // missing_tracks row is left alone so Retry/Rematch can still be used.
 func InsertMatchedTrackIntoPlaylist(sqlDB *sql.DB, client *plex.Client, target PlaylistTarget, track db.MissingTrack, plexRatingKey string) bool {
+	defer lockPlaylistInsert(track.PlaylistID)()
+
 	playlist, err := db.GetPlaylistByID(sqlDB, track.PlaylistID)
 	if err != nil || playlist == nil || playlist.UserID != track.UserID {
 		slog.Warn("[Matching] Playlist not found for missing track", "playlistId", track.PlaylistID)

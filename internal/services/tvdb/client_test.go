@@ -20,6 +20,7 @@ func TestDecodeListResponse(t *testing.T) {
 	raw := []byte(`{"data":{"entities":[
 		{"movieId":123,"name":"A Movie","year":"2020"},
 		{"seriesId":456,"name":"A Series","year":"2019"},
+		{"movieId":0,"seriesId":999,"name":"Zero Movie Series","year":"2021"},
 		{"movieId":789}
 	]}}`)
 
@@ -41,7 +42,7 @@ func TestDecodeListResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(series) != 1 || series[0].GuidKey != "tvdb://456" {
+	if len(series) != 2 || series[0].GuidKey != "tvdb://456" || series[1].GuidKey != "tvdb://999" {
 		t.Errorf("unexpected series result: %+v", series)
 	}
 }

@@ -74,7 +74,7 @@
           <div class="field">
             <label class="label" for="dynamic-collection-title-format">Title Format</label>
             {{$titleFormat := "<<key_name>>"}}{{$facetType := .PrefillFacetType}}{{if .Set}}{{$titleFormat = .Set.TitleFormat}}{{$facetType = .Set.FacetType}}{{end}}
-            <input id="dynamic-collection-title-format" class="input" type="text" name="titleFormat" maxlength="255" value="{{$titleFormat}}">
+            <input id="dynamic-collection-title-format" class="input" type="text" name="titleFormat" maxlength="255" value="{{$titleFormat}}" data-facet-type="{{$facetType}}">
             <p class="field-hint">Must contain <code>&lt;&lt;key_name&gt;&gt;</code> - Kometa's own placeholder convention. Preview: <span id="dynamic-collection-title-preview" class="mono">{{replace $titleFormat "<<key_name>>" (facetExample $facetType)}}</span></p>
           </div>
         </div>

@@ -15,7 +15,7 @@ function updateDynamicCollectionTitlePreview() {
   var preview = document.getElementById('dynamic-collection-title-preview');
   if (!input || !preview) return;
   var typeSelect = document.getElementById('dynamic-collection-type');
-  var facetType = typeSelect ? typeSelect.value : '';
+  var facetType = typeSelect ? typeSelect.value : (input.dataset.facetType || '');
   var example = dynamicCollectionExampleWords[facetType] || 'Action';
   preview.textContent = input.value.includes('<<key_name>>')
     ? input.value.replace('<<key_name>>', example)

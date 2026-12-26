@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -209,7 +210,10 @@ func SpotifyPopularPlaylists(country, token string) []PopularPlaylist {
 		results = append(results, PopularPlaylist{Name: p.Name, URL: playlistURL, Description: desc, Count: p.Tracks.Total, Image: image})
 	}
 
-	q := url.Values{"country": {country}, "limit": {"20"}}
+	q := url.Values{"limit": {"20"}}
+	if country != "" && !strings.EqualFold(country, "global") {
+		q.Set("country", country)
+	}
 	for _, p := range get("https://api.spotify.com/v1/browse/featured-playlists?" + q.Encode()) {
 		add(p)
 	}

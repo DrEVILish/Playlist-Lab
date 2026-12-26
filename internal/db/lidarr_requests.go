@@ -58,27 +58,37 @@ func GetActiveLidarrRequests(sqlDB *sql.DB, maxAge time.Duration) ([]LidarrReque
 }
 
 // FindMatchingLidarrRequests returns pending requests that match an imported
-// Lidarr album/artist by album_id, artist_id, or case-insensitive artist name.
+// Lidarr album/artist. When albumID is provided, artist-level fallbacks only
+// match requests that were not pinned to a different album (album_id = 0).
 func FindMatchingLidarrRequests(sqlDB *sql.DB, artistID, albumID int, artistName string) ([]LidarrRequest, error) {
-	var clauses []string
-	var args []any
-	if albumID > 0 {
-		clauses = append(clauses, "album_id = ?")
-		args = append(args, albumID)
-	}
+	var artistClauses []string
+	var artistArgs []any
 	if artistID > 0 {
-		clauses = append(clauses, "artist_id = ?")
-		args = append(args, artistID)
+		artistClauses = append(artistClauses, "artist_id = ?")
+		artistArgs = append(artistArgs, artistID)
 	}
 	if trimmed := strings.TrimSpace(artistName); trimmed != "" {
-		clauses = append(clauses, "LOWER(artist_name) = LOWER(?)")
-		args = append(args, trimmed)
+		artistClauses = append(artistClauses, "LOWER(artist_name) = LOWER(?)")
+		artistArgs = append(artistArgs, trimmed)
 	}
-	if len(clauses) == 0 {
+
+	var where string
+	var args []any
+	switch {
+	case albumID > 0 && len(artistClauses) > 0:
+		where = "album_id = ? OR (album_id = 0 AND (" + strings.Join(artistClauses, " OR ") + "))"
+		args = append([]any{albumID}, artistArgs...)
+	case albumID > 0:
+		where = "album_id = ?"
+		args = []any{albumID}
+	case len(artistClauses) > 0:
+		where = strings.Join(artistClauses, " OR ")
+		args = artistArgs
+	default:
 		return nil, nil
 	}
 	q := `SELECT id, user_id, missing_track_id, artist_id, album_id, artist_name, album_title, track_title, created_at
-	      FROM lidarr_requests WHERE ` + strings.Join(clauses, " OR ") + ` ORDER BY created_at ASC`
+	      FROM lidarr_requests WHERE ` + where + ` ORDER BY created_at ASC`
 	return queryLidarrRequests(sqlDB, q, args...)
 }
 

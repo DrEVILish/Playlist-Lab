@@ -66,6 +66,23 @@ func GetUserMissingTracks(sqlDB *sql.DB, userID int64) ([]MissingTrack, error) {
 	return out, rows.Err()
 }
 
+// GetMissingTrackByID loads a single missing_tracks row scoped to userID,
+// returning (nil, nil) if it no longer exists.
+func GetMissingTrackByID(sqlDB *sql.DB, userID, id int64) (*MissingTrack, error) {
+	var t MissingTrack
+	err := sqlDB.QueryRow(
+		`SELECT id, user_id, playlist_id, title, artist, album, position, after_track_key, added_at, source
+		 FROM missing_tracks WHERE id = ? AND user_id = ?`, id, userID,
+	).Scan(&t.ID, &t.UserID, &t.PlaylistID, &t.Title, &t.Artist, &t.Album, &t.Position, &t.AfterTrackKey, &t.AddedAt, &t.Source)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
 // AddMissingTracks synchronizes one playlist's complete unmatched set.
 // Downloads in progress refer to existing missing-track IDs.
 func AddMissingTracks(sqlDB *sql.DB, userID, playlistID int64, tracks []NewMissingTrack) error {

@@ -79,7 +79,7 @@ func (h *ImportHandler) runAI(ctx context.Context, userID int64, userServer *db.
 	fail := func(err error) error {
 		status, detail := notifications.StatusError, aiErrorMessage(err)
 		h.Notifications.Update(userID, notificationID, notifications.Patch{Status: &status, Detail: &detail})
-		return err
+		return errors.New(detail)
 	}
 	progress := func(detail string, pct int) {
 		p := pct
@@ -134,15 +134,9 @@ func (h *ImportHandler) runAI(ctx context.Context, userID int64, userServer *db.
 		found = found[:trackCount]
 	}
 
-	playlistName, err := limiter.Run(limiter.External, func() (string, error) {
-		return ai.GeneratePlaylistName(ctx, provider, prompt, apiKey)
+	playlistName, _ := limiter.Run(limiter.External, func() (string, error) {
+		return ai.GeneratePlaylistName(ctx, provider, prompt, apiKey), nil
 	})
-	if err != nil {
-		// A naming failure isn't fatal to the playlist itself - "AI Generated
-		// Playlist" beats abandoning tracks that were already found.
-		slog.Warn("[AI] failed to generate a playlist name, using fallback", "error", err)
-		playlistName = "AI Generated Playlist"
-	}
 	// Renames the notification from its generic starting title to the
 	// AI-chosen one.
 	titleDetail := "Creating Plex playlist..."

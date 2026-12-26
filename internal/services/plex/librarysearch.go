@@ -63,6 +63,9 @@ func (c *Client) SearchLibraryItems(libraryID string, itemType int, opts Library
 		if len(opts.Moods) > 0 {
 			filters = appendOrFilter(filters, []string{"track.mood", "album.mood"}, opts.Moods)
 		}
+		if len(opts.Styles) > 0 {
+			filters = appendOrFilter(filters, []string{"artist.style", "album.style"}, opts.Styles)
+		}
 	}
 
 	path := "/library/sections/" + url.PathEscape(libraryID) + "/all?type=" + strconv.Itoa(itemType)
@@ -75,7 +78,7 @@ func (c *Client) SearchLibraryItems(libraryID string, itemType int, opts Library
 	if itemType == 10 {
 		// Plex matched these on the artist or album; the track itself is
 		// usually untagged.
-		pageOpts.Genres, pageOpts.Moods = nil, nil
+		pageOpts.Genres, pageOpts.Moods, pageOpts.Styles = nil, nil, nil
 	}
 	if err := c.forEachTrackPage(path, func(page []Track) (bool, error) {
 		for _, it := range filterLibraryPage(page, pageOpts) {

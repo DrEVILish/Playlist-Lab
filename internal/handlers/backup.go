@@ -128,7 +128,7 @@ func (h *BackupHandler) export(w http.ResponseWriter, r *http.Request) {
 		}
 		bp := backupPlaylist{Title: p.Title, BackupDate: now}
 		for _, t := range tracks {
-			artist := t.GrandparentTitle
+			artist := t.DisplayArtist()
 			if artist == "" {
 				artist = "Unknown"
 			}

@@ -1570,8 +1570,6 @@ func (h *PlaylistsHandler) suggestSmartValues(w http.ResponseWriter, r *http.Req
 	_ = json.NewEncoder(w).Encode(vals)
 }
 
-func strPtr(s string) *string { return &s }
-
 // applyTrackOrder rewrites a playlist's order to match ordered, by moving
 // each track after the one before it - shared by shuffle and sort so there
 // is one description of how a reorder
