@@ -572,11 +572,12 @@ func (s *Service) runAlbumDownload(uuid string, tracks []gwTrack, bitrate string
 	var started bool // a track has a download slot; until then the album is queued
 	var downloaded, failed int
 	var firstErr string
+	var outputDir string
 	var fatalFS error
 	report := func() {
 		mu.Lock()
 		defer mu.Unlock()
-		d, f, errMsg := downloaded, failed, firstErr
+		d, f, errMsg, outDir := downloaded, failed, firstErr, outputDir
 		status, progress := "downloading", 0
 		if !started && d+f == 0 {
 			status = "inQueue"
@@ -595,7 +596,10 @@ func (s *Service) runAlbumDownload(uuid string, tracks []gwTrack, bitrate string
 				status = "completed"
 			}
 		}
-		item := QueueItem{Status: status, Progress: progress, Title: title, Artist: artist, Size: total, Downloaded: d}
+		item := QueueItem{
+			Status: status, Progress: progress, Title: title, Artist: artist,
+			Size: total, Downloaded: d, Failed: f, OutputPath: outDir,
+		}
 		if errMsg != "" {
 			item.Errors = []queueError{{Message: errMsg}}
 		}
@@ -660,7 +664,7 @@ trackLoop:
 					report()
 				}
 			}
-			if _, err := s.downloadOneTrack(ctx, track, bitrate, settings, true, loadAlbum, markStarted); err != nil {
+			if dest, err := s.downloadOneTrack(ctx, track, bitrate, settings, true, loadAlbum, markStarted); err != nil {
 				if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 					return
 				}
@@ -677,8 +681,15 @@ trackLoop:
 				}
 				mu.Unlock()
 			} else {
+				dir := filepath.Dir(dest)
+				if discNum, _ := track.DISK_NUMBER.Int64(); settings.CreateCDFolder && discNum > 1 {
+					dir = filepath.Dir(dir)
+				}
 				mu.Lock()
 				downloaded++
+				if outputDir == "" && withinDir(settings.DownloadLocation, dir) {
+					outputDir = dir
+				}
 				mu.Unlock()
 			}
 			report()

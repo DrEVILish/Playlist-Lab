@@ -183,10 +183,11 @@ type dzClient struct {
 	http *http.Client
 	arl  string
 
-	// gwLightURL and mediaURL override Deezer's real URLs - test seams only,
-	// left empty (meaning "use the real endpoint") in production.
-	gwLightURL string
-	mediaURL   string
+	// gwLightURL, mediaURL, and publicAPIURL override Deezer's real URLs -
+	// test seams only, left empty ("use the real endpoint") in production.
+	gwLightURL   string
+	mediaURL     string
+	publicAPIURL string
 
 	loginMu  sync.Mutex
 	mu       sync.Mutex
@@ -221,6 +222,57 @@ func (c *dzClient) currentARL() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.arl
+}
+
+// capabilities ensures a logged-in GW session and reports whether the account
+// can stream HQ (MP3 320) and lossless (FLAC).
+func (c *dzClient) capabilities() (canHQ, canLossless bool, err error) {
+	if err := c.login(); err != nil {
+		return false, false, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.user.canStreamHQ, c.user.canStreamLossless, nil
+}
+
+type gwExplicitContent struct {
+	ExplicitLyrics int `json:"EXPLICIT_LYRICS_STATUS"`
+	ExplicitCover  int `json:"EXPLICIT_COVER_STATUS"`
+}
+
+type gwAlbumSearchHit struct {
+	ALB_ID                json.Number                   `json:"ALB_ID"`
+	ALB_TITLE             string                        `json:"ALB_TITLE"`
+	ALB_PICTURE           string                        `json:"ALB_PICTURE"`
+	ART_ID                json.Number                   `json:"ART_ID"`
+	ART_NAME              string                        `json:"ART_NAME"`
+	NUMBER_TRACK          json.Number                   `json:"NUMBER_TRACK"`
+	DURATION              json.Number                   `json:"DURATION"`
+	PHYSICAL_RELEASE_DATE string                        `json:"PHYSICAL_RELEASE_DATE"`
+	DIGITAL_RELEASE_DATE  string                        `json:"DIGITAL_RELEASE_DATE"`
+	TYPE                  flexString                    `json:"TYPE"`
+	EXPLICIT_ALBUM        flexObject[gwExplicitContent] `json:"EXPLICIT_ALBUM_CONTENT"`
+}
+
+func (c *dzClient) searchAlbumsGW(term string, start, nb int) ([]gwAlbumSearchHit, int, error) {
+	raw, err := c.gwCall("search.music", map[string]any{
+		"query":  term,
+		"filter": "ALL",
+		"output": "ALBUM",
+		"start":  start,
+		"nb":     nb,
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	var res struct {
+		Data  []gwAlbumSearchHit `json:"data"`
+		Total int                `json:"total"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return nil, 0, fmt.Errorf("parsing gw album search: %w", err)
+	}
+	return res.Data, res.Total, nil
 }
 
 // login establishes a fresh gw session: the ARL cookie identifies the

@@ -770,11 +770,25 @@ func (h *MissingHandler) lidarrDownload(w http.ResponseWriter, r *http.Request) 
 	notification := h.Notifications.Add(user.ID, notifications.TypeLidarr, track.Title, detail, notifications.StatusInProgress, nil)
 
 	if userServer != nil {
+		albumTitle := track.Album.String
+		if album != nil && album.Title != "" {
+			albumTitle = album.Title
+		}
 		goRecover("Lidarr.TrackSearch", func() {
-			h.Lidarr.TrackSearch(user.ID, notification.ID, commandID, matching.ReconcileTarget{
-				MissingTrackID: trackID, ServerURL: userServer.ServerURL,
-				PlexToken: plex.ResolveToken(user.PlexToken, userServer.AccessToken.String),
-				LibraryID: userServer.LibraryID.String, ServerClientID: userServer.ServerClientID,
+			h.Lidarr.TrackSearch(lidarrsvc.TrackRequest{
+				UserID:         user.ID,
+				NotificationID: notification.ID,
+				CommandID:      commandID,
+				ArtistID:       artistID,
+				AlbumID:        albumID,
+				ArtistName:     artistLookup.ArtistName,
+				AlbumTitle:     albumTitle,
+				TrackTitle:     track.Title,
+				Reconcile: matching.ReconcileTarget{
+					MissingTrackID: trackID, ServerURL: userServer.ServerURL,
+					PlexToken: plex.ResolveToken(user.PlexToken, userServer.AccessToken.String),
+					LibraryID: userServer.LibraryID.String, ServerClientID: userServer.ServerClientID,
+				},
 			})
 		})
 	} else {

@@ -450,3 +450,22 @@ CREATE TABLE IF NOT EXISTS playlist_sources (
   FOREIGN KEY (playlist_id) REFERENCES playlists(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_playlist_sources_playlist_id ON playlist_sources(playlist_id);
+
+-- Pending Lidarr downloads waiting for import and Plex reconciliation.
+-- Rows cascade-delete when their missing_tracks row is matched or dismissed,
+-- and expire after 24 hours via the periodic fallback sweep.
+CREATE TABLE IF NOT EXISTS lidarr_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  missing_track_id INTEGER NOT NULL UNIQUE,
+  artist_id INTEGER NOT NULL DEFAULT 0,
+  album_id INTEGER NOT NULL DEFAULT 0,
+  artist_name TEXT NOT NULL DEFAULT '',
+  album_title TEXT NOT NULL DEFAULT '',
+  track_title TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (missing_track_id) REFERENCES missing_tracks(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_lidarr_requests_user_id ON lidarr_requests(user_id);
+CREATE INDEX IF NOT EXISTS idx_lidarr_requests_artist_album ON lidarr_requests(artist_id, album_id);

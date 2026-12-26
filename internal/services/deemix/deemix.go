@@ -103,16 +103,53 @@ type queueError struct {
 // in Service.queue. Status is one of inQueue|downloading|completed|withErrors|failed.
 type QueueItem struct {
 	UserID     int64        `json:"-"`
+	Source     string       `json:"source,omitempty"`
+	Type       string       `json:"type,omitempty"`
+	ItemID     string       `json:"id,omitempty"`
+	Bitrate    string       `json:"bitrate,omitempty"`
+	Explicit   bool         `json:"explicit,omitempty"`
 	Status     string       `json:"status"`
 	Progress   int          `json:"progress"`
 	Title      string       `json:"title"`
 	Artist     string       `json:"artist"`
 	Size       int          `json:"size"`
 	Downloaded int          `json:"downloaded"`
+	Failed     int          `json:"failed,omitempty"`
 	Errors     []queueError `json:"errors"`
 	// Path is a finished single-track download's file, so reconcile can
 	// find it in Plex by location when the tags don't pass the match gate.
 	Path string `json:"-"`
+	// OutputPath is the directory containing an album download's files,
+	// reported to Lidarr's download client for completed download import.
+	OutputPath string `json:"outputPath,omitempty"`
+}
+
+// LidarrAlbumResult is one album entry returned by the Lidarr indexer search
+// and recent-releases endpoints.
+type LidarrAlbumResult struct {
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Artist      string `json:"artist"`
+	Link        string `json:"link"`
+	ReleaseDate string `json:"releaseDate,omitempty"`
+	TrackCount  int    `json:"trackCount"`
+	Duration    int    `json:"duration"`
+	Explicit    bool   `json:"explicit"`
+	RecordType  string `json:"recordType,omitempty"`
+}
+
+// AccountStatus describes Deemix readiness, Deezer stream capabilities, and
+// download folder settings for the Lidarr plugin.
+type AccountStatus struct {
+	OK                 bool   `json:"ok"`
+	ARLConfigured      bool   `json:"arlConfigured"`
+	CanStreamHQ        bool   `json:"canStreamHQ"`
+	CanStreamLossless  bool   `json:"canStreamLossless"`
+	DownloadLocation   string `json:"downloadLocation"`
+	CreateAlbumFolder  bool   `json:"createAlbumFolder"`
+	CreateSingleFolder bool   `json:"createSingleFolder"`
+	MaxBitrate         string `json:"maxBitrate"`
+	Error              string `json:"error,omitempty"`
 }
 
 type QueuedTrack struct {
@@ -161,6 +198,7 @@ type Service struct {
 	queue           map[string]QueueItem
 	activeDownloads map[string]string
 	cancels         map[string]context.CancelFunc
+	removed         map[string]bool
 	downloadsIdle   chan struct{}
 
 	// QueueChanged fires on every change to queue.
@@ -215,6 +253,7 @@ func New(cfg Config, sqlDB *sql.DB, notifStore *notifications.Store) *Service {
 		queue:           map[string]QueueItem{},
 		activeDownloads: map[string]string{},
 		cancels:         map[string]context.CancelFunc{},
+		removed:         map[string]bool{},
 		reconcileSlots:  limiter.New(reconcileMaxConcurrent),
 		pendingScans:    map[[2]string]bool{},
 	}
@@ -426,6 +465,7 @@ func (s *Service) registerCancel(uuid string) (context.Context, func()) {
 	return ctx, func() {
 		s.queueMu.Lock()
 		delete(s.cancels, uuid)
+		delete(s.removed, uuid)
 		s.queueMu.Unlock()
 		cancel()
 	}
@@ -657,6 +697,10 @@ func parseTrackOrAlbumURL(u string) (typ, id string, ok bool) {
 // per-track progress reporting.
 func (s *Service) setQueueItem(uuid string, item QueueItem) {
 	s.queueMu.Lock()
+	if s.removed[uuid] {
+		s.queueMu.Unlock()
+		return
+	}
 	previous := s.queue[uuid]
 	if previous.Status == "cancelled" {
 		s.queueMu.Unlock()
@@ -664,6 +708,24 @@ func (s *Service) setQueueItem(uuid string, item QueueItem) {
 	}
 	if item.UserID == 0 {
 		item.UserID = previous.UserID
+	}
+	if item.Source == "" {
+		item.Source = previous.Source
+	}
+	if item.Type == "" {
+		item.Type = previous.Type
+	}
+	if item.ItemID == "" {
+		item.ItemID = previous.ItemID
+	}
+	if item.Bitrate == "" {
+		item.Bitrate = previous.Bitrate
+	}
+	if !item.Explicit {
+		item.Explicit = previous.Explicit
+	}
+	if item.OutputPath == "" {
+		item.OutputPath = previous.OutputPath
 	}
 	s.queue[uuid] = item
 	if previous.active() && !item.active() {
@@ -676,9 +738,15 @@ func (s *Service) setQueueItem(uuid string, item QueueItem) {
 				s.downloadsIdle = nil
 			}
 		}
-		time.AfterFunc(pollMax, func() {
+		retain := pollMax
+		if item.Source == "lidarr" {
+			retain = resumeMaxAge
+		}
+		time.AfterFunc(retain, func() {
 			s.queueMu.Lock()
-			delete(s.queue, uuid)
+			if cur, ok := s.queue[uuid]; ok && !cur.active() {
+				delete(s.queue, uuid)
+			}
 			s.queueMu.Unlock()
 			s.QueueChanged.Notify()
 		})
@@ -771,7 +839,10 @@ func (s *Service) QueueDownload(trackURL, fallbackURL string) (QueuedTrack, erro
 			}
 			return QueuedTrack{}, fmt.Errorf("deemix could not resolve %s: %w", trackURL, err)
 		}
-		queued := s.queueTrack(key, &QueueItem{Status: "inQueue", Title: track.SNG_TITLE, Artist: track.ART_NAME, Size: 1})
+		queued := s.queueTrack(key, &QueueItem{
+			Type: "track", ItemID: id, Bitrate: bitrate,
+			Status: "inQueue", Title: track.SNG_TITLE, Artist: track.ART_NAME, Size: 1,
+		})
 		if !queued.AlreadyQueued {
 			go s.runTrackDownload(queued.UUID, *track, bitrate)
 		}
@@ -790,7 +861,10 @@ func (s *Service) QueueDownload(trackURL, fallbackURL string) (QueuedTrack, erro
 			return QueuedTrack{}, fmt.Errorf("deemix could not resolve %s: %w", trackURL, err)
 		}
 		title, artist := tracks[0].ALB_TITLE, tracks[0].ART_NAME
-		queued := s.queueTrack(key, &QueueItem{Status: "inQueue", Title: title, Artist: artist, Size: len(tracks)})
+		queued := s.queueTrack(key, &QueueItem{
+			Type: "album", ItemID: id, Bitrate: bitrate,
+			Status: "inQueue", Title: title, Artist: artist, Size: len(tracks),
+		})
 		if !queued.AlreadyQueued {
 			go s.runAlbumDownload(queued.UUID, tracks, bitrate)
 		}
@@ -798,6 +872,339 @@ func (s *Service) QueueDownload(trackURL, fallbackURL string) (QueuedTrack, erro
 	}
 
 	return QueuedTrack{}, fmt.Errorf("unsupported deezer URL: %s", trackURL)
+}
+
+// AccountStatus checks the Deezer ARL and reports streaming capabilities plus
+// download folder settings for external clients such as the Lidarr plugin.
+func (s *Service) AccountStatus() AccountStatus {
+	settings := s.Settings()
+	st := AccountStatus{
+		ARLConfigured:      s.ARL() != "",
+		DownloadLocation:   settings.DownloadLocation,
+		CreateAlbumFolder:  settings.CreateAlbumFolder,
+		CreateSingleFolder: settings.CreateSingleFolder,
+		MaxBitrate:         settings.MaxBitrate,
+	}
+	if !st.ARLConfigured {
+		st.Error = "Deemix ARL is not configured"
+		return st
+	}
+	canHQ, canLossless, err := s.dz.capabilities()
+	if err != nil {
+		st.Error = err.Error()
+		return st
+	}
+	st.OK = true
+	st.CanStreamHQ = canHQ
+	st.CanStreamLossless = canLossless
+	return st
+}
+
+func (s *Service) publicAPIBase() string {
+	if s.dz.publicAPIURL != "" {
+		return strings.TrimSuffix(s.dz.publicAPIURL, "/")
+	}
+	return "https://api.deezer.com"
+}
+
+// SearchAlbumsCatalog searches Deezer albums for Lidarr's indexer. When ARL is
+// configured it prefers Deezer's GW album search (which includes release date
+// and duration in one call) and falls back to the public search API.
+func (s *Service) SearchAlbumsCatalog(term string, start, limit int) ([]LidarrAlbumResult, int, error) {
+	term = strings.TrimSpace(term)
+	if start < 0 {
+		start = 0
+	}
+	if limit <= 0 {
+		limit = 25
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	if term == "" {
+		return s.RecentAlbumsCatalog(limit)
+	}
+	if s.ARL() != "" {
+		if hits, total, err := s.dz.searchAlbumsGW(term, start, limit); err == nil && len(hits) > 0 {
+			out := make([]LidarrAlbumResult, 0, len(hits))
+			for _, h := range hits {
+				id := strings.TrimSpace(h.ALB_ID.String())
+				if id == "" {
+					continue
+				}
+				relDate := strings.TrimSpace(h.DIGITAL_RELEASE_DATE)
+				if relDate == "" || relDate == "0000-00-00" {
+					relDate = strings.TrimSpace(h.PHYSICAL_RELEASE_DATE)
+				}
+				if relDate == "0000-00-00" {
+					relDate = ""
+				}
+				tracks, _ := h.NUMBER_TRACK.Int64()
+				dur, _ := h.DURATION.Int64()
+				if dur <= 0 && tracks > 0 {
+					dur = tracks * 210
+				}
+				var explicit bool
+				if exp := h.EXPLICIT_ALBUM.Ptr(); exp != nil {
+					explicit = exp.ExplicitLyrics == 1 || exp.ExplicitLyrics == 4 || exp.ExplicitCover == 1
+				}
+				out = append(out, LidarrAlbumResult{
+					ID:          id,
+					Title:       h.ALB_TITLE,
+					Artist:      h.ART_NAME,
+					Link:        "https://www.deezer.com/album/" + id,
+					ReleaseDate: relDate,
+					TrackCount:  int(tracks),
+					Duration:    int(dur),
+					Explicit:    explicit,
+					RecordType:  h.TYPE.String(),
+				})
+			}
+			return out, total, nil
+		}
+	}
+
+	q := url.Values{}
+	q.Set("q", term)
+	q.Set("index", strconv.Itoa(start))
+	q.Set("limit", strconv.Itoa(limit))
+	var data struct {
+		Data []struct {
+			ID             int    `json:"id"`
+			Title          string `json:"title"`
+			Link           string `json:"link"`
+			NbTracks       int    `json:"nb_tracks"`
+			RecordType     string `json:"record_type"`
+			ExplicitLyrics bool   `json:"explicit_lyrics"`
+			Artist         struct {
+				Name string `json:"name"`
+			} `json:"artist"`
+		} `json:"data"`
+		Total int `json:"total"`
+	}
+	if err := publicAPIGet(s.publicAPIBase()+"/search/album?"+q.Encode(), &data); err != nil {
+		return nil, 0, err
+	}
+	out := make([]LidarrAlbumResult, 0, len(data.Data))
+	for _, a := range data.Data {
+		id := strconv.Itoa(a.ID)
+		link := a.Link
+		if link == "" {
+			link = "https://www.deezer.com/album/" + id
+		}
+		dur := a.NbTracks * 210
+		if dur <= 0 {
+			dur = 1800
+		}
+		out = append(out, LidarrAlbumResult{
+			ID:         id,
+			Title:      a.Title,
+			Artist:     a.Artist.Name,
+			Link:       link,
+			TrackCount: a.NbTracks,
+			Duration:   dur,
+			Explicit:   a.ExplicitLyrics,
+			RecordType: a.RecordType,
+		})
+	}
+	return out, data.Total, nil
+}
+
+// RecentAlbumsCatalog returns chart albums from Deezer for Lidarr RSS sync and
+// indexer connection tests.
+func (s *Service) RecentAlbumsCatalog(limit int) ([]LidarrAlbumResult, int, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	var data struct {
+		Data []struct {
+			ID             int    `json:"id"`
+			Title          string `json:"title"`
+			Link           string `json:"link"`
+			NbTracks       int    `json:"nb_tracks"`
+			RecordType     string `json:"record_type"`
+			ExplicitLyrics bool   `json:"explicit_lyrics"`
+			Artist         struct {
+				Name string `json:"name"`
+			} `json:"artist"`
+		} `json:"data"`
+		Total int `json:"total"`
+	}
+	endpoint := fmt.Sprintf("%s/chart/0/albums?limit=%d", s.publicAPIBase(), limit)
+	if err := publicAPIGet(endpoint, &data); err != nil {
+		return nil, 0, err
+	}
+	out := make([]LidarrAlbumResult, 0, len(data.Data))
+	for _, a := range data.Data {
+		id := strconv.Itoa(a.ID)
+		link := a.Link
+		if link == "" {
+			link = "https://www.deezer.com/album/" + id
+		}
+		tracks := a.NbTracks
+		if tracks <= 0 {
+			tracks = 10
+		}
+		out = append(out, LidarrAlbumResult{
+			ID:         id,
+			Title:      a.Title,
+			Artist:     a.Artist.Name,
+			Link:       link,
+			TrackCount: tracks,
+			Duration:   tracks * 210,
+			Explicit:   a.ExplicitLyrics,
+			RecordType: a.RecordType,
+		})
+	}
+	total := data.Total
+	if total == 0 {
+		total = len(out)
+	}
+	return out, total, nil
+}
+
+func normalizeAlbumID(urlOrID string) (string, bool) {
+	raw := strings.TrimSpace(urlOrID)
+	if raw == "" {
+		return "", false
+	}
+	if _, err := strconv.Atoi(raw); err == nil {
+		return raw, true
+	}
+	typ, id, ok := parseTrackOrAlbumURL(raw)
+	if ok && typ == "album" {
+		return id, true
+	}
+	return "", false
+}
+
+func normalizeBitrate(raw, fallback string) (string, error) {
+	b := strings.TrimSpace(raw)
+	if b == "" {
+		b = fallback
+	}
+	switch strings.ToUpper(b) {
+	case BitrateFLAC, "FLAC":
+		return BitrateFLAC, nil
+	case BitrateMP3_320, "MP3_320", "320":
+		return BitrateMP3_320, nil
+	case BitrateMP3_128, "MP3_128", "128":
+		return BitrateMP3_128, nil
+	default:
+		return "", fmt.Errorf("unsupported bitrate %q (expected 9/FLAC, 3/320, or 1/128)", raw)
+	}
+}
+
+// QueueAlbumForLidarr queues a Deezer album download at the requested bitrate
+// on behalf of the Lidarr plugin, tagging the queue entry so Lidarr sees only
+// its own downloads and receives the final album output directory on completion.
+func (s *Service) QueueAlbumForLidarr(albumURLOrID, requestedBitrate string) (QueuedTrack, string, error) {
+	id, ok := normalizeAlbumID(albumURLOrID)
+	if !ok {
+		return QueuedTrack{}, "", fmt.Errorf("invalid deezer album url or id: %s", albumURLOrID)
+	}
+	bitrate, err := normalizeBitrate(requestedBitrate, s.Settings().MaxBitrate)
+	if err != nil {
+		return QueuedTrack{}, "", err
+	}
+	key := fmt.Sprintf("lidarr_album_%s_%s", id, bitrate)
+	if queued := s.queueTrack(key, nil); queued.AlreadyQueued {
+		return queued, bitrate, nil
+	}
+
+	tracks, err := s.dz.getAlbumTracks(id)
+	if err != nil || len(tracks) == 0 {
+		if err == nil {
+			err = fmt.Errorf("album has no tracks")
+		}
+		return QueuedTrack{}, "", fmt.Errorf("deemix could not resolve album %s: %w", id, err)
+	}
+	title, artist := tracks[0].ALB_TITLE, tracks[0].ART_NAME
+	explicit := false
+	for _, tr := range tracks {
+		if code, _ := tr.EXPLICIT_LYRICS.Int64(); code == 1 {
+			explicit = true
+			break
+		}
+	}
+	queued := s.queueTrack(key, &QueueItem{
+		Source:   "lidarr",
+		Type:     "album",
+		ItemID:   id,
+		Bitrate:  bitrate,
+		Explicit: explicit,
+		Status:   "inQueue",
+		Title:    title,
+		Artist:   artist,
+		Size:     len(tracks),
+	})
+	if !queued.AlreadyQueued {
+		go s.runAlbumDownload(queued.UUID, tracks, bitrate)
+	}
+	return queued, bitrate, nil
+}
+
+// ListLidarrQueue returns snapshots of downloads queued via QueueAlbumForLidarr.
+func (s *Service) ListLidarrQueue() []QueueEntry {
+	s.queueMu.Lock()
+	defer s.queueMu.Unlock()
+	active := make([]QueueEntry, 0)
+	finished := make([]QueueEntry, 0)
+	for uuid, item := range s.queue {
+		if item.Source != "lidarr" {
+			continue
+		}
+		entry := QueueEntry{UUID: uuid, Item: item, Active: item.active()}
+		if len(item.Errors) > 0 {
+			entry.Error = item.Errors[0].Message
+		}
+		if entry.Active {
+			active = append(active, entry)
+		} else {
+			finished = append(finished, entry)
+		}
+	}
+	sort.Slice(active, func(i, j int) bool { return active[i].UUID < active[j].UUID })
+	sort.Slice(finished, func(i, j int) bool { return finished[i].UUID < finished[j].UUID })
+	return append(active, finished...)
+}
+
+// RemoveLidarrDownload cancels an active Lidarr download or removes a finished
+// one from the in-memory queue.
+func (s *Service) RemoveLidarrDownload(uuid string) bool {
+	s.queueMu.Lock()
+	item, ok := s.queue[uuid]
+	if !ok || item.Source != "lidarr" {
+		s.queueMu.Unlock()
+		return false
+	}
+	cancel := s.cancels[uuid]
+	delete(s.cancels, uuid)
+	if item.active() {
+		if s.removed == nil {
+			s.removed = map[string]bool{}
+		}
+		s.removed[uuid] = true
+	}
+	delete(s.queue, uuid)
+	key, _, _ := strings.Cut(uuid, "/")
+	if s.activeDownloads[key] == uuid {
+		delete(s.activeDownloads, key)
+		if len(s.activeDownloads) == 0 && s.downloadsIdle != nil {
+			close(s.downloadsIdle)
+			s.downloadsIdle = nil
+		}
+	}
+	s.queueMu.Unlock()
+	s.QueueChanged.Notify()
+	if cancel != nil {
+		cancel()
+	}
+	slog.Info("[Deemix] Removed Lidarr queue item", "component", "deemix", "uuid", uuid, "title", item.Title)
+	return true
 }
 
 func (s *Service) setQueueOwner(uuid string, userID int64) {

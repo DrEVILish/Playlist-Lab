@@ -92,7 +92,7 @@ func decryptSecretChecked(stored string) (string, bool) {
 
 func isSecretAdminConfigKey(key string) bool {
 	switch key {
-	case "deemix_arl", "lidarr_api_key", "youtube_client_secret", "tmdb_api_key", "tvdb_api_key", "trakt_api_key":
+	case "deemix_arl", "lidarr_api_key", "lidarr_integration_key", "youtube_client_secret", "tmdb_api_key", "tvdb_api_key", "trakt_api_key":
 		return true
 	default:
 		return false

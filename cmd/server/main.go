@@ -282,6 +282,7 @@ func main() {
 	if v, ok := logging.Value2(db.GetAdminConfig(sqlDB, "lidarr_api_key")); ok {
 		lidarrAPIKey = v
 	}
+	lidarrIntegrationKey, _ := logging.Value2(db.GetAdminConfig(sqlDB, "lidarr_integration_key"))
 	mbClient := musicbrainz.New(sqlDB, version.String())
 	matching.SetLiveChecker(func(mbid string) bool {
 		live, _ := mbClient.IsLiveByMBID(context.Background(), mbid)
@@ -290,7 +291,11 @@ func main() {
 	deemixService := deemix.New(deemix.Config{ARL: deemixArl}, sqlDB, notificationStore)
 	deemixService.SetMusicBrainz(mbClient)
 	playlistsHandler.Deemix = deemixService
-	lidarrService := lidarr.New(lidarr.Config{URL: lidarrURL, APIKey: lidarrAPIKey}, sqlDB, notificationStore)
+	lidarrService := lidarr.New(lidarr.Config{URL: lidarrURL, APIKey: lidarrAPIKey, IntegrationKey: lidarrIntegrationKey}, sqlDB, notificationStore)
+	handlers.RegisterLidarrAPI(r, &handlers.LidarrAPIHandler{
+		Lidarr: lidarrService,
+		Deemix: deemixService,
+	})
 	handlers.RegisterMissing(r, mw, &handlers.MissingHandler{
 		DB: sqlDB, PlexAuth: plexClient, Tmpl: tmpl, Notifications: notificationStore, Queue: actionQueue,
 		Deemix: deemixService, Lidarr: lidarrService,
@@ -357,6 +362,13 @@ func main() {
 			Name: "schedule-checker", Spec: cfg.ScheduleCheckerSchedule,
 			Handler: func() error { schedulerjob.RunDue(schedulerDeps); return nil },
 			Enabled: cfg.EnableScheduleChecker,
+		},
+		// Fallback sweep for pending Lidarr downloads (up to 24h) in case
+		// Lidarr's import webhook wasn't configured or fired before Plex indexed.
+		{
+			Name: "lidarr-reconcile", Spec: "*/5 * * * *",
+			Handler: func() error { lidarrService.CheckPending(); return nil },
+			Enabled: true,
 		},
 		// Cross-import review sessions have no other expiry - one an
 		// abandoned browser tab never confirms/cancels sits in memory for
@@ -434,6 +446,9 @@ func main() {
 		}
 		if err := deemixService.WaitDownloads(workDeadline); err != nil {
 			slog.Warn("shutdown interrupted Deemix downloads", "component", "server", "error", err)
+		}
+		if err := lidarrService.WaitPending(workDeadline); err != nil {
+			slog.Warn("shutdown interrupted Lidarr reconciliations", "component", "server", "error", err)
 		}
 		if err := handlers.WaitBackground(workDeadline); err != nil {
 			slog.Warn("shutdown interrupted background handler jobs", "component", "server", "error", err)

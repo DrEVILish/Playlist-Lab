@@ -12,7 +12,9 @@
 package handlers
 
 import (
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -41,12 +43,13 @@ import (
 // startup (cmd/server/main.go) to seed the Deemix/Lidarr services' Config,
 // and written here whenever the admin saves the form.
 const (
-	configKeyDeemixArl       = "deemix_arl"
-	configKeyLidarrURL       = "lidarr_url"
-	configKeyLidarrAPIKey    = "lidarr_api_key"
-	configKeyYouTubeClientID = "youtube_client_id"
-	configKeyYouTubeSecret   = "youtube_client_secret"
-	configKeyYouTubeRedirect = "youtube_redirect_uri"
+	configKeyDeemixArl            = "deemix_arl"
+	configKeyLidarrURL            = "lidarr_url"
+	configKeyLidarrAPIKey         = "lidarr_api_key"
+	configKeyLidarrIntegrationKey = "lidarr_integration_key"
+	configKeyYouTubeClientID      = "youtube_client_id"
+	configKeyYouTubeSecret        = "youtube_client_secret"
+	configKeyYouTubeRedirect      = "youtube_redirect_uri"
 	// configKeyTMDbAPIKey/configKeyTVDbAPIKey/configKeyTraktAPIKey must
 	// match scheduler.go's tmdbAdminConfigKey/tvdbAdminConfigKey/
 	// traktAdminConfigKey - duplicated rather than imported to avoid a
@@ -94,6 +97,7 @@ func RegisterAdmin(r chi.Router, mw *auth.Middleware, h *AdminHandler) {
 		r.Post("/admin/deemix/arl/check", h.checkDeemixArl)
 		r.Post("/admin/deemix/settings", h.saveDeemixSettings)
 		r.Post("/admin/lidarr/config", h.saveLidarrConfig)
+		r.Post("/admin/lidarr/integration-key", h.updateLidarrIntegrationKey)
 		r.Post("/admin/youtube/config", h.saveYouTubeConfig)
 	})
 }
@@ -372,15 +376,20 @@ func (h *AdminHandler) renderDeemixPanelWithNotice(w http.ResponseWriter, r *htt
 }
 
 func (h *AdminHandler) lidarrPanel(w http.ResponseWriter, r *http.Request) {
-	h.renderLidarrPanel(w, r, "")
+	h.renderLidarrPanel(w, r, "", "")
 }
 
-func (h *AdminHandler) renderLidarrPanel(w http.ResponseWriter, r *http.Request, errMsg string) {
+func (h *AdminHandler) renderLidarrPanel(w http.ResponseWriter, r *http.Request, errMsg, generatedKey string) {
 	lidarrCfg := h.Lidarr.GetConfig()
+	baseURL := baseURLOf(r)
 	h.Tmpl.RenderPartial(w, "partials/admin_lidarr_panel.html", map[string]any{
-		"Error":        errMsg,
-		"LidarrURL":    lidarrCfg.URL,
-		"LidarrAPIKey": lidarrCfg.APIKey,
+		"Error":                    errMsg,
+		"LidarrURL":                lidarrCfg.URL,
+		"LidarrAPIKey":             lidarrCfg.APIKey,
+		"IntegrationKeyConfigured": lidarrCfg.IntegrationKey != "",
+		"GeneratedIntegrationKey":  generatedKey,
+		"APIBaseURL":               baseURL,
+		"WebhookURL":               baseURL + "/api/lidarr/webhook",
 	})
 }
 
@@ -870,18 +879,51 @@ func (h *AdminHandler) saveLidarrConfig(w http.ResponseWriter, r *http.Request) 
 	if err := db.SetAdminConfig(h.DB, configKeyLidarrURL, lidarrURL); err != nil {
 		slog.Error("failed to save Lidarr config", "error", err, "adminId", admin.ID)
 		h.Notifications.Add(admin.ID, notifications.TypeAction, "Save Lidarr config", err.Error(), notifications.StatusError, nil)
-		h.renderLidarrPanel(w, r, err.Error())
+		h.renderLidarrPanel(w, r, err.Error(), "")
 		return
 	}
 	if err := db.SetAdminConfig(h.DB, configKeyLidarrAPIKey, apiKey); err != nil {
 		slog.Error("failed to save Lidarr config", "error", err, "adminId", admin.ID)
 		h.Notifications.Add(admin.ID, notifications.TypeAction, "Save Lidarr config", err.Error(), notifications.StatusError, nil)
-		h.renderLidarrPanel(w, r, err.Error())
+		h.renderLidarrPanel(w, r, err.Error(), "")
 		return
 	}
 	h.Lidarr.SetConfig(lidarrURL, apiKey)
 	h.Notifications.Add(admin.ID, notifications.TypeAction, "Save Lidarr config", lidarrURL, notifications.StatusSuccess, nil)
-	h.renderLidarrPanel(w, r, "")
+	h.renderLidarrPanel(w, r, "", "")
+}
+
+// updateLidarrIntegrationKey generates, rotates, or revokes the API key used
+// by Lidarr's import webhook and the Playlist Lab Lidarr plugin.
+func (h *AdminHandler) updateLidarrIntegrationKey(w http.ResponseWriter, r *http.Request) {
+	admin := auth.CurrentUser(r)
+	logging.Check(r.ParseForm())
+	if r.FormValue("clear") == "1" {
+		if err := db.SetAdminConfig(h.DB, configKeyLidarrIntegrationKey, ""); err != nil {
+			slog.Error("failed to revoke Lidarr integration key", "error", err, "adminId", admin.ID)
+			h.renderLidarrPanel(w, r, err.Error(), "")
+			return
+		}
+		h.Lidarr.SetIntegrationKey("")
+		h.Notifications.Add(admin.ID, notifications.TypeAction, "Lidarr integration key", "Revoked", notifications.StatusSuccess, nil)
+		h.renderLidarrPanel(w, r, "", "")
+		return
+	}
+	var raw [32]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		slog.Error("failed to generate Lidarr integration key", "error", err, "adminId", admin.ID)
+		h.renderLidarrPanel(w, r, err.Error(), "")
+		return
+	}
+	key := hex.EncodeToString(raw[:])
+	if err := db.SetAdminConfig(h.DB, configKeyLidarrIntegrationKey, key); err != nil {
+		slog.Error("failed to save Lidarr integration key", "error", err, "adminId", admin.ID)
+		h.renderLidarrPanel(w, r, err.Error(), "")
+		return
+	}
+	h.Lidarr.SetIntegrationKey(key)
+	h.Notifications.Add(admin.ID, notifications.TypeAction, "Lidarr integration key", "Generated new key", notifications.StatusSuccess, nil)
+	h.renderLidarrPanel(w, r, "", key)
 }
 
 // saveYouTubeConfig saves the Google OAuth client id/secret/redirect URI

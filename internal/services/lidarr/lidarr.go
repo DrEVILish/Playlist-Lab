@@ -1,30 +1,33 @@
-// Package lidarr is a client for Lidarr. Lidarr manages artist/album
-// *monitoring* and triggers indexer/download-client searches - it has no
-// "download this one track" endpoint like deemix-server does. So the flow
-// here is: find (or add-and-monitor) the artist, find (or skip) the
-// matching album, then trigger a search command and poll it - Lidarr's own
-// indexers/download client (configured by the user in Lidarr itself, not by
-// this app) do the actual downloading.
+// Package lidarr is a client for Lidarr plus the server-side tracking loop
+// that reconciles Lidarr imports back into Plex playlists via webhook callbacks
+// (immediate) and a 24-hour periodic fallback sweep.
 package lidarr
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/matching"
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
+	"github.com/drevilish/playlist-lab/internal/services/plex"
 )
 
 type Config struct {
-	URL    string
-	APIKey string
+	URL            string
+	APIKey         string
+	IntegrationKey string
 }
 
 type Service struct {
@@ -33,21 +36,65 @@ type Service struct {
 	db            *sql.DB
 	notifications *notifications.Store
 	http          *http.Client
+
+	waitersMu sync.Mutex
+	waiters   map[int64]chan []string
+
+	scanMu       sync.Mutex
+	pendingScans map[[2]string]bool
+
+	pendingWG sync.WaitGroup
+
+	// Overridable timings for unit tests.
+	scanDebounce       time.Duration
+	webhookPollWait    time.Duration
+	webhookMaxAttempts int
+	initialMaxAttempts int
+	initialPollWait    time.Duration
+	pendingMaxAge      time.Duration
 }
 
 func New(cfg Config, sqlDB *sql.DB, notifStore *notifications.Store) *Service {
-	return &Service{cfg: cfg, db: sqlDB, notifications: notifStore, http: &http.Client{Timeout: 15 * time.Second}}
+	return &Service{
+		cfg:                cfg,
+		db:                 sqlDB,
+		notifications:      notifStore,
+		http:               &http.Client{Timeout: 15 * time.Second},
+		waiters:            map[int64]chan []string{},
+		pendingScans:       map[[2]string]bool{},
+		scanDebounce:       3 * time.Second,
+		webhookPollWait:    10 * time.Second,
+		webhookMaxAttempts: 6,
+		initialMaxAttempts: 10,
+		initialPollWait:    30 * time.Second,
+		pendingMaxAge:      24 * time.Hour,
+	}
 }
 
 // SetConfig updates the Lidarr URL/API key from the admin settings page.
-func (s *Service) SetConfig(url, apiKey string) {
+func (s *Service) SetConfig(rawURL, apiKey string) {
 	s.cfgMu.Lock()
-	s.cfg = Config{URL: strings.TrimSuffix(strings.TrimSpace(url), "/"), APIKey: strings.TrimSpace(apiKey)}
+	s.cfg.URL = strings.TrimSuffix(strings.TrimSpace(rawURL), "/")
+	s.cfg.APIKey = strings.TrimSpace(apiKey)
 	s.cfgMu.Unlock()
 }
 
-// GetConfig returns the currently configured URL/API key, for prefilling the
-// admin settings form.
+// SetIntegrationKey updates the shared key used to authenticate inbound Lidarr
+// webhooks and Lidarr plugin API requests.
+func (s *Service) SetIntegrationKey(key string) {
+	s.cfgMu.Lock()
+	s.cfg.IntegrationKey = strings.TrimSpace(key)
+	s.cfgMu.Unlock()
+}
+
+// GetIntegrationKey returns the active inbound Lidarr integration API key.
+func (s *Service) GetIntegrationKey() string {
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
+	return s.cfg.IntegrationKey
+}
+
+// GetConfig returns the currently configured Lidarr settings.
 func (s *Service) GetConfig() Config {
 	s.cfgMu.Lock()
 	defer s.cfgMu.Unlock()
@@ -239,57 +286,544 @@ const (
 	pollMax      = 15 * time.Minute
 )
 
-// TrackSearch polls a Lidarr search command until it finishes (Lidarr only
-// reports "search command done", not "file downloaded" - the actual
-// grab/import happens asynchronously via Lidarr's download client), then
-// hands off to the same bounded "wait for Plex to find the file" reconcile
-// loop the Deemix path uses. Meant to be run in its own goroutine.
-func (s *Service) TrackSearch(userID int64, notificationID string, commandID int, reconcile matching.ReconcileTarget) {
+// TrackRequest carries the context needed to follow a Lidarr search command
+// and persist the pending reconciliation so an import webhook or the 24-hour
+// periodic sweep finishes matching it into Plex.
+type TrackRequest struct {
+	UserID         int64
+	NotificationID string
+	CommandID      int
+	ArtistID       int
+	AlbumID        int
+	ArtistName     string
+	AlbumTitle     string
+	TrackTitle     string
+	Reconcile      matching.ReconcileTarget
+}
+
+// WebhookPayload mirrors Lidarr's WebhookImportPayload (and common event fields).
+type WebhookPayload struct {
+	EventType string `json:"eventType"`
+	Artist    *struct {
+		ID   int    `json:"id"`
+		Name string `json:"name"`
+		Path string `json:"path"`
+	} `json:"artist"`
+	Album *struct {
+		ID    int    `json:"id"`
+		Title string `json:"title"`
+	} `json:"album"`
+	TrackFiles []struct {
+		Path string `json:"path"`
+	} `json:"trackFiles"`
+	Message string `json:"message"`
+}
+
+// TrackSearch persists the pending request, polls Lidarr's search command
+// until it finishes (or wakes early if an import webhook arrives), then runs
+// an initial fast Plex reconcile window before handing off to the webhook +
+// 24-hour periodic fallback sweep. Meant to be run in its own goroutine.
+func (s *Service) TrackSearch(req TrackRequest) {
+	if s.db != nil && req.Reconcile.MissingTrackID != 0 {
+		if err := db.UpsertLidarrRequest(s.db, db.LidarrRequest{
+			UserID:         req.UserID,
+			MissingTrackID: req.Reconcile.MissingTrackID,
+			ArtistID:       req.ArtistID,
+			AlbumID:        req.AlbumID,
+			ArtistName:     req.ArtistName,
+			AlbumTitle:     req.AlbumTitle,
+			TrackTitle:     req.TrackTitle,
+		}); err != nil {
+			slog.Warn("[Lidarr] Failed to persist pending request", "error", err, "missingTrackId", req.Reconcile.MissingTrackID)
+		}
+	}
+
+	wake := s.registerWaiter(req.Reconcile.MissingTrackID)
+	defer s.unregisterWaiter(req.Reconcile.MissingTrackID, wake)
+
 	start := time.Now()
 	for time.Since(start) < pollMax {
-		time.Sleep(pollInterval)
-		cmd, err := s.getCommand(commandID)
+		select {
+		case importedFiles := <-wake:
+			slog.Info("[Lidarr] Import webhook arrived during search", "component", "lidarr", "missingTrackId", req.Reconcile.MissingTrackID)
+			s.reconcileAfterWebhook(req.UserID, req.NotificationID, req.Reconcile, importedFiles)
+			return
+		case <-time.After(pollInterval):
+		}
+
+		cmd, err := s.getCommand(req.CommandID)
 		if err != nil {
-			slog.Warn("[Lidarr] Failed to poll command", "commandId", commandID, "error", err)
+			slog.Warn("[Lidarr] Failed to poll command", "commandId", req.CommandID, "error", err)
 			continue
 		}
 		if cmd.Status == "completed" {
-			slog.Info("[Lidarr] Search command completed", "component", "lidarr", "commandId", commandID, "userId", userID, "durationMs", time.Since(start).Milliseconds())
+			slog.Info("[Lidarr] Search command completed", "component", "lidarr", "commandId", req.CommandID, "userId", req.UserID, "durationMs", time.Since(start).Milliseconds())
 			detail := "Search complete - waiting for Lidarr to grab and import it"
-			s.notifications.Update(userID, notificationID, notifications.Patch{Detail: &detail})
-			s.reconcileDownload(userID, notificationID, reconcile)
+			s.updateNotif(req.UserID, req.NotificationID, notifications.Patch{Detail: &detail})
+			s.reconcileInitialWindow(req.UserID, req.NotificationID, req.Reconcile, wake)
 			return
 		}
 		if cmd.Status == "failed" {
-			slog.Warn("[Lidarr] Search command failed", "component", "lidarr", "commandId", commandID, "userId", userID, "durationMs", time.Since(start).Milliseconds(), "result", cmd.Result)
+			slog.Warn("[Lidarr] Search command failed", "component", "lidarr", "commandId", req.CommandID, "userId", req.UserID, "durationMs", time.Since(start).Milliseconds(), "result", cmd.Result)
+			if s.db != nil && req.Reconcile.MissingTrackID != 0 {
+				logging.Check(db.DeleteLidarrRequestByMissingTrack(s.db, req.Reconcile.MissingTrackID))
+			}
 			status := notifications.StatusError
 			detail := cmd.Result
 			if detail == "" {
 				detail = "Lidarr search failed"
 			}
-			s.notifications.Update(userID, notificationID, notifications.Patch{Status: &status, Detail: &detail})
+			s.updateNotif(req.UserID, req.NotificationID, notifications.Patch{Status: &status, Detail: &detail})
 			return
 		}
 		detail := fmt.Sprintf("Searching (%s)...", cmd.Status)
-		s.notifications.Update(userID, notificationID, notifications.Patch{Detail: &detail})
+		s.updateNotif(req.UserID, req.NotificationID, notifications.Patch{Detail: &detail})
 	}
-	slog.Error("[Lidarr] Timed out waiting for search command to finish", "commandId", commandID, "userId", userID)
+	slog.Error("[Lidarr] Timed out waiting for search command to finish", "commandId", req.CommandID, "userId", req.UserID)
 	status, detail := notifications.StatusError, "Timed out waiting for Lidarr"
-	s.notifications.Update(userID, notificationID, notifications.Patch{Status: &status, Detail: &detail})
+	s.updateNotif(req.UserID, req.NotificationID, notifications.Patch{Status: &status, Detail: &detail})
 }
 
-func (s *Service) reconcileDownload(userID int64, notificationID string, reconcile matching.ReconcileTarget) {
-	matching.ReconcileMissingTrack(s.db, s.notifications, matching.ReconcileOptions{
-		UserID:          userID,
-		NotificationID:  notificationID,
-		ReconcileTarget: reconcile,
-		LogPrefix:       "[Lidarr]",
-		WaitingDetail: func(a, m int) string {
-			return fmt.Sprintf("Waiting for Lidarr to grab and Plex to find it (%d/%d)", a, m)
-		},
-		AlreadyDetail:   "Already matched in Plex",
-		MatchedDetail:   "Downloaded and matched via Lidarr",
-		ExhaustedDetail: "Lidarr search sent - could not auto-match yet, use Retry",
-		ExhaustedStatus: notifications.StatusSuccess,
+func (s *Service) registerWaiter(missingTrackID int64) chan []string {
+	ch := make(chan []string, 1)
+	if missingTrackID == 0 {
+		return ch
+	}
+	s.waitersMu.Lock()
+	if s.waiters == nil {
+		s.waiters = map[int64]chan []string{}
+	}
+	s.waiters[missingTrackID] = ch
+	s.waitersMu.Unlock()
+	return ch
+}
+
+func (s *Service) unregisterWaiter(missingTrackID int64, ch chan []string) {
+	if missingTrackID == 0 {
+		return
+	}
+	s.waitersMu.Lock()
+	if s.waiters[missingTrackID] == ch {
+		delete(s.waiters, missingTrackID)
+	}
+	s.waitersMu.Unlock()
+}
+
+func (s *Service) hasWaiter(missingTrackID int64) bool {
+	s.waitersMu.Lock()
+	_, ok := s.waiters[missingTrackID]
+	s.waitersMu.Unlock()
+	return ok
+}
+
+func (s *Service) wakeWaiter(missingTrackID int64, importedFiles []string) bool {
+	s.waitersMu.Lock()
+	ch, ok := s.waiters[missingTrackID]
+	s.waitersMu.Unlock()
+	if !ok {
+		return false
+	}
+	select {
+	case ch <- importedFiles:
+	default:
+	}
+	return true
+}
+
+func (s *Service) updateNotif(userID int64, notificationID string, patch notifications.Patch) {
+	if s.notifications == nil || notificationID == "" {
+		return
+	}
+	s.notifications.Update(userID, notificationID, patch)
+}
+
+func (s *Service) reconcileInitialWindow(userID int64, notificationID string, target matching.ReconcileTarget, wake <-chan []string) {
+	maxAttempts := s.initialMaxAttempts
+	if maxAttempts <= 0 {
+		maxAttempts = 10
+	}
+	wait := s.initialPollWait
+	if wait <= 0 {
+		wait = 30 * time.Second
+	}
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		detail := fmt.Sprintf("Waiting for Lidarr to import and Plex to find it (%d/%d)", attempt, maxAttempts)
+		s.updateNotif(userID, notificationID, notifications.Patch{Detail: &detail})
+
+		select {
+		case importedFiles := <-wake:
+			s.reconcileAfterWebhook(userID, notificationID, target, importedFiles)
+			return
+		case <-time.After(wait):
+		}
+
+		outcome := s.tryMatchOnce(userID, target, nil)
+		switch outcome {
+		case matchInserted:
+			status, done, progress := notifications.StatusSuccess, "Downloaded and matched via Lidarr", 100
+			s.updateNotif(userID, notificationID, notifications.Patch{Status: &status, Progress: &progress, Detail: &done})
+			return
+		case matchAlreadyGone:
+			status, done, progress := notifications.StatusSuccess, "Already matched in Plex", 100
+			s.updateNotif(userID, notificationID, notifications.Patch{Status: &status, Progress: &progress, Detail: &done})
+			return
+		}
+	}
+
+	// Keep the lidarr_requests row in SQLite: either Lidarr's import webhook
+	// or the 5-minute periodic fallback sweep will pick it up for up to 24h.
+	status, progress := notifications.StatusSuccess, 100
+	detail := "Lidarr search sent — waiting for import (auto-matches for 24h)"
+	s.updateNotif(userID, notificationID, notifications.Patch{Status: &status, Progress: &progress, Detail: &detail})
+}
+
+func (s *Service) reconcileAfterWebhook(userID int64, notificationID string, target matching.ReconcileTarget, importedFiles []string) {
+	s.queuePlexScan(target)
+	maxAttempts := s.webhookMaxAttempts
+	if maxAttempts <= 0 {
+		maxAttempts = 6
+	}
+	wait := s.webhookPollWait
+	if wait <= 0 {
+		wait = 10 * time.Second
+	}
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		if notificationID != "" {
+			detail := fmt.Sprintf("Lidarr imported — checking Plex (%d/%d)", attempt, maxAttempts)
+			s.updateNotif(userID, notificationID, notifications.Patch{Detail: &detail})
+		}
+		time.Sleep(wait)
+		outcome := s.tryMatchOnce(userID, target, importedFiles)
+		switch outcome {
+		case matchInserted:
+			if notificationID != "" {
+				status, done, progress := notifications.StatusSuccess, "Downloaded and matched via Lidarr", 100
+				s.updateNotif(userID, notificationID, notifications.Patch{Status: &status, Progress: &progress, Detail: &done})
+			} else if s.notifications != nil {
+				s.notifications.Add(userID, notifications.TypeLidarr, s.trackLabel(userID, target.MissingTrackID), "Downloaded and matched via Lidarr", notifications.StatusSuccess, nil)
+			}
+			return
+		case matchAlreadyGone:
+			if notificationID != "" {
+				status, done, progress := notifications.StatusSuccess, "Already matched in Plex", 100
+				s.updateNotif(userID, notificationID, notifications.Patch{Status: &status, Progress: &progress, Detail: &done})
+			}
+			return
+		}
+	}
+	if notificationID != "" {
+		status, progress := notifications.StatusSuccess, 100
+		detail := "Lidarr imported — Plex has not indexed it yet (will keep checking for 24h)"
+		s.updateNotif(userID, notificationID, notifications.Patch{Status: &status, Progress: &progress, Detail: &detail})
+	}
+}
+
+func (s *Service) trackLabel(userID, missingTrackID int64) string {
+	if s.db != nil {
+		if tracks, err := db.GetUserMissingTracks(s.db, userID); err == nil {
+			for _, t := range tracks {
+				if t.ID == missingTrackID {
+					return t.Title
+				}
+			}
+		}
+	}
+	return "Lidarr import"
+}
+
+type matchOutcome int
+
+const (
+	matchNotYet matchOutcome = iota
+	matchInserted
+	matchAlreadyGone
+)
+
+// tryMatchOnce checks Plex once for target.MissingTrackID and inserts it into
+// its playlist on match. importedFiles (optional relative path suffixes from a
+// Lidarr import webhook) provide a file-path fallback if tags don't match.
+func (s *Service) tryMatchOnce(userID int64, target matching.ReconcileTarget, importedFiles []string) matchOutcome {
+	if s.db == nil || target.ServerURL == "" || target.LibraryID == "" {
+		return matchNotYet
+	}
+	tracks, err := db.GetUserMissingTracks(s.db, userID)
+	if err != nil {
+		logging.Check(err)
+		return matchNotYet
+	}
+	var track *db.MissingTrack
+	for i := range tracks {
+		if tracks[i].ID == target.MissingTrackID {
+			track = &tracks[i]
+			break
+		}
+	}
+	if track == nil {
+		logging.Check(db.DeleteLidarrRequestByMissingTrack(s.db, target.MissingTrackID))
+		return matchAlreadyGone
+	}
+
+	client := plex.NewClient(target.ServerURL, target.PlexToken, "", "Playlist Lab")
+	settingsJSON := logging.Value(db.GetMatchingSettingsJSON(s.db, userID))
+	settings := matching.SettingsFromJSON(settingsJSON)
+	matched, err := matching.MatchPlaylist(
+		[]matching.Track{{Title: track.Title, Artist: track.Artist, Album: track.Album.String}},
+		client, target.LibraryID, settings, nil, nil, nil,
+	)
+	if err != nil {
+		slog.Warn("[Lidarr] Reconciliation attempt failed", "error", err, "missingTrackId", target.MissingTrackID)
+		return matchNotYet
+	}
+
+	ratingKey := ""
+	if len(matched) > 0 && matched[0].Matched {
+		ratingKey = matched[0].PlexRatingKey
+	} else {
+		for _, relPath := range importedFiles {
+			if found, ferr := client.FindTrackByFile(target.LibraryID, track.Title, relPath); ferr != nil {
+				slog.Warn("[Lidarr] Lookup by imported file failed", "error", ferr, "missingTrackId", target.MissingTrackID)
+				break
+			} else if found != nil {
+				ratingKey = found.RatingKey
+				slog.Info("[Lidarr] Matched import by file path", "missingTrackId", target.MissingTrackID, "ratingKey", ratingKey, "file", relPath)
+				if err := db.RecordManualMatches(s.db, userID, []db.ManualMatchInput{{
+					Title: track.Title, Artist: track.Artist, Album: track.Album.String, PlexRatingKey: ratingKey,
+				}}); err != nil {
+					slog.Warn("[Lidarr] Failed to remember file-path match", "error", err, "missingTrackId", target.MissingTrackID)
+				}
+				break
+			}
+		}
+	}
+	if ratingKey == "" {
+		return matchNotYet
+	}
+
+	pt := matching.PlaylistTarget{ServerClientID: target.ServerClientID, LibraryID: target.LibraryID}
+	if matching.InsertMatchedTrackIntoPlaylist(s.db, client, pt, *track, ratingKey) {
+		logging.Check(db.DeleteLidarrRequestByMissingTrack(s.db, target.MissingTrackID))
+		return matchInserted
+	}
+	return matchNotYet
+}
+
+func (s *Service) queuePlexScan(target matching.ReconcileTarget) {
+	if target.ServerURL == "" || target.LibraryID == "" {
+		return
+	}
+	key := [2]string{target.ServerURL, target.LibraryID}
+	s.scanMu.Lock()
+	if s.pendingScans == nil {
+		s.pendingScans = map[[2]string]bool{}
+	}
+	if s.pendingScans[key] {
+		s.scanMu.Unlock()
+		return
+	}
+	s.pendingScans[key] = true
+	s.scanMu.Unlock()
+
+	delay := s.scanDebounce
+	if delay <= 0 {
+		delay = 3 * time.Second
+	}
+	s.pendingWG.Add(1)
+	time.AfterFunc(delay, func() {
+		defer s.pendingWG.Done()
+		s.scanMu.Lock()
+		delete(s.pendingScans, key)
+		s.scanMu.Unlock()
+		client := plex.NewClient(target.ServerURL, target.PlexToken, "", "Playlist Lab")
+		if err := client.ScanLibrary(target.LibraryID, ""); err != nil {
+			slog.Warn("[Lidarr] Could not trigger a Plex library scan", "error", err)
+		}
 	})
+}
+
+func (s *Service) resolveReconcileTarget(req db.LidarrRequest) (matching.ReconcileTarget, bool) {
+	if s.db == nil {
+		return matching.ReconcileTarget{}, false
+	}
+	user, err := db.GetUserByID(s.db, req.UserID)
+	if err != nil || user == nil {
+		logging.Check(err)
+		return matching.ReconcileTarget{}, false
+	}
+	srv, err := db.GetUserMusicServer(s.db, req.UserID)
+	if err != nil || srv == nil || !srv.LibraryID.Valid || srv.LibraryID.String == "" {
+		logging.Check(err)
+		return matching.ReconcileTarget{}, false
+	}
+	return matching.ReconcileTarget{
+		MissingTrackID: req.MissingTrackID,
+		ServerURL:      srv.ServerURL,
+		PlexToken:      plex.ResolveToken(user.PlexToken, srv.AccessToken.String),
+		LibraryID:      srv.LibraryID.String,
+		ServerClientID: srv.ServerClientID,
+	}, true
+}
+
+// importedFileSuffixes turns Lidarr's absolute TrackFile paths into relative
+// suffixes suitable for plex.Client.FindTrackByFile (which checks "/"+relPath).
+func importedFileSuffixes(payload WebhookPayload) []string {
+	var artistParent string
+	if payload.Artist != nil && payload.Artist.Path != "" {
+		artistParent = filepath.Dir(filepath.Clean(strings.ReplaceAll(payload.Artist.Path, "\\", "/")))
+	}
+	var out []string
+	for _, tf := range payload.TrackFiles {
+		p := strings.TrimSpace(strings.ReplaceAll(tf.Path, "\\", "/"))
+		if p == "" {
+			continue
+		}
+		if artistParent != "" && artistParent != "/" && artistParent != "." {
+			prefix := strings.TrimSuffix(artistParent, "/") + "/"
+			if strings.HasPrefix(p, prefix) {
+				out = append(out, strings.TrimPrefix(p, prefix))
+				continue
+			}
+		}
+		parts := strings.Split(strings.Trim(p, "/"), "/")
+		if len(parts) >= 3 {
+			out = append(out, strings.Join(parts[len(parts)-3:], "/"))
+		} else if len(parts) > 0 {
+			out = append(out, strings.Join(parts, "/"))
+		}
+	}
+	return out
+}
+
+// HandleImportWebhook processes a Lidarr webhook payload, immediately waking
+// any matching pending reconciliations or launching an async Plex scan+match.
+// Returns the number of pending requests matched.
+func (s *Service) HandleImportWebhook(payload WebhookPayload) int {
+	event := strings.ToLower(strings.TrimSpace(payload.EventType))
+	if s.db == nil {
+		return 0
+	}
+	var artistID, albumID int
+	var artistName string
+	if payload.Artist != nil {
+		artistID = payload.Artist.ID
+		artistName = payload.Artist.Name
+	}
+	if payload.Album != nil {
+		albumID = payload.Album.ID
+	}
+
+	switch event {
+	case "download":
+		reqs, err := db.FindMatchingLidarrRequests(s.db, artistID, albumID, artistName)
+		if err != nil {
+			slog.Warn("[Lidarr] Webhook lookup failed", "error", err)
+			return 0
+		}
+		files := importedFileSuffixes(payload)
+		for _, req := range reqs {
+			if s.wakeWaiter(req.MissingTrackID, files) {
+				continue
+			}
+			reqCopy := req
+			s.pendingWG.Add(1)
+			go func() {
+				defer s.pendingWG.Done()
+				defer func() {
+					if r := recover(); r != nil {
+						slog.Error("[Lidarr] Webhook reconcile panicked", "panic", r, "stack", string(debug.Stack()))
+					}
+				}()
+				target, ok := s.resolveReconcileTarget(reqCopy)
+				if !ok {
+					return
+				}
+				s.reconcileAfterWebhook(reqCopy.UserID, "", target, files)
+			}()
+		}
+		slog.Info("[Lidarr] Processed import webhook", "component", "lidarr", "artistId", artistID, "albumId", albumID, "matchedRequests", len(reqs))
+		return len(reqs)
+
+	case "downloadfailure", "importfailure":
+		reqs, err := db.FindMatchingLidarrRequests(s.db, artistID, albumID, artistName)
+		if err != nil {
+			slog.Warn("[Lidarr] Failure webhook lookup failed", "error", err)
+			return 0
+		}
+		detail := strings.TrimSpace(payload.Message)
+		if detail == "" {
+			detail = "Lidarr reported a download/import failure"
+		}
+		for _, req := range reqs {
+			if s.notifications != nil {
+				title := req.TrackTitle
+				if title == "" {
+					title = "Lidarr download"
+				}
+				s.notifications.Add(req.UserID, notifications.TypeLidarr, title, detail, notifications.StatusError, nil)
+			}
+		}
+		return len(reqs)
+	}
+	return 0
+}
+
+// CheckPending runs the periodic fallback sweep (up to 24h) for pending Lidarr
+// requests in case a webhook wasn't configured or fired before Plex indexed.
+func (s *Service) CheckPending() {
+	if s.db == nil {
+		return
+	}
+	maxAge := s.pendingMaxAge
+	if maxAge <= 0 {
+		maxAge = 24 * time.Hour
+	}
+	expired, err := db.PopExpiredLidarrRequests(s.db, maxAge)
+	if err != nil {
+		slog.Warn("[Lidarr] Failed to expire old requests", "error", err)
+	}
+	for _, req := range expired {
+		if s.notifications != nil {
+			title := req.TrackTitle
+			if title == "" {
+				title = "Lidarr download"
+			}
+			s.notifications.Add(req.UserID, notifications.TypeLidarr, title, "Lidarr download did not appear in Plex within 24h — use Retry", notifications.StatusError, nil)
+		}
+	}
+
+	active, err := db.GetActiveLidarrRequests(s.db, maxAge)
+	if err != nil {
+		slog.Warn("[Lidarr] Failed to load pending requests", "error", err)
+		return
+	}
+	for _, req := range active {
+		if s.hasWaiter(req.MissingTrackID) {
+			continue
+		}
+		target, ok := s.resolveReconcileTarget(req)
+		if !ok {
+			continue
+		}
+		if s.tryMatchOnce(req.UserID, target, nil) == matchInserted && s.notifications != nil {
+			title := req.TrackTitle
+			if title == "" {
+				title = "Lidarr import"
+			}
+			s.notifications.Add(req.UserID, notifications.TypeLidarr, title, "Downloaded and matched via Lidarr", notifications.StatusSuccess, nil)
+		}
+	}
+}
+
+// WaitPending waits for any in-flight webhook reconcile workers to finish.
+func (s *Service) WaitPending(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() {
+		s.pendingWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
