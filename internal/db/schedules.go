@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"github.com/drevilish/playlist-lab/internal/logging"
 )
 
 // Schedule mirrors the schedules table. Config is left as a raw JSON string
@@ -40,8 +42,8 @@ type ScheduleConfig struct {
 
 func (s Schedule) ParsedConfig() ScheduleConfig {
 	var cfg ScheduleConfig
-	if s.Config.Valid {
-		_ = json.Unmarshal([]byte(s.Config.String), &cfg)
+	if s.Config.String != "" {
+		logging.Check(json.Unmarshal([]byte(s.Config.String), &cfg))
 	}
 	return cfg
 }

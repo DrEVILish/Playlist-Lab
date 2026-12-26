@@ -20,6 +20,7 @@ import (
 
 	"github.com/drevilish/playlist-lab/internal/adapters"
 	"github.com/drevilish/playlist-lab/internal/adapters/shared"
+	"github.com/drevilish/playlist-lab/internal/logging"
 )
 
 const serviceName = "youtube"
@@ -79,6 +80,7 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 
 	data, err := extractYtInitialData(body)
 	if err != nil {
+		logging.Check(err)
 		return adapters.PlaylistInfo{}, nil, fmt.Errorf("could not parse YouTube playlist page")
 	}
 

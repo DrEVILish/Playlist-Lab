@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"regexp"
 
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/static"
 )
 
@@ -90,10 +91,12 @@ func groupFTLThemes(themes []ftlTheme) []ftlThemeGroup {
 func loadFTLThemes() []ftlTheme {
 	raw, err := static.FS.ReadFile("themes/themes.json")
 	if err != nil {
+		logging.Check(err)
 		return nil
 	}
 	var themes []ftlTheme
 	if err := json.Unmarshal(raw, &themes); err != nil {
+		logging.Check(err)
 		return nil
 	}
 	return themes

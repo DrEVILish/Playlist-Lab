@@ -1,6 +1,10 @@
 package mixes
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/drevilish/playlist-lab/internal/logging"
+)
 
 // Defaults is the per-user mix defaults stored as user_settings.mix_settings
 // JSON (Settings > Mixes), used by manual, generate-all and scheduled mixes.
@@ -19,7 +23,7 @@ func DefaultsFromJSON(raw string) Defaults {
 	d.TimeCapsule.TrackCount, d.TimeCapsule.DaysAgo, d.TimeCapsule.MaxPerArtist = 50, 365, 3
 	d.NewMusic.AlbumCount, d.NewMusic.TracksPerAlbum = 10, 3
 	if raw != "" {
-		_ = json.Unmarshal([]byte(raw), &d)
+		logging.Check(json.Unmarshal([]byte(raw), &d))
 	}
 	return d
 }

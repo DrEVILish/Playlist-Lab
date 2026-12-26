@@ -22,6 +22,7 @@ import (
 	"github.com/drevilish/playlist-lab/internal/adapters/spotify"
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
 	"github.com/drevilish/playlist-lab/internal/services/scrapers"
 )
@@ -61,6 +62,7 @@ func (h *ChartsHandler) popularPlaylists(ctx context.Context, userID int64, sour
 	case "spotify":
 		token, err := spotify.GetClientCredentialsToken(ctx, h.DB, h.SessionSecret, userID, h.SpotifyClientID, h.SpotifyClientSecret)
 		if err != nil || token == "" {
+			logging.Check(err)
 			return nil, nil // no credentials configured - empty list, not a hard error
 		}
 		return scrapers.SpotifyPopularPlaylists(country, token), nil
@@ -80,15 +82,16 @@ func (h *ChartsHandler) chartsFragment(w http.ResponseWriter, r *http.Request) {
 	country := r.URL.Query().Get("country")
 	// Every chart panel loads at once with the page, so only write the
 	// country when it actually changed.
-	saved, _ := db.GetCountry(h.DB, user.ID)
+	saved := logging.Value(db.GetCountry(h.DB, user.ID))
 	if country == "" {
 		country = saved
 	} else if country != saved {
-		_ = db.SaveCountry(h.DB, user.ID, country)
+		logging.Check(db.SaveCountry(h.DB, user.ID, country))
 	}
 
 	popular, err := h.popularPlaylists(r.Context(), user.ID, source, country)
 	if err != nil {
+		logging.Check(err)
 		h.renderCards(w, source, nil, "Unsupported source.")
 		return
 	}
@@ -139,7 +142,7 @@ func (h *ChartsHandler) renderSpotifyUserList(w http.ResponseWriter, r *http.Req
 	user := auth.CurrentUser(r)
 	users, err := db.GetSavedSpotifyUsers(h.DB, user.ID)
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		httpError(w, r, err, "internal error", http.StatusInternalServerError)
 		return
 	}
 	h.Tmpl.RenderPartial(w, "partials/import_spotify_users.html", map[string]any{"Users": users})
@@ -151,7 +154,7 @@ var spotifyProfileURL = regexp.MustCompile(`open\.spotify\.com/user/([a-zA-Z0-9_
 
 func (h *ChartsHandler) addSpotifyUser(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	_ = r.ParseForm()
+	logging.Check(r.ParseForm())
 	spotifyUserID := strings.TrimSpace(r.FormValue("spotifyUserId"))
 	if m := spotifyProfileURL.FindStringSubmatch(spotifyUserID); m != nil {
 		spotifyUserID = m[1]

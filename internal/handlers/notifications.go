@@ -1,12 +1,10 @@
 package handlers
 
 import (
-	"bytes"
 	"fmt"
 	"net/http"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -104,55 +102,12 @@ func (h *NotificationsHandler) clear(w http.ResponseWriter, r *http.Request) {
 func (h *NotificationsHandler) stream(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
-		return
-	}
-
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no")
-
 	changes, unsubscribe := h.Store.SubscribeUser(user.ID)
 	defer unsubscribe()
-
-	send := func() bool {
-		if err := writeSSEEvent(w, h.renderFragment(user.ID)); err != nil {
-			return false
-		}
-		flusher.Flush()
-		return true
-	}
-	if !send() {
-		return
-	}
-
-	keepAlive := time.NewTicker(25 * time.Second)
-	defer keepAlive.Stop()
-
-	for {
-		select {
-		case <-changes:
-			if !send() {
-				return
-			}
-		case <-keepAlive.C:
-			if _, err := fmt.Fprint(w, ": keep-alive\n\n"); err != nil {
-				return
-			}
-			flusher.Flush()
-		case <-r.Context().Done():
-			return
-		}
-	}
-}
-
-func (h *NotificationsHandler) renderFragment(userID int64) string {
-	var buf bytes.Buffer
-	h.Tmpl.partials.ExecuteTemplate(&buf, "partials/notifications.html", notificationsViewData(h.Store.List(userID)))
-	return buf.String()
+	streamFragment(w, r, changes, func(w http.ResponseWriter) bool {
+		h.render(w, user.ID)
+		return false
+	})
 }
 
 // writeSSEEvent formats data per the SSE spec: every line prefixed with

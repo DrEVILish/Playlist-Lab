@@ -13,6 +13,8 @@ import (
 	"errors"
 	"net/http"
 	"time"
+
+	"github.com/drevilish/playlist-lab/internal/logging"
 )
 
 const (
@@ -61,7 +63,7 @@ func (s *Store) StartCleanup(stop <-chan struct{}) {
 		for {
 			select {
 			case <-ticker.C:
-				_, _ = s.db.Exec("DELETE FROM sessions WHERE expired < ?", time.Now().UnixMilli())
+				logging.Value(s.db.Exec("DELETE FROM sessions WHERE expired < ?", time.Now().UnixMilli()))
 			case <-stop:
 				return
 			}
@@ -80,7 +82,7 @@ func (s *Store) Get(sid string) (*Data, error) {
 		return nil, err
 	}
 	if expired < time.Now().UnixMilli() {
-		_, _ = s.db.Exec("DELETE FROM sessions WHERE sid = ? AND expired = ?", sid, expired)
+		logging.Value(s.db.Exec("DELETE FROM sessions WHERE sid = ? AND expired = ?", sid, expired))
 		return nil, ErrNotFound
 	}
 	var data Data
@@ -215,6 +217,7 @@ func (s *Store) ListForUser(userID int64) ([]Session, error) {
 		}
 		var data Data
 		if err := json.Unmarshal([]byte(sess), &data); err != nil {
+			logging.Check(err)
 			continue // corrupt/foreign row - skip rather than fail the whole list
 		}
 		out = append(out, Session{DisplayID: displayID(sid), Data: data, ExpiresAt: expiredMs / 1000})

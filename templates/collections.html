@@ -6,9 +6,9 @@
     {{template "collectionsHeading" "static"}}
     <div class="cluster cluster-sm push">
       <button type="button" class="btn btn-secondary btn-sm"
-        hx-get="/collections/presets" hx-target="#modal-root" hx-swap="innerHTML">Browse presets</button>
+        hx-get="/collections/presets" hx-preload="mouseenter, touchstart" hx-target="#modal-root" hx-swap="innerHTML">Browse presets</button>
       <button type="button" class="btn btn-primary btn-sm"
-        hx-get="/collections/new" hx-target="#modal-root" hx-swap="innerHTML">New collection</button>
+        hx-get="/collections/new" hx-preload="mouseenter, touchstart" hx-target="#modal-root" hx-swap="innerHTML">New collection</button>
     </div>
   </div>
 

@@ -36,6 +36,7 @@ import (
 
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/actionqueue"
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
 	"github.com/drevilish/playlist-lab/internal/services/plex"
@@ -85,6 +86,7 @@ func RegisterCollections(r chi.Router, mw *auth.Middleware, h *CollectionsHandle
 func ownedServer(sqlDB *sql.DB, user *db.User, serverID int64) *db.UserServer {
 	server, err := db.GetUserServerByID(sqlDB, serverID)
 	if err != nil || server == nil || server.UserID != user.ID || !server.IsOwner {
+		logging.Check(err)
 		return nil
 	}
 	return server
@@ -197,6 +199,7 @@ func (h *CollectionsHandler) libraryNamesForUser(user *db.User, server *db.UserS
 	names := map[string]string{}
 	libs, err := plexClient(h.PlexAuth.ClientID, user, server).GetLibraries()
 	if err != nil {
+		logging.Check(err)
 		return names
 	}
 	for _, l := range libs {
@@ -217,7 +220,7 @@ func (h *CollectionsHandler) renderList(w http.ResponseWriter, r *http.Request) 
 	filter := parseCollectionFilter(q)
 	rows, err := db.GetUserCollections(h.DB, user.ID)
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		httpError(w, r, err, "internal error", http.StatusInternalServerError)
 		return
 	}
 	missingByCollection := map[int64]int{}
@@ -231,6 +234,7 @@ func (h *CollectionsHandler) renderList(w http.ResponseWriter, r *http.Request) 
 	// across playlist and collection schedules alike, keyed by schedule ID.
 	latestStatus, err := db.GetLatestExecutionStatuses(h.DB, user.ID)
 	if err != nil {
+		logging.Check(err)
 		latestStatus = map[int64]db.LatestExecution{}
 	}
 
@@ -256,6 +260,7 @@ func (h *CollectionsHandler) renderList(w http.ResponseWriter, r *http.Request) 
 		}
 		server, err := db.GetUserServerByID(h.DB, c.ServerID)
 		if err != nil || server == nil {
+			logging.Check(err)
 			namesByServer[c.ServerID] = map[string]string{}
 			continue
 		}
@@ -592,6 +597,7 @@ func sortCollectionViews(views []CollectionView, sortKey, dir string) {
 func (h *CollectionsHandler) unmanagedCollectionViews(user *db.User, dbRowsByPlexID map[string]bool, libsByServer map[int64][]plex.Library) ([]CollectionView, []db.UserServer) {
 	servers, err := db.GetUserServers(h.DB, user.ID)
 	if err != nil {
+		logging.Check(err)
 		return nil, nil
 	}
 	var owned []db.UserServer
@@ -606,12 +612,14 @@ func (h *CollectionsHandler) unmanagedCollectionViews(user *db.User, dbRowsByPle
 		if !ok {
 			libs, err = client.GetLibraries()
 			if err != nil {
+				logging.Check(err)
 				continue
 			}
 		}
 		for _, lib := range libs {
 			plexColls, err := client.GetCollections(lib.ID)
 			if err != nil {
+				logging.Check(err)
 				continue
 			}
 			for _, pc := range plexColls {
@@ -703,7 +711,7 @@ func (h *CollectionsHandler) newForm(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	servers, err := db.GetUserServers(h.DB, user.ID)
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		httpError(w, r, err, "internal error", http.StatusInternalServerError)
 		return
 	}
 	prefill := prefillFromRequest(r)
@@ -720,6 +728,7 @@ func (h *CollectionsHandler) newForm(w http.ResponseWriter, r *http.Request) {
 		}
 		libs, err := plexClient(h.PlexAuth.ClientID, user, &server).GetLibraries()
 		if err != nil {
+			logging.Check(err)
 			// Unreachable server - skip it rather than failing the whole
 			// form; the other server(s) may still be usable.
 			continue
@@ -775,7 +784,7 @@ func (h *CollectionsHandler) presetYearsForm(w http.ResponseWriter, r *http.Requ
 	user := auth.CurrentUser(r)
 	servers, err := db.GetUserServers(h.DB, user.ID)
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		httpError(w, r, err, "internal error", http.StatusInternalServerError)
 		return
 	}
 	wantType := wantedPlexLibraryType(preset.MediaType)
@@ -787,6 +796,7 @@ func (h *CollectionsHandler) presetYearsForm(w http.ResponseWriter, r *http.Requ
 		}
 		libs, err := plexClient(h.PlexAuth.ClientID, user, &server).GetLibraries()
 		if err != nil {
+			logging.Check(err)
 			continue
 		}
 		options := make([]libraryPickerOption, len(libs))
@@ -822,7 +832,7 @@ func (h *CollectionsHandler) createPresetYears(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
+		httpError(w, r, err, "invalid form", http.StatusBadRequest)
 		return
 	}
 	lib, ok := decodeLibraryOption(r.FormValue("library"))
@@ -851,7 +861,7 @@ func (h *CollectionsHandler) createPresetYears(w http.ResponseWriter, r *http.Re
 
 	existing, err := db.GetUserCollections(h.DB, user.ID)
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		httpError(w, r, err, "internal error", http.StatusInternalServerError)
 		return
 	}
 	existingNames := map[string]bool{}
@@ -1001,7 +1011,7 @@ func parseExternalListSourceForm(r *http.Request) (db.ExternalListSource, error)
 func (h *CollectionsHandler) create(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
+		httpError(w, r, err, "invalid form", http.StatusBadRequest)
 		return
 	}
 	name := strings.TrimSpace(r.FormValue("name"))
@@ -1075,7 +1085,7 @@ func (h *CollectionsHandler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if sortTitle := strings.TrimSpace(r.FormValue("sortTitle")); sortTitle != "" {
-		_ = db.UpdateCollection(h.DB, created.ID, db.CollectionUpdate{SortTitle: &sortTitle})
+		logging.Check(db.UpdateCollection(h.DB, created.ID, db.CollectionUpdate{SortTitle: &sortTitle}))
 	}
 	h.Notifications.Add(user.ID, notifications.TypeAction, "Create collection", name, notifications.StatusSuccess, nil)
 	if cur := r.Header.Get("HX-Current-URL"); cur != "" && strings.Contains(cur, "/dynamic-collections") {
@@ -1104,12 +1114,12 @@ func (h *CollectionsHandler) edit(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	coll, err := h.ownedCollection(r, id)
 	if err != nil || coll == nil {
-		http.Error(w, "Collection not found", http.StatusNotFound)
+		httpError(w, r, err, "Collection not found", http.StatusNotFound)
 		return
 	}
 	server, err := db.GetUserServerByID(h.DB, coll.ServerID)
 	if err != nil || server == nil {
-		http.Error(w, "no Plex server configured", http.StatusInternalServerError)
+		httpError(w, r, err, "no Plex server configured", http.StatusInternalServerError)
 		return
 	}
 	names := h.libraryNamesForUser(user, server)
@@ -1120,13 +1130,14 @@ func (h *CollectionsHandler) edit(w http.ResponseWriter, r *http.Request) {
 		for _, key := range coll.ParsedManualItems() {
 			t, err := client.GetTrackDetails(key)
 			if err != nil || t == nil {
+				logging.Check(err)
 				continue
 			}
 			manualItems = append(manualItems, toTrackRow(*t))
 		}
 	}
 
-	sched, _ := db.GetScheduleByCollectionID(h.DB, coll.ID)
+	sched := logging.Value(db.GetScheduleByCollectionID(h.DB, coll.ID))
 	h.Tmpl.RenderPartial(w, "partials/collection_form.html", map[string]any{
 		"Collection":  h.buildView(*coll, server.ServerName, names, 0, nil, sched),
 		"ManualItems": manualItems,
@@ -1138,11 +1149,11 @@ func (h *CollectionsHandler) update(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	coll, err := h.ownedCollection(r, id)
 	if err != nil || coll == nil {
-		http.Error(w, "Collection not found", http.StatusNotFound)
+		httpError(w, r, err, "Collection not found", http.StatusNotFound)
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
+		httpError(w, r, err, "invalid form", http.StatusBadRequest)
 		return
 	}
 
@@ -1201,7 +1212,7 @@ func (h *CollectionsHandler) delete(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	coll, err := h.ownedCollection(r, id)
 	if err != nil || coll == nil {
-		http.Error(w, "Collection not found", http.StatusNotFound)
+		httpError(w, r, err, "Collection not found", http.StatusNotFound)
 		return
 	}
 	if r.FormValue("deleteInPlex") == "true" && coll.PlexCollectionID.Valid {
@@ -1232,12 +1243,12 @@ func (h *CollectionsHandler) run(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	coll, err := h.ownedCollection(r, id)
 	if err != nil || coll == nil {
-		http.Error(w, "Collection not found", http.StatusNotFound)
+		httpError(w, r, err, "Collection not found", http.StatusNotFound)
 		return
 	}
 	server, err := db.GetUserServerByID(h.DB, coll.ServerID)
 	if err != nil || server == nil {
-		http.Error(w, "no Plex server configured", http.StatusInternalServerError)
+		httpError(w, r, err, "no Plex server configured", http.StatusInternalServerError)
 		return
 	}
 
@@ -1263,7 +1274,7 @@ func (h *CollectionsHandler) run(w http.ResponseWriter, r *http.Request) {
 // default as the per-row delete.
 func (h *CollectionsHandler) bulkDelete(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	_ = r.ParseForm()
+	logging.Check(r.ParseForm())
 	failed := 0
 	for _, raw := range r.Form["id"] {
 		id, err := strconv.ParseInt(raw, 10, 64)
@@ -1272,6 +1283,7 @@ func (h *CollectionsHandler) bulkDelete(w http.ResponseWriter, r *http.Request) 
 		}
 		coll, err := h.ownedCollection(r, id)
 		if err != nil || coll == nil {
+			logging.Check(err)
 			continue
 		}
 		if err := db.DeleteCollection(h.DB, id); err != nil {
@@ -1326,7 +1338,7 @@ func (h *CollectionsHandler) bulkDelete(w http.ResponseWriter, r *http.Request) 
 // collection, tolerating individual failures the same way.
 func (h *CollectionsHandler) bulkRun(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	_ = r.ParseForm()
+	logging.Check(r.ParseForm())
 	// Cached per server, same reasoning as bulkDelete above: a bulk refresh
 	// can easily select dozens/hundreds of collections on the same server,
 	// which used to mean one GetUserServerByID round trip per collection
@@ -1339,11 +1351,12 @@ func (h *CollectionsHandler) bulkRun(w http.ResponseWriter, r *http.Request) {
 		}
 		coll, err := h.ownedCollection(r, id)
 		if err != nil || coll == nil {
+			logging.Check(err)
 			continue
 		}
 		server, ok := servers[coll.ServerID]
 		if !ok {
-			server, _ = db.GetUserServerByID(h.DB, coll.ServerID)
+			server = logging.Value(db.GetUserServerByID(h.DB, coll.ServerID))
 			servers[coll.ServerID] = server
 		}
 		if server == nil {
@@ -1376,7 +1389,7 @@ func (h *CollectionsHandler) setPoster(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	coll, err := h.ownedCollection(r, id)
 	if err != nil || coll == nil {
-		http.Error(w, "Collection not found", http.StatusNotFound)
+		httpError(w, r, err, "Collection not found", http.StatusNotFound)
 		return
 	}
 	if !coll.PlexCollectionID.Valid || coll.PlexCollectionID.String == "" {
@@ -1390,7 +1403,7 @@ func (h *CollectionsHandler) setPoster(w http.ResponseWriter, r *http.Request) {
 	}
 	server, err := db.GetUserServerByID(h.DB, coll.ServerID)
 	if err != nil || server == nil {
-		http.Error(w, "no Plex server configured", http.StatusInternalServerError)
+		httpError(w, r, err, "no Plex server configured", http.StatusInternalServerError)
 		return
 	}
 	errMsg := ""
@@ -1412,7 +1425,7 @@ func (h *CollectionsHandler) searchItems(w http.ResponseWriter, r *http.Request)
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	coll, err := h.ownedCollection(r, id)
 	if err != nil || coll == nil {
-		http.Error(w, "Collection not found", http.StatusNotFound)
+		httpError(w, r, err, "Collection not found", http.StatusNotFound)
 		return
 	}
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
@@ -1460,7 +1473,7 @@ func (h *CollectionsHandler) addManualItem(w http.ResponseWriter, r *http.Reques
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	coll, err := h.ownedCollection(r, id)
 	if err != nil || coll == nil {
-		http.Error(w, "Collection not found", http.StatusNotFound)
+		httpError(w, r, err, "Collection not found", http.StatusNotFound)
 		return
 	}
 	ratingKey := r.FormValue("ratingKey")
@@ -1493,7 +1506,7 @@ func (h *CollectionsHandler) removeManualItem(w http.ResponseWriter, r *http.Req
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	coll, err := h.ownedCollection(r, id)
 	if err != nil || coll == nil {
-		http.Error(w, "Collection not found", http.StatusNotFound)
+		httpError(w, r, err, "Collection not found", http.StatusNotFound)
 		return
 	}
 	ratingKey := chi.URLParam(r, "ratingKey")
@@ -1526,6 +1539,7 @@ func (h *CollectionsHandler) renderManualItems(w http.ResponseWriter, user *db.U
 		for _, key := range coll.ParsedManualItems() {
 			t, err := client.GetTrackDetails(key)
 			if err != nil || t == nil {
+				logging.Check(err)
 				continue
 			}
 			rows = append(rows, toTrackRow(*t))
@@ -1608,6 +1622,7 @@ func (h *CollectionsHandler) itemsPreview(w http.ResponseWriter, r *http.Request
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	coll, err := h.ownedCollection(r, id)
 	if err != nil || coll == nil {
+		logging.Check(err)
 		h.Tmpl.RenderPartial(w, "partials/collection_items_preview.html", map[string]any{"Error": true})
 		return
 	}
@@ -1617,6 +1632,7 @@ func (h *CollectionsHandler) itemsPreview(w http.ResponseWriter, r *http.Request
 	}
 	server, err := db.GetUserServerByID(h.DB, coll.ServerID)
 	if err != nil || server == nil {
+		logging.Check(err)
 		h.Tmpl.RenderPartial(w, "partials/collection_items_preview.html", map[string]any{"Error": true})
 		return
 	}
@@ -1632,6 +1648,7 @@ func (h *CollectionsHandler) itemsPreview(w http.ResponseWriter, r *http.Request
 func (h *CollectionsHandler) renderMissingForCollection(w http.ResponseWriter, user *db.User, collectionID int64) {
 	all, err := db.GetUserMissingCollectionItems(h.DB, user.ID)
 	if err != nil {
+		logging.Check(err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -1661,7 +1678,7 @@ func (h *CollectionsHandler) removeMissingItem(w http.ResponseWriter, r *http.Re
 	}
 	items, err := db.GetUserMissingCollectionItems(h.DB, user.ID)
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		httpError(w, r, err, "internal error", http.StatusInternalServerError)
 		return
 	}
 	var collectionID int64
@@ -1696,12 +1713,12 @@ func (h *CollectionsHandler) removeMissingItem(w http.ResponseWriter, r *http.Re
 // items either way.
 func (h *CollectionsHandler) bulkRemoveMissingItems(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	_ = r.ParseForm()
+	logging.Check(r.ParseForm())
 	collectionID, _ := strconv.ParseInt(r.URL.Query().Get("collectionId"), 10, 64)
 
 	items, err := db.GetUserMissingCollectionItems(h.DB, user.ID)
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		httpError(w, r, err, "internal error", http.StatusInternalServerError)
 		return
 	}
 	owned := make(map[int64]bool, len(items))

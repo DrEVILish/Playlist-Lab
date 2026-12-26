@@ -40,7 +40,7 @@
       <p class="text-muted">Back up multiple playlists into a portable JSON file or export your missing tracks list.</p>
       <div class="stack stack-sm">
         <div class="cluster cluster-sm">
-          <a class="btn btn-secondary btn-sm" href="/backup" hx-get="/backup" hx-target="#modal-root" hx-swap="innerHTML">Backup playlists (JSON)&hellip;</a>
+          <a class="btn btn-secondary btn-sm" href="/backup" hx-get="/backup" hx-preload="mouseenter, touchstart" hx-target="#modal-root" hx-swap="innerHTML">Backup playlists (JSON)&hellip;</a>
           <a class="btn btn-secondary btn-sm" href="/playlists/export">All playlists (CSV)</a>
           <a class="btn btn-secondary btn-sm" href="/missing/export">Missing tracks (CSV)</a>
         </div>

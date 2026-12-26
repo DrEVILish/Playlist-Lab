@@ -22,6 +22,7 @@ import (
 
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/actionqueue"
 	"github.com/drevilish/playlist-lab/internal/services/mixes"
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
@@ -51,7 +52,7 @@ func RegisterMixes(r chi.Router, mw *auth.Middleware, h *MixesHandler) {
 
 func (h *MixesHandler) page(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	userServer, _ := db.GetUserMusicServer(h.DB, user.ID)
+	userServer := logging.Value(db.GetUserMusicServer(h.DB, user.ID))
 
 	// templates/mixes.html (this handler's own template) never reads
 	// Genres/Moods - only mix_advanced_form.html does, fetched by
@@ -107,8 +108,8 @@ func fetchGenresAndMoods(client *plex.Client, libraryID string) ([]string, []str
 		var res result
 		var wg sync.WaitGroup
 		wg.Add(2)
-		go func() { defer wg.Done(); res.genres, _ = client.GetLibraryFacet(libraryID, "genre") }()
-		go func() { defer wg.Done(); res.moods, _ = client.GetLibraryFacet(libraryID, "mood") }()
+		go func() { defer wg.Done(); res.genres = logging.Value(client.GetLibraryFacet(libraryID, "genre")) }()
+		go func() { defer wg.Done(); res.moods = logging.Value(client.GetLibraryFacet(libraryID, "mood")) }()
 		wg.Wait()
 		ch <- res
 	}()
@@ -148,7 +149,7 @@ func (h *MixesHandler) quickSettingsForm(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	user := auth.CurrentUser(r)
-	mixJSON, _ := db.GetMixSettingsJSON(h.DB, user.ID)
+	mixJSON := logging.Value(db.GetMixSettingsJSON(h.DB, user.ID))
 	h.Tmpl.RenderPartial(w, "partials/mix_quick_settings_form.html", map[string]any{
 		"MixType": mixType, "Title": meta[0], "Description": meta[1], "DefaultName": meta[2],
 		"Mix": mixes.DefaultsFromJSON(mixJSON),
@@ -184,7 +185,7 @@ func (h *MixesHandler) advancedForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user := auth.CurrentUser(r)
-	userServer, _ := db.GetUserMusicServer(h.DB, user.ID)
+	userServer := logging.Value(db.GetUserMusicServer(h.DB, user.ID))
 	data := map[string]any{"MixType": mixType, "Title": title, "DefaultName": advancedMixDefaultNames[mixType]}
 	if userServer != nil && userServer.LibraryID.Valid {
 		client := plexClient(h.PlexAuth.ClientID, user, userServer)
@@ -215,7 +216,7 @@ func (h *MixesHandler) aiForm(w http.ResponseWriter, r *http.Request) {
 func (h *MixesHandler) generate(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
+		httpError(w, r, err, "invalid form", http.StatusBadRequest)
 		return
 	}
 	mixType := r.FormValue("mixType")
@@ -226,7 +227,7 @@ func (h *MixesHandler) generate(w http.ResponseWriter, r *http.Request) {
 
 	userServer, err := db.GetUserMusicServer(h.DB, user.ID)
 	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
-		http.Error(w, "No music library selected. Please select a library first.", http.StatusBadRequest)
+		httpError(w, r, err, "No music library selected. Please select a library first.", http.StatusBadRequest)
 		return
 	}
 
@@ -321,7 +322,7 @@ func (h *MixesHandler) run(userID int64, userServer *db.UserServer, mixType stri
 		h.Notifications.Update(userID, notificationID, notifications.Patch{Detail: &detail, Progress: &p})
 	}
 
-	mixJSON, _ := db.GetMixSettingsJSON(h.DB, userID)
+	mixJSON := logging.Value(db.GetMixSettingsJSON(h.DB, userID))
 	defaults := mixes.DefaultsFromJSON(mixJSON)
 
 	var (
@@ -506,7 +507,7 @@ func (h *MixesHandler) runAll(userID int64, userServer *db.UserServer, notificat
 	token := plex.ResolveToken(user.PlexToken, userServer.AccessToken.String)
 	libraryID := userServer.LibraryID.String
 
-	mixJSON, _ := db.GetMixSettingsJSON(h.DB, userID)
+	mixJSON := logging.Value(db.GetMixSettingsJSON(h.DB, userID))
 	results, err := h.Mixes.GenerateAllMixes(serverURL, token, libraryID, mixes.DefaultsFromJSON(mixJSON).Settings())
 	if err != nil {
 		return err

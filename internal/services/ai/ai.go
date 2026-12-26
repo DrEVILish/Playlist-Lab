@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/drevilish/playlist-lab/internal/logging"
 )
 
 const (
@@ -109,7 +111,7 @@ func geminiGenerate(ctx context.Context, apiKey, prompt string, temperature floa
 	}
 	defer resp.Body.Close()
 	const maxAIResponseBytes = 2 << 20
-	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxAIResponseBytes))
+	respBody := logging.Value(io.ReadAll(io.LimitReader(resp.Body, maxAIResponseBytes)))
 
 	if resp.StatusCode == 401 || resp.StatusCode == 403 ||
 		(resp.StatusCode == 400 && strings.Contains(string(respBody), "API_KEY_INVALID")) {
@@ -169,7 +171,7 @@ func grokChat(ctx context.Context, apiKey, content string, temperature float64, 
 	}
 	defer resp.Body.Close()
 	const maxAIResponseBytes = 2 << 20
-	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxAIResponseBytes))
+	respBody := logging.Value(io.ReadAll(io.LimitReader(resp.Body, maxAIResponseBytes)))
 
 	if resp.StatusCode == 401 || resp.StatusCode == 403 ||
 		(resp.StatusCode == 400 && strings.Contains(string(respBody), "API_KEY_INVALID")) {
@@ -223,6 +225,7 @@ func GeneratePlaylistName(ctx context.Context, providerName, prompt, apiKey stri
 	generate, _ := provider(providerName)
 	text, err := generate(ctx, apiKey, namePrompt(prompt), 0.8, 50)
 	if err != nil {
+		logging.Check(err)
 		// Falls back, never propagates.
 		return generatePlaylistName(prompt), nil
 	}
@@ -270,6 +273,7 @@ func parseStringArray(text string) []string {
 	}
 	var raw []interface{}
 	if err := json.Unmarshal([]byte(cleaned), &raw); err != nil {
+		logging.Check(err)
 		return nil
 	}
 	out := make([]string, 0, len(raw))

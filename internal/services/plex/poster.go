@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"regexp"
 	"time"
+
+	"github.com/drevilish/playlist-lab/internal/logging"
 )
 
 const maxPosterBytes = 10 << 20
@@ -43,12 +45,12 @@ var (
 	}
 	posterHTTPClient = &http.Client{
 		Timeout: 15 * time.Second,
-		Transport: &http.Transport{
+		Transport: logging.Transport(&http.Transport{
 			DialContext:         dialPublicPoster,
 			IdleConnTimeout:     30 * time.Second,
 			MaxIdleConns:        16,
 			TLSHandshakeTimeout: 5 * time.Second,
-		},
+		}),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
 				return fmt.Errorf("too many poster redirects")
@@ -133,6 +135,7 @@ func (c *Client) UploadPlaylistPoster(playlistID, imageURL string) error {
 	req.Header.Set("User-Agent", "Playlist Lab/1.0")
 	resp, err := posterHTTPClient.Do(req)
 	if err != nil {
+		logging.Check(err)
 		return fmt.Errorf("failed to download poster from a public address")
 	}
 	defer resp.Body.Close()

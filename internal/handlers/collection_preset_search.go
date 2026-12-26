@@ -26,6 +26,7 @@ import (
 	"strings"
 
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/tmdb"
 	"github.com/drevilish/playlist-lab/internal/services/trakt"
 )
@@ -58,7 +59,7 @@ func (h *CollectionsHandler) searchPresets(w http.ResponseWriter, r *http.Reques
 	var errMsg string
 	switch source {
 	case "tmdb-collection":
-		apiKey, _, _ := db.GetAdminConfig(h.DB, configKeyTMDbAPIKey)
+		apiKey, _ := logging.Value2(db.GetAdminConfig(h.DB, configKeyTMDbAPIKey))
 		if apiKey == "" {
 			errMsg = "No TMDb API key configured (Settings > Administration > TMDb)."
 			break
@@ -78,7 +79,7 @@ func (h *CollectionsHandler) searchPresets(w http.ResponseWriter, r *http.Reques
 			})
 		}
 	default: // "trakt-list"
-		apiKey, _, _ := db.GetAdminConfig(h.DB, configKeyTraktAPIKey)
+		apiKey, _ := logging.Value2(db.GetAdminConfig(h.DB, configKeyTraktAPIKey))
 		if apiKey == "" {
 			errMsg = "No Trakt Client ID configured (Settings > Administration > Trakt)."
 			break

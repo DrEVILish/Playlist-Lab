@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/drevilish/playlist-lab/internal/logging"
 )
 
 // dzUserAgent matches deezer-js's own default - Deezer's gateway is known to
@@ -522,6 +524,7 @@ func fetchPublicAlbumInfo(albID string) publicAlbumInfo {
 		Genres flexObject[gwPublicGenres] `json:"genres"`
 	}
 	if err := publicAPIGet("https://api.deezer.com/album/"+albID, &data); err != nil {
+		logging.Check(err)
 		return info
 	}
 	info.Barcode = data.UPC
@@ -557,6 +560,7 @@ func fetchBPM(sngID string) int {
 		BPM float64 `json:"bpm"`
 	}
 	if err := publicAPIGet("https://api.deezer.com/track/"+sngID, &data); err != nil {
+		logging.Check(err)
 		return 0
 	}
 	return int(data.BPM)

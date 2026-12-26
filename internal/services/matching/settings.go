@@ -7,7 +7,11 @@
 // matching-settings fields are left out until something reads them.
 package matching
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/drevilish/playlist-lab/internal/logging"
+)
 
 // Settings is the scoring engine's view of a user's matching settings.
 // JSON tags match the field names stored in
@@ -34,6 +38,7 @@ func SettingsFromJSON(raw string) Settings {
 		return settings
 	}
 	if err := json.Unmarshal([]byte(raw), &settings); err != nil {
+		logging.Check(err)
 		return DefaultSettings()
 	}
 	return settings

@@ -19,6 +19,7 @@ import (
 
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/actionqueue"
 	"github.com/drevilish/playlist-lab/internal/services/mixes"
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
@@ -84,7 +85,7 @@ type TemplateView struct {
 
 func buildTemplateView(t db.MixTemplate) TemplateView {
 	var cfg map[string]any
-	_ = json.Unmarshal([]byte(t.Configuration), &cfg)
+	logging.Check(json.Unmarshal([]byte(t.Configuration), &cfg))
 
 	parts := []string{fmt.Sprintf("%d tracks", int(cfgFloat(cfg, "trackCount", 0)))}
 	if n := len(cfgStrings(cfg, "artistIds")); n > 0 {
@@ -164,6 +165,7 @@ func buildTemplateViews(templates []db.MixTemplate) []TemplateView {
 func (h *MixTemplatesHandler) renderList(w http.ResponseWriter, userID int64) {
 	templates, err := db.GetMixTemplates(h.DB, userID)
 	if err != nil {
+		logging.Check(err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -193,6 +195,7 @@ func (h *MixTemplatesHandler) listFragment(w http.ResponseWriter, r *http.Reques
 func parseConfiguration(raw string) (map[string]any, error) {
 	var cfg map[string]any
 	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		logging.Check(err)
 		return nil, errBadConfig
 	}
 	tc, ok := cfg["trackCount"].(float64)
@@ -259,7 +262,7 @@ func (h *MixTemplatesHandler) edit(w http.ResponseWriter, r *http.Request) {
 	id := mustAtoi(chi.URLParam(r, "id"))
 	tpl, err := db.GetMixTemplateByID(h.DB, id)
 	if err != nil || tpl == nil || tpl.UserID != user.ID {
-		http.Error(w, "Template not found", http.StatusNotFound)
+		httpError(w, r, err, "Template not found", http.StatusNotFound)
 		return
 	}
 	h.Tmpl.RenderPartial(w, "partials/mix_template_form.html", map[string]any{"Template": buildTemplateView(*tpl)})
@@ -270,7 +273,7 @@ func (h *MixTemplatesHandler) update(w http.ResponseWriter, r *http.Request) {
 	id := mustAtoi(chi.URLParam(r, "id"))
 	tpl, err := db.GetMixTemplateByID(h.DB, id)
 	if err != nil || tpl == nil {
-		http.Error(w, "Template not found", http.StatusNotFound)
+		httpError(w, r, err, "Template not found", http.StatusNotFound)
 		return
 	}
 	if tpl.UserID != user.ID {
@@ -279,7 +282,7 @@ func (h *MixTemplatesHandler) update(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
+		httpError(w, r, err, "invalid form", http.StatusBadRequest)
 		return
 	}
 	update := db.MixTemplateUpdate{}
@@ -309,7 +312,7 @@ func (h *MixTemplatesHandler) update(w http.ResponseWriter, r *http.Request) {
 		// configuration so fields the form doesn't expose (e.g. artistIds/
 		// albumIds) survive the edit.
 		var cfg map[string]any
-		_ = json.Unmarshal([]byte(tpl.Configuration), &cfg)
+		logging.Check(json.Unmarshal([]byte(tpl.Configuration), &cfg))
 		if cfg == nil {
 			cfg = map[string]any{}
 		}
@@ -384,7 +387,7 @@ func (h *MixTemplatesHandler) delete(w http.ResponseWriter, r *http.Request) {
 	id := mustAtoi(chi.URLParam(r, "id"))
 	tpl, err := db.GetMixTemplateByID(h.DB, id)
 	if err != nil || tpl == nil || tpl.UserID != user.ID {
-		http.Error(w, "Template not found", http.StatusNotFound)
+		httpError(w, r, err, "Template not found", http.StatusNotFound)
 		return
 	}
 	if err := db.DeleteMixTemplate(h.DB, id); err != nil {
@@ -408,19 +411,19 @@ func (h *MixTemplatesHandler) generate(w http.ResponseWriter, r *http.Request) {
 	id := mustAtoi(chi.URLParam(r, "id"))
 	tpl, err := db.GetMixTemplateByID(h.DB, id)
 	if err != nil || tpl == nil || tpl.UserID != user.ID {
-		http.Error(w, "Template not found", http.StatusNotFound)
+		httpError(w, r, err, "Template not found", http.StatusNotFound)
 		return
 	}
 
 	userServer, err := db.GetUserMusicServer(h.DB, user.ID)
 	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
-		http.Error(w, "No music library selected. Please select a library first.", http.StatusBadRequest)
+		httpError(w, r, err, "No music library selected. Please select a library first.", http.StatusBadRequest)
 		return
 	}
 
 	var cfg map[string]any
 	if err := json.Unmarshal([]byte(tpl.Configuration), &cfg); err != nil {
-		http.Error(w, "Template configuration is invalid", http.StatusBadRequest)
+		httpError(w, r, err, "Template configuration is invalid", http.StatusBadRequest)
 		return
 	}
 
@@ -444,6 +447,7 @@ func collectTrackKeys(ids []string, limit int, fetch func(id string) ([]plex.Tra
 	for _, id := range ids {
 		tracks, err := fetch(id)
 		if err != nil {
+			logging.Check(err)
 			continue
 		}
 		for _, t := range tracks {
@@ -551,7 +555,7 @@ func (h *MixTemplatesHandler) runTemplate(userID int64, userServer *db.UserServe
 	if _, err := db.CreatePlaylistRowForServer(h.DB, userID, userServer.ServerClientID, playlist.RatingKey, playlistName, "template", ""); err != nil {
 		return err
 	}
-	_ = db.UpdateMixTemplateUsage(h.DB, tpl.ID)
+	logging.Check(db.UpdateMixTemplateUsage(h.DB, tpl.ID))
 
 	status := notifications.StatusSuccess
 	detail := "Created \"" + playlistName + "\""

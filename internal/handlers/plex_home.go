@@ -14,6 +14,7 @@ import (
 
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
 	"github.com/drevilish/playlist-lab/internal/services/plex"
 )
@@ -42,6 +43,7 @@ func (h *ImportHandler) plexHomeUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	users, err := h.PlexAuth.GetHomeUsersDetailed(user.PlexToken)
 	if err != nil {
+		logging.Check(err)
 		h.Tmpl.RenderPartial(w, "partials/plex_home_users.html", map[string]any{"Error": "Couldn't list Plex Home users. This needs a Plex Home on plex.tv; try again later if you have one."})
 		return
 	}
@@ -58,7 +60,7 @@ func (h *ImportHandler) plexHomeUserPlaylists(w http.ResponseWriter, r *http.Req
 	}
 	userServer, err := db.GetUserMusicServer(h.DB, user.ID)
 	if err != nil || userServer == nil {
-		http.Error(w, "No Plex server configured", http.StatusBadRequest)
+		httpError(w, r, err, "No Plex server configured", http.StatusBadRequest)
 		return
 	}
 
@@ -69,6 +71,7 @@ func (h *ImportHandler) plexHomeUserPlaylists(w http.ResponseWriter, r *http.Req
 	token, err := h.PlexAuth.SwitchToManagedUser(user.PlexToken, homeUserID)
 	usedAdminToken := false
 	if err != nil {
+		logging.Check(err)
 		token = plex.ResolveToken(user.PlexToken, userServer.AccessToken.String)
 		usedAdminToken = true
 	}
@@ -76,7 +79,7 @@ func (h *ImportHandler) plexHomeUserPlaylists(w http.ResponseWriter, r *http.Req
 	client := plex.NewClient(userServer.ServerURL, token, h.PlexAuth.ClientID, "Playlist Lab")
 	playlists, err := client.GetPlaylists()
 	if err != nil {
-		http.Error(w, "Failed to fetch home user playlists", http.StatusBadGateway)
+		httpError(w, r, err, "Failed to fetch home user playlists", http.StatusBadGateway)
 		return
 	}
 
@@ -103,7 +106,7 @@ func (h *ImportHandler) plexHomeUserPlaylists(w http.ResponseWriter, r *http.Req
 func (h *ImportHandler) plexHomeCopyPlaylist(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	playlistID := chi.URLParam(r, "playlistId")
-	_ = r.ParseForm()
+	logging.Check(r.ParseForm())
 	sourceHomeUserID := r.FormValue("sourceHomeUserId")
 	newName := r.FormValue("newName")
 	if sourceHomeUserID == "" {
@@ -117,25 +120,25 @@ func (h *ImportHandler) plexHomeCopyPlaylist(w http.ResponseWriter, r *http.Requ
 	}
 	userServer, err := db.GetUserMusicServer(h.DB, user.ID)
 	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
-		http.Error(w, "No Plex server/library configured", http.StatusBadRequest)
+		httpError(w, r, err, "No Plex server/library configured", http.StatusBadRequest)
 		return
 	}
 
 	sourceToken, err := h.PlexAuth.SwitchToManagedUser(user.PlexToken, sourceHomeUserID)
 	if err != nil {
-		http.Error(w, "Failed to access source user", http.StatusBadGateway)
+		httpError(w, r, err, "Failed to access source user", http.StatusBadGateway)
 		return
 	}
 	sourceClient := plex.NewClient(userServer.ServerURL, sourceToken, h.PlexAuth.ClientID, "Playlist Lab")
 
 	tracks, err := sourceClient.GetPlaylistTracks(playlistID)
 	if err != nil {
-		http.Error(w, "Failed to load source playlist", http.StatusBadGateway)
+		httpError(w, r, err, "Failed to load source playlist", http.StatusBadGateway)
 		return
 	}
 	playlists, err := sourceClient.GetPlaylists()
 	if err != nil {
-		http.Error(w, "Failed to load source playlist", http.StatusBadGateway)
+		httpError(w, r, err, "Failed to load source playlist", http.StatusBadGateway)
 		return
 	}
 	var sourceTitle, sourceComposite string
@@ -151,7 +154,7 @@ func (h *ImportHandler) plexHomeCopyPlaylist(w http.ResponseWriter, r *http.Requ
 
 	machineID, err := sourceClient.GetMachineIdentifier()
 	if err != nil {
-		http.Error(w, "Failed to reach Plex server", http.StatusBadGateway)
+		httpError(w, r, err, "Failed to reach Plex server", http.StatusBadGateway)
 		return
 	}
 	trackURIs := make([]string, 0, len(tracks))
@@ -166,7 +169,7 @@ func (h *ImportHandler) plexHomeCopyPlaylist(w http.ResponseWriter, r *http.Requ
 	libraryURI := targetClient.BuildLibraryURI(userServer.LibraryID.String, machineID)
 	newPlaylist, err := targetClient.CreatePlaylist(newName, libraryURI, trackURIs)
 	if err != nil {
-		http.Error(w, "Failed to create playlist", http.StatusBadGateway)
+		httpError(w, r, err, "Failed to create playlist", http.StatusBadGateway)
 		return
 	}
 

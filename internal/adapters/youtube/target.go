@@ -21,6 +21,7 @@ import (
 	"github.com/drevilish/playlist-lab/internal/adapters"
 	"github.com/drevilish/playlist-lab/internal/crypto"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 )
 
 const ServiceName = "youtube"
@@ -124,7 +125,7 @@ func GetValidAccessToken(sqlDB *sql.DB, secret string, oauth OAuthConfig, userID
 
 	refreshTok, err := crypto.Decrypt(conn.RefreshToken.String, secret)
 	if err != nil {
-		_ = db.DeleteOAuthConnection(sqlDB, userID, ServiceName)
+		logging.Check(db.DeleteOAuthConnection(sqlDB, userID, ServiceName))
 		return "", fmt.Errorf("YouTube session expired. Please reconnect your YouTube account")
 	}
 	tokens, err := oauth.RefreshToken(refreshTok)
@@ -134,7 +135,7 @@ func GetValidAccessToken(sqlDB *sql.DB, secret string, oauth OAuthConfig, userID
 			// Google rejected the refresh token itself (e.g. invalid_grant)
 			// - it can never succeed again as-is, so clear it now rather
 			// than fail the same way on every future call.
-			_ = db.DeleteOAuthConnection(sqlDB, userID, ServiceName)
+			logging.Check(db.DeleteOAuthConnection(sqlDB, userID, ServiceName))
 			return "", fmt.Errorf("YouTube session expired. Please reconnect your YouTube account")
 		}
 		// A network error or a 5xx from Google's own token endpoint is
@@ -423,6 +424,7 @@ func (t *Target) fetchResolutions(ctx context.Context, accessToken string, video
 		req.Header.Set("Authorization", "Bearer "+accessToken)
 		resp, err := t.httpClient.Do(req)
 		if err != nil {
+			logging.Check(err)
 			continue
 		}
 		var data struct {
@@ -577,6 +579,7 @@ func (t *Target) HasValidConnection(ctx context.Context, userID int64) (bool, er
 		return false, err
 	}
 	if _, decErr := crypto.Decrypt(conn.AccessToken, t.Secret); decErr != nil {
+		logging.Check(fmt.Errorf("youtube access token: %w", decErr))
 		return false, nil
 	}
 	if conn.TokenExpiresAt.Valid && time.UnixMilli(conn.TokenExpiresAt.Int64).After(time.Now().Add(5*time.Minute)) {
@@ -585,6 +588,8 @@ func (t *Target) HasValidConnection(ctx context.Context, userID int64) (bool, er
 	if conn.RefreshToken.Valid && conn.RefreshToken.String != "" {
 		if _, decErr := crypto.Decrypt(conn.RefreshToken.String, t.Secret); decErr == nil {
 			return true, nil
+		} else {
+			logging.Check(fmt.Errorf("youtube refresh token: %w", decErr))
 		}
 	}
 	return false, nil

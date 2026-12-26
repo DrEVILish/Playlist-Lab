@@ -4,6 +4,7 @@
 package config
 
 import (
+	"log/slog"
 	"os"
 	"strconv"
 	"strings"
@@ -142,6 +143,7 @@ func getBool(key string, fallback bool) bool {
 	}
 	b, err := strconv.ParseBool(v)
 	if err != nil {
+		slog.Warn("ignoring a setting that is not true or false", "key", key, "using", fallback)
 		return fallback
 	}
 	return b

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
 	"github.com/drevilish/playlist-lab/internal/services/plex"
 )
@@ -65,6 +66,7 @@ func ReconcileMissingTrack(sqlDB *sql.DB, notif *notifications.Store, opts Recon
 		client := plex.NewClient(opts.ServerURL, opts.PlexToken, "", "Playlist Lab")
 		tracks, err := db.GetUserMissingTracks(sqlDB, opts.UserID)
 		if err != nil {
+			logging.Check(err)
 			time.Sleep(opts.PollInterval)
 			continue
 		}
@@ -86,7 +88,7 @@ func ReconcileMissingTrack(sqlDB *sql.DB, notif *notifications.Store, opts Recon
 
 		time.Sleep(opts.PollInterval)
 
-		settingsJSON, _ := db.GetMatchingSettingsJSON(sqlDB, opts.UserID)
+		settingsJSON := logging.Value(db.GetMatchingSettingsJSON(sqlDB, opts.UserID))
 		settings := SettingsFromJSON(settingsJSON)
 		matched, err := MatchPlaylist(
 			[]Track{{Title: track.Title, Artist: track.Artist, Album: track.Album.String}},

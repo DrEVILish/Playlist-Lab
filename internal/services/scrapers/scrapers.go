@@ -14,6 +14,8 @@ import (
 	"net/url"
 	"sync"
 	"time"
+
+	"github.com/drevilish/playlist-lab/internal/logging"
 )
 
 var httpClient = &http.Client{Timeout: 15 * time.Second}
@@ -166,6 +168,7 @@ func SpotifyPopularPlaylists(country, token string) []PopularPlaylist {
 		req.Header.Set("Authorization", "Bearer "+token)
 		resp, err := httpClient.Do(req)
 		if err != nil {
+			logging.Check(err)
 			return nil
 		}
 		defer resp.Body.Close()
@@ -178,6 +181,7 @@ func SpotifyPopularPlaylists(country, token string) []PopularPlaylist {
 			} `json:"playlists"`
 		}
 		if err := json.NewDecoder(io.LimitReader(resp.Body, 10<<20)).Decode(&out); err != nil {
+			logging.Check(err)
 			return nil
 		}
 		return out.Playlists.Items

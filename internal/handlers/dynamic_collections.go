@@ -22,6 +22,7 @@ import (
 
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/actionqueue"
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
 	"github.com/drevilish/playlist-lab/internal/services/scheduler"
@@ -91,7 +92,7 @@ func (h *DynamicCollectionsHandler) listFragment(w http.ResponseWriter, r *http.
 	user := auth.CurrentUser(r)
 	rows, err := db.GetUserDynamicCollections(h.DB, user.ID)
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		httpError(w, r, err, "internal error", http.StatusInternalServerError)
 		return
 	}
 
@@ -108,12 +109,13 @@ func (h *DynamicCollectionsHandler) listFragment(w http.ResponseWriter, r *http.
 		multiServer = owned > 1
 	}
 
-	generatedCounts, _ := db.GetGeneratedCollectionCounts(h.DB, user.ID)
+	generatedCounts := logging.Value(db.GetGeneratedCollectionCounts(h.DB, user.ID))
 	views := make([]DynamicCollectionView, 0, len(rows))
 	for _, d := range rows {
 		if _, ok := namesByServer[d.ServerID]; !ok {
 			server, err := db.GetUserServerByID(h.DB, d.ServerID)
 			if err != nil || server == nil {
+				logging.Check(err)
 				namesByServer[d.ServerID] = map[string]string{}
 			} else {
 				serverNames[d.ServerID] = server.ServerName
@@ -139,6 +141,7 @@ func (h *DynamicCollectionsHandler) libraryNamesForUser(user *db.User, server *d
 	names := map[string]string{}
 	libs, err := plexClient(h.PlexAuth.ClientID, user, server).GetLibraries()
 	if err != nil {
+		logging.Check(err)
 		return names
 	}
 	for _, l := range libs {
@@ -151,7 +154,7 @@ func (h *DynamicCollectionsHandler) newForm(w http.ResponseWriter, r *http.Reque
 	user := auth.CurrentUser(r)
 	servers, err := db.GetUserServers(h.DB, user.ID)
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		httpError(w, r, err, "internal error", http.StatusInternalServerError)
 		return
 	}
 	var groups []serverLibraryGroup
@@ -161,6 +164,7 @@ func (h *DynamicCollectionsHandler) newForm(w http.ResponseWriter, r *http.Reque
 		}
 		libs, err := plexClient(h.PlexAuth.ClientID, user, &server).GetLibraries()
 		if err != nil {
+			logging.Check(err)
 			continue
 		}
 		options := make([]libraryPickerOption, len(libs))
@@ -226,7 +230,7 @@ func parseIncludeExclude(r *http.Request) (string, string) {
 func (h *DynamicCollectionsHandler) create(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
+		httpError(w, r, err, "invalid form", http.StatusBadRequest)
 		return
 	}
 	name := strings.TrimSpace(r.FormValue("name"))
@@ -291,16 +295,16 @@ func (h *DynamicCollectionsHandler) edit(w http.ResponseWriter, r *http.Request)
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	dyn, err := h.ownedDynamicCollection(r, id)
 	if err != nil || dyn == nil {
-		http.Error(w, "Set not found", http.StatusNotFound)
+		httpError(w, r, err, "Set not found", http.StatusNotFound)
 		return
 	}
 	server, err := db.GetUserServerByID(h.DB, dyn.ServerID)
 	if err != nil || server == nil {
-		http.Error(w, "no Plex server configured", http.StatusInternalServerError)
+		httpError(w, r, err, "no Plex server configured", http.StatusInternalServerError)
 		return
 	}
 	names := h.libraryNamesForUser(auth.CurrentUser(r), server)
-	generated, _ := db.GetGeneratedCollections(h.DB, dyn.ID)
+	generated := logging.Value(db.GetGeneratedCollections(h.DB, dyn.ID))
 	h.Tmpl.RenderPartial(w, "partials/dynamic_collection_form.html", map[string]any{
 		"Set": h.buildView(*dyn, server.ServerName, names[dyn.LibrarySectionID], len(generated)),
 	})
@@ -311,11 +315,11 @@ func (h *DynamicCollectionsHandler) update(w http.ResponseWriter, r *http.Reques
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	dyn, err := h.ownedDynamicCollection(r, id)
 	if err != nil || dyn == nil {
-		http.Error(w, "Set not found", http.StatusNotFound)
+		httpError(w, r, err, "Set not found", http.StatusNotFound)
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
+		httpError(w, r, err, "invalid form", http.StatusBadRequest)
 		return
 	}
 
@@ -358,7 +362,7 @@ func (h *DynamicCollectionsHandler) delete(w http.ResponseWriter, r *http.Reques
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	dyn, err := h.ownedDynamicCollection(r, id)
 	if err != nil || dyn == nil {
-		http.Error(w, "Set not found", http.StatusNotFound)
+		httpError(w, r, err, "Set not found", http.StatusNotFound)
 		return
 	}
 	if r.FormValue("deleteInPlex") == "true" {
@@ -393,12 +397,12 @@ func (h *DynamicCollectionsHandler) run(w http.ResponseWriter, r *http.Request) 
 	id, _ := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	dyn, err := h.ownedDynamicCollection(r, id)
 	if err != nil || dyn == nil {
-		http.Error(w, "Set not found", http.StatusNotFound)
+		httpError(w, r, err, "Set not found", http.StatusNotFound)
 		return
 	}
 	server, err := db.GetUserServerByID(h.DB, dyn.ServerID)
 	if err != nil || server == nil {
-		http.Error(w, "no Plex server configured", http.StatusInternalServerError)
+		httpError(w, r, err, "no Plex server configured", http.StatusInternalServerError)
 		return
 	}
 	h.enqueueGenerate(user, server, dyn, false)

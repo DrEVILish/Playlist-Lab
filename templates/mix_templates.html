@@ -3,7 +3,7 @@
   {{template "mixesHeading" "saved"}}
   <div class="toolbar is-plain">
     <button type="button" class="btn btn-primary btn-sm push"
-      hx-get="/mix-templates/new" hx-target="#modal-root" hx-swap="innerHTML">New saved mix</button>
+      hx-get="/mix-templates/new" hx-preload="mouseenter, touchstart" hx-target="#modal-root" hx-swap="innerHTML">New saved mix</button>
   </div>
 
   <div id="mix-templates-list" hx-get="/mix-templates/list" hx-trigger="load" hx-swap="innerHTML">

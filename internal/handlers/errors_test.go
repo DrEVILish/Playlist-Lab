@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -91,5 +92,24 @@ func TestMiddlewareStackPreservesHTTPFlusher(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !flushed || !rec.Flushed {
 		t.Fatalf("status=%d flushed=%t rec.Flushed=%t body=%q", rec.Code, flushed, rec.Flushed, rec.Body.String())
+	}
+}
+
+func TestLogFailuresNamesTheCauseBehindTheMessage(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(prev)
+
+	rec := httptest.NewRecorder()
+	LogFailures(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		httpError(w, r, errors.New("database is locked"), "internal error", http.StatusInternalServerError)
+	})).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/x", nil))
+
+	if strings.Contains(rec.Body.String(), "locked") {
+		t.Fatalf("the cause was shown to the user: %s", rec.Body)
+	}
+	if out := buf.String(); !strings.Contains(out, "database is locked") || !strings.Contains(out, "at=errors_test.go:") {
+		t.Fatalf("cause missing from the log:\n%s", out)
 	}
 }

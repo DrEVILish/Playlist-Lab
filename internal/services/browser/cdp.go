@@ -14,6 +14,8 @@ import (
 
 	"github.com/gobwas/ws"
 	"github.com/gobwas/ws/wsutil"
+
+	"github.com/drevilish/playlist-lab/internal/logging"
 )
 
 const cdpWriteTimeout = 10 * time.Second
@@ -150,6 +152,7 @@ func (c *cdpConn) readLoop(r io.Reader) {
 func (c *cdpConn) handleText(payload []byte) {
 	var env cdpEnvelope
 	if err := json.Unmarshal(payload, &env); err != nil {
+		logging.Check(err)
 		return
 	}
 	if env.ID != 0 {
@@ -173,6 +176,7 @@ func (c *cdpConn) handleText(payload []byte) {
 	if env.Method == "Fetch.requestPaused" && c.onFetchPaused != nil {
 		var params fetchPausedParams
 		if err := json.Unmarshal(env.Params, &params); err != nil || params.RequestID == "" {
+			logging.Check(err)
 			return
 		}
 		go c.onFetchPaused(fetchPausedEvent{

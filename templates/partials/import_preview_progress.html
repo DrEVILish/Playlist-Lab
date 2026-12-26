@@ -1,5 +1,7 @@
 {{/* Live progress panel for the plain /import/preview flow, reusing this
-     app's own 1s-polling pattern (cross_import_progress.html). Shares the id
+     app's live-progress pattern (cross_import_progress.html): the stream on
+     the wrapper in import_review_modal.html redraws it, and it polls only
+     while that stream is down. Shares the id
      "import-review" with partials/import_review.html so every swap
      (progress -> progress, or progress -> the finished review list) is a
      plain outerHTML replacement of the same element, same trick
@@ -9,7 +11,7 @@
 {{$p := .Progress}}
 <div id="import-review" data-import-progress
      {{if or (eq $p.Phase "scraping") (eq $p.Phase "matching")}}
-     hx-get="/import/preview/{{.SessionID}}/status" hx-trigger="every 1s" hx-swap="outerHTML"
+     hx-get="/import/preview/{{.SessionID}}/status" hx-trigger="every[liveDown(this)] 2s" hx-swap="outerHTML"
      {{end}}>
   {{if eq $p.Phase "error"}}
   <div class="alert alert-danger">Import failed: {{$p.Message}}</div>

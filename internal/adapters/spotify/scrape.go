@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/drevilish/playlist-lab/internal/adapters"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/browser"
 )
 
@@ -241,6 +242,7 @@ func oembedTitle(ctx context.Context, pageURL string) string {
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
+		logging.Check(err)
 		return "Spotify Playlist"
 	}
 	defer resp.Body.Close()
@@ -251,6 +253,7 @@ func oembedTitle(ctx context.Context, pageURL string) string {
 		Title string `json:"title"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&data); err != nil || data.Title == "" {
+		logging.Check(err)
 		return "Spotify Playlist"
 	}
 	return data.Title

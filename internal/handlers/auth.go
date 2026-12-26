@@ -15,6 +15,7 @@ import (
 
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/session"
 )
 
@@ -82,7 +83,7 @@ func (h *AuthHandler) loginPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if sid := auth.SessionID(r); sid != "" {
-			_ = h.Store.Destroy(sid)
+			logging.Check(h.Store.Destroy(sid))
 		}
 		session.ClearCookie(w, h.Secure)
 	}
@@ -160,7 +161,7 @@ func (h *AuthHandler) poll(w http.ResponseWriter, r *http.Request) {
 
 	sid, err := session.NewSessionID()
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		httpError(w, r, err, "internal error", http.StatusInternalServerError)
 		return
 	}
 	data := &session.Data{
@@ -184,7 +185,7 @@ func (h *AuthHandler) poll(w http.ResponseWriter, r *http.Request) {
 func (h *AuthHandler) logout(w http.ResponseWriter, r *http.Request) {
 	sid := auth.SessionID(r)
 	if sid != "" {
-		_ = h.Store.Destroy(sid)
+		logging.Check(h.Store.Destroy(sid))
 	}
 	session.ClearCookie(w, h.Secure)
 	w.Header().Set("HX-Redirect", "/login")
@@ -209,13 +210,13 @@ func (h *AuthHandler) handleLogin(userInfo *auth.PlexUser, token string) (*db.Us
 	} else if err != nil {
 		return nil, false, err
 	} else {
-		_ = db.UpdateUserLogin(h.DB, user.ID)
-		_ = db.UpdateUserToken(h.DB, user.ID, token)
-		_ = db.UpdateUserProfile(h.DB, user.ID, username, userInfo.Thumb)
+		logging.Check(db.UpdateUserLogin(h.DB, user.ID))
+		logging.Check(db.UpdateUserToken(h.DB, user.ID, token))
+		logging.Check(db.UpdateUserProfile(h.DB, user.ID, username, userInfo.Thumb))
 		slog.Info("user logged in", "plexUserId", plexUserID, "username", username)
 	}
 
-	isAdmin, _ := db.IsAdmin(h.DB, user.ID)
+	isAdmin := logging.Value(db.IsAdmin(h.DB, user.ID))
 	if !isAdmin && !user.AccessManaged {
 		admin, err := db.GetFirstUser(h.DB)
 		if err != nil {
@@ -230,7 +231,7 @@ func (h *AuthHandler) handleLogin(userInfo *auth.PlexUser, token string) (*db.Us
 	if err != nil {
 		return nil, false, err
 	}
-	isAdmin, _ = db.IsAdmin(h.DB, user.ID)
+	isAdmin = logging.Value(db.IsAdmin(h.DB, user.ID))
 	return user, user.IsEnabled || isAdmin, nil
 }
 

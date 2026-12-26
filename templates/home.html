@@ -12,14 +12,14 @@
       <a class="btn btn-primary btn-sm" href="/import">Browse charts</a>
       <a class="btn btn-secondary btn-sm" href="/mixes">Generate mix</a>
       <a class="btn btn-secondary btn-sm" href="/playlists/smart">Smart playlist</a>
-      <button type="button" class="btn btn-secondary btn-sm" hx-get="/playlists/merge/form" hx-target="#modal-root" hx-swap="innerHTML">Merge</button>
+      <button type="button" class="btn btn-secondary btn-sm" hx-get="/playlists/merge/form" hx-preload="mouseenter, touchstart" hx-target="#modal-root" hx-swap="innerHTML">Merge</button>
       <button type="button" class="btn btn-ghost btn-icon btn-sm" popovertarget="playlists-page-menu" title="More" aria-label="More playlist actions">
         <svg class="icon" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>
       </button>
       <div class="context-menu" popover id="playlists-page-menu" role="menu">
         <button type="button" class="context-menu-item" role="menuitem" hx-post="/schedules/run-all" hx-swap="none" hx-confirm="Refresh every scheduled playlist from its source now?">Refresh all scheduled now</button>
         <a class="context-menu-item" role="menuitem" href="/playlists/export?{{.Query.Encode}}">Save this list as CSV</a>
-        <a class="context-menu-item" role="menuitem" href="/playlists/shared-with-me" hx-get="/playlists/shared-with-me" hx-target="#modal-root" hx-swap="innerHTML">Shared with me&hellip;</a>
+        <a class="context-menu-item" role="menuitem" href="/playlists/shared-with-me" hx-get="/playlists/shared-with-me" hx-preload="mouseenter, touchstart" hx-target="#modal-root" hx-swap="innerHTML">Shared with me&hellip;</a>
       </div>
     </div>
   </div>
@@ -169,11 +169,11 @@
             {{if not .DBID}}<span class="text-muted" title="Made outside Playlist Lab, so there's no source to refresh from">&mdash;</span>
             {{else if .ScheduleID}}
             <span class="cluster cluster-sm">
-              <button type="button" class="badge badge-button{{if .ScheduleFailed}} badge-warning{{end}}" title="Edit schedule" hx-get="/playlists/{{.PlexID}}/schedule" hx-target="#modal-root" hx-swap="innerHTML">{{.Frequency}}</button>
+              <button type="button" class="badge badge-button{{if .ScheduleFailed}} badge-warning{{end}}" title="Edit schedule" hx-get="/playlists/{{.PlexID}}/schedule" hx-preload="mouseenter, touchstart" hx-target="#modal-root" hx-swap="innerHTML">{{.Frequency}}</button>
               <span class="mono text-muted"{{if .NextRunAt}} title="Next run {{dateFromUnix .NextRunAt}}"{{end}}>{{if .NextRun}}next {{.NextRun}}{{end}}</span>
               {{if .LastRun}}<span class="mono{{if eq .LastRunStatus "failed"}} text-danger{{else}} text-muted{{end}}" title="Last run {{.LastRunStatus}}, {{dateFromUnix .LastRun}}">{{if eq .LastRunStatus "failed"}}failed {{else}}ran {{end}}{{relativeUnix .LastRun}}</span>{{end}}
             </span>
-            {{else}}<button type="button" class="badge badge-button" title="Refresh this playlist from its source on a schedule" hx-get="/playlists/{{.PlexID}}/schedule" hx-target="#modal-root" hx-swap="innerHTML">Set schedule</button>{{end}}
+            {{else}}<button type="button" class="badge badge-button" title="Refresh this playlist from its source on a schedule" hx-get="/playlists/{{.PlexID}}/schedule" hx-preload="mouseenter, touchstart" hx-target="#modal-root" hx-swap="innerHTML">Set schedule</button>{{end}}
           </td>
           <td data-label="Added" class="mono">{{if .CreatedAt}}<span title="{{dateFromUnix .CreatedAt}}">{{dateFromUnix .CreatedAt}}</span>{{else}}<span class="text-muted">&mdash;</span>{{end}}</td>
           <td class="col-actions">
@@ -399,8 +399,8 @@
 <a class="context-menu-item" role="menuitem" href="/playlists/{{.PlexID}}">Edit tracks</a>
 {{end}}
 {{if .DBID}}
-<button type="button" class="context-menu-item" role="menuitem" hx-get="/playlists/{{.PlexID}}/sources" hx-target="#modal-root" hx-swap="innerHTML">Manage sources&hellip;{{if .Sources}} ({{len .Sources}}){{end}}</button>
-<button type="button" class="context-menu-item" role="menuitem" hx-get="/playlists/{{.PlexID}}/schedule" hx-target="#modal-root" hx-swap="innerHTML">{{if .ScheduleID}}Manage schedule&hellip;{{else}}Create schedule&hellip;{{end}}</button>
+<button type="button" class="context-menu-item" role="menuitem" hx-get="/playlists/{{.PlexID}}/sources" hx-preload="mouseenter, touchstart" hx-target="#modal-root" hx-swap="innerHTML">Manage sources&hellip;{{if .Sources}} ({{len .Sources}}){{end}}</button>
+<button type="button" class="context-menu-item" role="menuitem" hx-get="/playlists/{{.PlexID}}/schedule" hx-preload="mouseenter, touchstart" hx-target="#modal-root" hx-swap="innerHTML">{{if .ScheduleID}}Manage schedule&hellip;{{else}}Create schedule&hellip;{{end}}</button>
 {{if .ScheduleID}}
 <button type="button" class="context-menu-item" role="menuitem" hx-post="/schedules/{{.ScheduleID}}/run" hx-swap="none" hx-confirm="Re-fetch &quot;{{.Name}}&quot; from its source now?">Re-import from source</button>
 {{end}}
@@ -409,7 +409,7 @@
 {{end}}
 {{end}}
 <div class="context-menu-divider"></div>
-<button type="button" class="context-menu-item" role="menuitem" hx-get="/playlists/{{.PlexID}}/share" hx-target="#modal-root" hx-swap="innerHTML">Share&hellip;</button>
+<button type="button" class="context-menu-item" role="menuitem" hx-get="/playlists/{{.PlexID}}/share" hx-preload="mouseenter, touchstart" hx-target="#modal-root" hx-swap="innerHTML">Share&hellip;</button>
 {{if .DBID}}
 <button type="button" class="context-menu-item" role="menuitem" hx-post="/playlists/{{.PlexID}}/clone" hx-target="#notifications" hx-swap="innerHTML" hx-confirm="Duplicate &quot;{{.Name}}&quot;?">Duplicate</button>
 <a class="context-menu-item" role="menuitem" href="/backup/export?id={{.PlexID}}">Download backup</a>

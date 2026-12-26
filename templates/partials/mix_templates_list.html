@@ -9,7 +9,7 @@
   <div class="empty-state" role="status">
     <span class="empty-state-title">No saved mixes yet</span>
     <span class="empty-state-hint">Save your favorite mix settings to regenerate them with one click.</span>
-    <button type="button" class="btn btn-primary btn-sm" hx-get="/mix-templates/new" hx-target="#modal-root" hx-swap="innerHTML">New saved mix</button>
+    <button type="button" class="btn btn-primary btn-sm" hx-get="/mix-templates/new" hx-preload="mouseenter, touchstart" hx-target="#modal-root" hx-swap="innerHTML">New saved mix</button>
   </div>
   {{else}}
   <div class="grid is-items-stretch" role="list">
@@ -28,7 +28,7 @@
         <input type="hidden" name="playlistName" value="{{.Name}}">
         <button type="submit" class="btn btn-primary btn-sm" aria-label="Generate mix from {{.Name}} template">Generate</button>
         <button type="button" class="btn btn-secondary btn-sm" aria-label="Edit {{.Name}} template"
-          hx-get="/mix-templates/{{.ID}}" hx-target="#modal-root" hx-swap="innerHTML">Edit</button>
+          hx-get="/mix-templates/{{.ID}}" hx-preload="mouseenter, touchstart" hx-target="#modal-root" hx-swap="innerHTML">Edit</button>
         <button type="button" class="btn btn-danger btn-sm push" aria-label="Delete {{.Name}} template"
           hx-delete="/mix-templates/{{.ID}}" hx-target="#mix-templates-list" hx-swap="innerHTML"
           hx-confirm="Delete &quot;{{.Name}}&quot;? This action cannot be undone.">Delete</button>

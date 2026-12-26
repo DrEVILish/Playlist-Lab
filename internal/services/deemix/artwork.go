@@ -12,6 +12,8 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+
+	"github.com/drevilish/playlist-lab/internal/logging"
 )
 
 // processCoverImage re-encodes raw (a JPEG straight off Deezer's CDN) as
@@ -31,18 +33,21 @@ func processCoverImage(raw []byte, asPNG bool, jpegQuality int) ([]byte, string)
 	}
 	img, err := jpeg.Decode(bytes.NewReader(raw))
 	if err != nil {
+		logging.Check(err)
 		return raw, "image/jpeg"
 	}
 
 	var buf bytes.Buffer
 	if asPNG {
 		if err := png.Encode(&buf, img); err != nil {
+			logging.Check(err)
 			return raw, "image/jpeg"
 		}
 		return buf.Bytes(), "image/png"
 	}
 
 	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: jpegQuality}); err != nil {
+		logging.Check(err)
 		return raw, "image/jpeg"
 	}
 	return buf.Bytes(), "image/jpeg"

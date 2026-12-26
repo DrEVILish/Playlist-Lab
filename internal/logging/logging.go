@@ -1,3 +1,6 @@
+// Package logging sets up slog: console output plus size-rotated
+// combined.log and error.log files under LOG_DIR, so ops tooling/log-shipping
+// can rely on those file paths.
 package logging
 
 import (
@@ -88,15 +91,15 @@ func Setup(logDir, level string) (close func() error, err error) {
 	combined := &lumberjack.Logger{Filename: filepath.Join(logDir, combinedLog), MaxSize: maxSizeMB, MaxBackups: maxBackups}
 	errFile := &lumberjack.Logger{Filename: filepath.Join(logDir, errorLog), MaxSize: maxSizeMB, MaxBackups: maxBackups}
 
-	handler := newMultiHandler(
-		slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: levelVar(), ReplaceAttr: redactAttr}),
-		slog.NewJSONHandler(combined, &slog.HandlerOptions{Level: levelVar(), ReplaceAttr: redactAttr}),
-		slog.NewJSONHandler(errFile, &slog.HandlerOptions{Level: slog.LevelError, ReplaceAttr: redactAttr}),
+	handler := slog.NewMultiHandler(
+		slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: levelVar(), AddSource: true, ReplaceAttr: redactAttr}),
+		slog.NewJSONHandler(combined, &slog.HandlerOptions{Level: levelVar(), AddSource: true, ReplaceAttr: redactAttr}),
+		slog.NewJSONHandler(errFile, &slog.HandlerOptions{Level: slog.LevelError, AddSource: true, ReplaceAttr: redactAttr}),
 		// live's JSON shape/level floor matches combined.log's handler
 		// exactly (parseEntry, admin_logs.go, parses either one the same
 		// way) - it just publishes to Subscribe()'s channels instead of a
 		// file, for the admin Logs tab's SSE live-tail.
-		slog.NewJSONHandler(live, &slog.HandlerOptions{Level: levelVar(), ReplaceAttr: redactAttr}),
+		slog.NewJSONHandler(live, &slog.HandlerOptions{Level: levelVar(), AddSource: true, ReplaceAttr: redactAttr}),
 	)
 	slog.SetDefault(slog.New(handler))
 
@@ -124,7 +127,11 @@ func isSensitiveKey(key string) bool {
 
 // redactAttr masks secret attribute values and scrubs known credential query
 // parameters from logged strings/errors/stringers before any handler writes them.
+// It also shortens slog's own source location to "caller": "handlers/auth.go:42".
 func redactAttr(_ []string, a slog.Attr) slog.Attr {
+	if src, ok := a.Value.Any().(*slog.Source); ok && a.Key == slog.SourceKey {
+		return slog.String("caller", fmt.Sprintf("%s/%s:%d", filepath.Base(filepath.Dir(src.File)), filepath.Base(src.File), src.Line))
+	}
 	if isSensitiveKey(a.Key) {
 		return slog.String(a.Key, "[REDACTED]")
 	}

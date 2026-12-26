@@ -24,6 +24,8 @@ import (
 	"time"
 
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
+	"github.com/drevilish/playlist-lab/internal/pulse"
 	"github.com/drevilish/playlist-lab/internal/services/limiter"
 	"github.com/drevilish/playlist-lab/internal/services/matching"
 	"github.com/drevilish/playlist-lab/internal/services/musicbrainz"
@@ -136,7 +138,8 @@ type DownloadRequest struct {
 }
 
 const (
-	pollInterval           = 3 * time.Second
+	pollInterval           = 3 * time.Second // safety net: QueueChanged normally wakes the tracker first
+	trackMinGap            = 500 * time.Millisecond
 	pollMax                = 30 * time.Minute
 	reconcileMaxConcurrent = 3 // ponytail: fixed global cap, make it per-server if one user's big batch starts starving another's.
 	resumeMaxAge           = 24 * time.Hour
@@ -159,6 +162,9 @@ type Service struct {
 	activeDownloads map[string]string
 	cancels         map[string]context.CancelFunc
 	downloadsIdle   chan struct{}
+
+	// QueueChanged fires on every change to queue.
+	QueueChanged pulse.Signal
 
 	reconcileSlots limiter.Semaphore
 
@@ -451,8 +457,10 @@ func (s *Service) CancelDownload(uuid string, userID int64, isAdmin bool) bool {
 		s.queueMu.Lock()
 		delete(s.queue, uuid)
 		s.queueMu.Unlock()
+		s.QueueChanged.Notify()
 	})
 	s.queueMu.Unlock()
+	s.QueueChanged.Notify()
 	if cancel != nil {
 		cancel()
 	}
@@ -473,6 +481,9 @@ func (s *Service) ClearCompletedQueue(userID int64, isAdmin bool) int {
 			delete(s.cancels, uuid)
 			cleared++
 		}
+	}
+	if cleared > 0 {
+		s.QueueChanged.Notify()
 	}
 	return cleared
 }
@@ -577,6 +588,7 @@ func (s *Service) fetchTrackISRC(trackID int) string {
 		ISRC string `json:"isrc"`
 	}
 	if err := publicAPIGet(fmt.Sprintf("https://api.deezer.com/track/%d", trackID), &data); err != nil {
+		logging.Check(err)
 		return ""
 	}
 	return strings.TrimSpace(data.ISRC)
@@ -668,9 +680,11 @@ func (s *Service) setQueueItem(uuid string, item QueueItem) {
 			s.queueMu.Lock()
 			delete(s.queue, uuid)
 			s.queueMu.Unlock()
+			s.QueueChanged.Notify()
 		})
 	}
 	s.queueMu.Unlock()
+	s.QueueChanged.Notify()
 }
 
 func (item QueueItem) active() bool {
@@ -694,6 +708,7 @@ func (s *Service) queueTrack(key string, candidate *QueueItem) QueuedTrack {
 	}
 	s.activeDownloads[key] = id
 	s.queue[id] = *candidate
+	s.QueueChanged.Notify()
 	return QueuedTrack{UUID: id, Title: candidate.Title, Artist: candidate.Artist}
 }
 
@@ -793,6 +808,7 @@ func (s *Service) setQueueOwner(uuid string, userID int64) {
 	if item, ok := s.queue[uuid]; ok && item.UserID == 0 {
 		item.UserID = userID
 		s.queue[uuid] = item
+		s.QueueChanged.Notify()
 	}
 	s.queueMu.Unlock()
 }
@@ -846,13 +862,13 @@ type trackOptions struct {
 	downloadID       int64
 }
 
-// trackDownload polls deemix-server's queue for one download's progress and
-// mirrors it into its notification until it finishes, fails, or has been
-// polling too long to be worth continuing.
+// trackDownload follows one download through the queue and mirrors it into
+// its notification until it finishes, fails, or stops making progress for
+// too long to be worth waiting for.
 func (s *Service) trackDownload(opt trackOptions) {
 	defer func() {
 		if opt.downloadID != 0 {
-			_ = db.DeleteDeemixDownload(s.db, opt.downloadID)
+			logging.Check(db.DeleteDeemixDownload(s.db, opt.downloadID))
 		}
 	}()
 
@@ -862,10 +878,16 @@ func (s *Service) trackDownload(opt trackOptions) {
 	// playlist insert) while their files were still being written.
 	start := time.Now()
 	var lastSeen QueueItem
+	changed, unsubscribe := s.QueueChanged.Subscribe()
+	defer unsubscribe()
 	first := true
 	for time.Since(start) < pollMax {
 		if !(first && opt.checkImmediately) {
-			time.Sleep(pollInterval)
+			select {
+			case <-changed:
+				time.Sleep(trackMinGap)
+			case <-time.After(pollInterval):
+			}
 		}
 		first = false
 
@@ -925,7 +947,11 @@ func (s *Service) trackDownload(opt trackOptions) {
 		if item.Status == "inQueue" || item.Status != lastSeen.Status || item.Progress != lastSeen.Progress || item.Downloaded != lastSeen.Downloaded {
 			start = time.Now()
 		}
+		unchanged := item.Status == lastSeen.Status && item.Progress == lastSeen.Progress && item.Downloaded == lastSeen.Downloaded
 		lastSeen = *item
+		if unchanged {
+			continue // some other download moved
+		}
 		statusWord := "Downloading"
 		if item.Status == "inQueue" {
 			statusWord = "Queued"
@@ -979,12 +1005,14 @@ func sweepOrphanedPartFiles(root string, minAge time.Duration) {
 	cutoff := time.Now().Add(-minAge)
 	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
+			logging.Check(err)
 			return nil
 		}
 		name := d.Name()
 		if strings.HasPrefix(name, ".playlist-lab-") {
 			if minAge > 0 {
 				if info, ierr := d.Info(); ierr != nil || info.ModTime().After(cutoff) {
+					logging.Check(ierr)
 					return nil
 				}
 			}
@@ -1023,6 +1051,7 @@ func (s *Service) downloadedFile(path, title string) *matching.DownloadedFile {
 	}
 	rel, err := filepath.Rel(s.Settings().DownloadLocation, path)
 	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		logging.Check(err)
 		return nil
 	}
 	return &matching.DownloadedFile{RelPath: filepath.ToSlash(rel), Title: title}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/version"
 )
 
@@ -386,7 +387,7 @@ func (t *Templates) RenderModal(w http.ResponseWriter, r *http.Request, name, ti
 	m := t.pageData(r, data)
 	m["InModal"] = true // the modal header carries the title; pages skip their own
 	if err := tmpl.ExecuteTemplate(&buf, "content", m); err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		httpError(w, r, err, "internal error", http.StatusInternalServerError)
 		return
 	}
 	t.RenderPartial(w, "partials/page_modal.html", map[string]any{
@@ -509,7 +510,7 @@ func (t *Templates) pageData(r *http.Request, data any) map[string]any {
 	// from every page rather than only on the Playlists stats row.
 	if _, exists := m["NavMissingCount"]; !exists && t.DB != nil {
 		if user != nil {
-			m["NavMissingCount"], _ = db.CountUserMissingTracks(t.DB, user.ID)
+			m["NavMissingCount"] = logging.Value(db.CountUserMissingTracks(t.DB, user.ID))
 		}
 	}
 	return m

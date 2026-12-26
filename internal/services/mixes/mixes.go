@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/lastfm"
 	"github.com/drevilish/playlist-lab/internal/services/plex"
 )
@@ -231,8 +232,7 @@ func (s *Service) GenerateDailyMix(serverURL, plexToken, libraryID string, setti
 		}
 		batch := seedTracks[i:end]
 		related := mapBatched(batch, plexLookupBatchSize, func(seed plex.Track) []plex.Track {
-			tracks, _ := p.GetSimilarTracks(seed.RatingKey, relatedPerSeed)
-			return tracks
+			return logging.Value(p.GetSimilarTracks(seed.RatingKey, relatedPerSeed))
 		})
 		for _, rs := range related {
 			for _, t := range rs {
@@ -350,6 +350,7 @@ func (s *Service) GenerateNewMusicMix(serverURL, plexToken, libraryID string, se
 	for _, album := range albums {
 		tracks, err := p.GetAlbumTracks(album.RatingKey)
 		if err != nil {
+			logging.Check(err)
 			continue
 		}
 		shuffled := shuffle(tracks)
@@ -471,10 +472,12 @@ func (s *Service) GenerateCustomMix(serverURL, plexToken, libraryID string, sett
 			batchTracks := mapBatched(batch, plexLookupBatchSize, func(name string) []plex.Track {
 				artist, err := p.SearchArtist(libraryID, name)
 				if err != nil || artist == nil {
+					logging.Check(err)
 					return nil
 				}
 				ts, err := p.GetArtistPopularTracks(libraryID, artist.RatingKey, perArtistLimit)
 				if err != nil {
+					logging.Check(err)
 					return nil
 				}
 				return ts
@@ -518,6 +521,7 @@ func (s *Service) GenerateCustomMix(serverURL, plexToken, libraryID string, sett
 			batchArtists := mapBatched(batch, plexLookupBatchSize, func(a lastfm.Artist) *plex.Track {
 				artist, err := p.SearchArtist(libraryID, a.Name)
 				if err != nil {
+					logging.Check(err)
 					return nil
 				}
 				return artist
@@ -550,6 +554,7 @@ func (s *Service) GenerateCustomMix(serverURL, plexToken, libraryID string, sett
 			batchTracks := mapBatched(batch, plexLookupBatchSize, func(artistKey string) []plex.Track {
 				ts, err := p.GetArtistPopularTracks(libraryID, artistKey, perArtistLimit)
 				if err != nil {
+					logging.Check(err)
 					return nil
 				}
 				return ts
@@ -597,10 +602,10 @@ func (s *Service) GenerateCustomMix(serverURL, plexToken, libraryID string, sett
 		emit(progress, "expanding_results", "Expanding results with similar artists...", 50)
 		var seedTrack *plex.Track
 		if settings.SonicSeedTrackKey != "" && (settings.SonicIncludeSameArtist || (settings.SonicIncludeSimilarArtists && settings.SonicSeedArtistKey == "")) {
-			seedTrack, _ = p.GetTrackDetails(settings.SonicSeedTrackKey)
+			seedTrack = logging.Value(p.GetTrackDetails(settings.SonicSeedTrackKey))
 		}
 		if settings.SonicIncludeSameArtist && seedTrack != nil && seedTrack.GrandparentRatingKey != "" {
-			artistTracks, _ := p.GetArtistPopularTracks(libraryID, seedTrack.GrandparentRatingKey, 20)
+			artistTracks := logging.Value(p.GetArtistPopularTracks(libraryID, seedTrack.GrandparentRatingKey, 20))
 			tracks = append(tracks, artistTracks...)
 		}
 		if settings.SonicIncludeSimilarArtists {
@@ -618,7 +623,7 @@ func (s *Service) GenerateCustomMix(serverURL, plexToken, libraryID string, sett
 									if j >= 10 {
 										break
 									}
-									artistTracks, _ := p.GetArtistPopularTracks(libraryID, a.RatingKey, 5)
+									artistTracks := logging.Value(p.GetArtistPopularTracks(libraryID, a.RatingKey, 5))
 									tracks = append(tracks, artistTracks...)
 								}
 							}
@@ -925,6 +930,7 @@ func (s *Service) GenerateArtistDiscoveryMix(serverURL, plexToken, libraryID str
 		}
 		similarArtists, err := plex.DecodeTracks(similarHub.Metadata)
 		if err != nil {
+			logging.Check(err)
 			return nil
 		}
 		if len(similarArtists) > settings.MaxSimilarArtists {
@@ -933,6 +939,7 @@ func (s *Service) GenerateArtistDiscoveryMix(serverURL, plexToken, libraryID str
 		perArtist := mapBatched(similarArtists, plexLookupBatchSize, func(artist plex.Track) []plex.Track {
 			ts, err := p.GetArtistPopularTracks(libraryID, artist.RatingKey, settings.TracksPerArtist)
 			if err != nil {
+				logging.Check(err)
 				return nil
 			}
 			return ts

@@ -25,6 +25,7 @@ import (
 
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
 	"github.com/drevilish/playlist-lab/internal/services/scheduler"
 )
@@ -161,7 +162,7 @@ func (h *SchedulesHandler) loadCollection(r *http.Request) (*db.Collection, erro
 func (h *SchedulesHandler) form(w http.ResponseWriter, r *http.Request) {
 	playlist, err := h.loadPlaylist(r)
 	if err != nil || playlist == nil {
-		http.Error(w, "Playlist must be imported/tracked before it can be scheduled.", http.StatusBadRequest)
+		httpError(w, r, err, "Playlist must be imported/tracked before it can be scheduled.", http.StatusBadRequest)
 		return
 	}
 
@@ -171,7 +172,7 @@ func (h *SchedulesHandler) form(w http.ResponseWriter, r *http.Request) {
 		slog.Error("failed to load schedule", "error", err)
 	}
 	if sched != nil {
-		executions, _ := db.GetScheduleExecutions(h.DB, sched.ID, 10)
+		executions := logging.Value(db.GetScheduleExecutions(h.DB, sched.ID, 10))
 		data["Schedule"] = scheduleView{Schedule: sched, Config: sched.ParsedConfig(), Executions: executions}
 	}
 	h.Tmpl.RenderPartial(w, "partials/schedule_form.html", data)
@@ -186,7 +187,7 @@ func (h *SchedulesHandler) form(w http.ResponseWriter, r *http.Request) {
 func (h *SchedulesHandler) formForCollection(w http.ResponseWriter, r *http.Request) {
 	coll, err := h.loadCollection(r)
 	if err != nil || coll == nil {
-		http.Error(w, "Collection not found", http.StatusNotFound)
+		httpError(w, r, err, "Collection not found", http.StatusNotFound)
 		return
 	}
 	data := map[string]any{"CollectionID": coll.ID, "CollectionName": coll.Name}
@@ -195,7 +196,7 @@ func (h *SchedulesHandler) formForCollection(w http.ResponseWriter, r *http.Requ
 		slog.Error("failed to load schedule", "error", err)
 	}
 	if sched != nil {
-		executions, _ := db.GetScheduleExecutions(h.DB, sched.ID, 10)
+		executions := logging.Value(db.GetScheduleExecutions(h.DB, sched.ID, 10))
 		data["Schedule"] = scheduleView{Schedule: sched, Config: sched.ParsedConfig(), Executions: executions}
 	}
 	h.Tmpl.RenderPartial(w, "partials/schedule_form.html", data)
@@ -259,7 +260,7 @@ func validateScheduleForm(frequency, startDate, runTime string) error {
 func (h *SchedulesHandler) create(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
+		httpError(w, r, err, "invalid form", http.StatusBadRequest)
 		return
 	}
 	playlistID, _ := strconv.ParseInt(r.FormValue("playlistId"), 10, 64)
@@ -310,11 +311,11 @@ func (h *SchedulesHandler) update(w http.ResponseWriter, r *http.Request) {
 	}
 	sched, err := h.ownedSchedule(r, id)
 	if err != nil || sched == nil {
-		http.Error(w, "schedule not found", http.StatusNotFound)
+		httpError(w, r, err, "schedule not found", http.StatusNotFound)
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
+		httpError(w, r, err, "invalid form", http.StatusBadRequest)
 		return
 	}
 	frequency := r.FormValue("frequency")
@@ -325,7 +326,7 @@ func (h *SchedulesHandler) update(w http.ResponseWriter, r *http.Request) {
 	}
 	var cfgObj db.ScheduleConfig
 	if sched.Config.Valid && sched.Config.String != "" {
-		_ = json.Unmarshal([]byte(sched.Config.String), &cfgObj)
+		logging.Check(json.Unmarshal([]byte(sched.Config.String), &cfgObj))
 	}
 	cfgObj.RunTime = r.FormValue("runTime")
 	if mode := r.FormValue("updateMode"); mode != "" {
@@ -365,7 +366,7 @@ func (h *SchedulesHandler) delete(w http.ResponseWriter, r *http.Request) {
 	}
 	sched, err := h.ownedSchedule(r, id)
 	if err != nil || sched == nil {
-		http.Error(w, "schedule not found", http.StatusNotFound)
+		httpError(w, r, err, "schedule not found", http.StatusNotFound)
 		return
 	}
 	if err := db.DeleteSchedule(h.DB, id); err != nil {
@@ -405,7 +406,7 @@ func (h *SchedulesHandler) runOne(w http.ResponseWriter, r *http.Request) {
 	}
 	sched, err := h.ownedSchedule(r, id)
 	if err != nil || sched == nil {
-		http.Error(w, "schedule not found", http.StatusNotFound)
+		httpError(w, r, err, "schedule not found", http.StatusNotFound)
 		return
 	}
 	goRecover("run schedule", func() {
@@ -423,7 +424,7 @@ func (h *SchedulesHandler) runAll(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	schedules, err := db.GetUserSchedules(h.DB, user.ID)
 	if err != nil {
-		http.Error(w, "failed to load schedules", http.StatusInternalServerError)
+		httpError(w, r, err, "failed to load schedules", http.StatusInternalServerError)
 		return
 	}
 	h.runAllMu.Lock()

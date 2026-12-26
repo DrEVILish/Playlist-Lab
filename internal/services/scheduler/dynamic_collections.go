@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/plex"
 )
 
@@ -196,7 +197,7 @@ func GenerateDynamicCollections(sqlDB *sql.DB, client *plex.Client, dyn *db.Dyna
 
 		if row, ok := existingByKey[lowerKey]; ok {
 			if title != row.Name {
-				_ = db.UpdateCollection(sqlDB, row.ID, db.CollectionUpdate{Name: &title})
+				logging.Check(db.UpdateCollection(sqlDB, row.ID, db.CollectionUpdate{Name: &title}))
 				row.Name = title
 			}
 			if _, _, err := refreshCollectionWithTargets(sqlDB, client, &row, server, targetKeys); err != nil {

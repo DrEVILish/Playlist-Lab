@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/session"
 )
 
@@ -66,6 +67,7 @@ func (m *Middleware) currentSessionData(r *http.Request) *session.Data {
 	}
 	data, err := m.Store.Get(sid)
 	if err != nil {
+		logging.Check(err)
 		return nil
 	}
 	if data.UserID != 0 {
@@ -103,7 +105,7 @@ func (m *Middleware) RequireAuth(next http.Handler) http.Handler {
 		if err != nil {
 			if errors.Is(err, db.ErrUserNotFound) {
 				slog.Warn("session references a user that no longer exists, destroying it", "userId", data.UserID)
-				_ = m.Store.Destroy(SessionID(r))
+				logging.Check(m.Store.Destroy(SessionID(r)))
 				redirectToLoginOrJSONError(w, r, "AUTH_INVALID", "Invalid session")
 				return
 			}
@@ -127,7 +129,7 @@ func (m *Middleware) canAccess(user *db.User) bool {
 	if user.IsEnabled {
 		return true
 	}
-	isAdmin, _ := db.IsAdmin(m.DB, user.ID)
+	isAdmin := logging.Value(db.IsAdmin(m.DB, user.ID))
 	return isAdmin
 }
 
@@ -141,6 +143,7 @@ func (m *Middleware) RequireAdmin(next http.Handler) http.Handler {
 		}
 		isAdmin, err := db.IsAdmin(m.DB, user.ID)
 		if err != nil || !isAdmin {
+			logging.Check(err)
 			writeJSONError(w, http.StatusForbidden, "ADMIN_REQUIRED", "Admin privileges required")
 			return
 		}
@@ -169,6 +172,7 @@ func (m *Middleware) RequirePlexOwner(next http.Handler) http.Handler {
 			}
 		}
 		if err != nil || !owns {
+			logging.Check(err)
 			writeJSONError(w, http.StatusForbidden, "PLEX_OWNER_REQUIRED", "Only the Plex server owner can manage collections")
 			return
 		}

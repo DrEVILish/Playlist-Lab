@@ -19,6 +19,7 @@ import (
 	"github.com/drevilish/playlist-lab/internal/adapters"
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/fileimport"
 	"github.com/drevilish/playlist-lab/internal/services/importreview"
 	"github.com/drevilish/playlist-lab/internal/services/importsvc"
@@ -137,6 +138,7 @@ func (h *ImportHandler) fileImportForm(w http.ResponseWriter, r *http.Request) {
 func (h *ImportHandler) previewFileImport(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	if err := parseLimitedMultipart(w, r, maxFileImportPreviewSize); err != nil {
+		logging.Check(err)
 		h.Tmpl.RenderPartial(w, "partials/import_file_error.html", map[string]any{"Error": "File is too large - the limit is 100KB."})
 		return
 	}
@@ -145,6 +147,7 @@ func (h *ImportHandler) previewFileImport(w http.ResponseWriter, r *http.Request
 	}
 	file, header, err := r.FormFile("file")
 	if err != nil {
+		logging.Check(err)
 		h.Tmpl.RenderPartial(w, "partials/import_file_error.html", map[string]any{"Error": "No file selected."})
 		return
 	}
@@ -157,6 +160,7 @@ func (h *ImportHandler) previewFileImport(w http.ResponseWriter, r *http.Request
 
 	raw, err := io.ReadAll(io.LimitReader(file, maxFileImportPreviewSize+1))
 	if err != nil {
+		logging.Check(err)
 		h.Tmpl.RenderPartial(w, "partials/import_file_error.html", map[string]any{"Error": "Unable to read the uploaded file."})
 		return
 	}
@@ -197,7 +201,7 @@ func (h *ImportHandler) confirmFileImport(w http.ResponseWriter, r *http.Request
 		http.Error(w, "upload expired - please choose the file again", http.StatusNotFound)
 		return
 	}
-	_ = r.ParseForm()
+	logging.Check(r.ParseForm())
 	playlistName := strings.Join(strings.Fields(r.FormValue("playlistName")), " ")
 	if playlistName == "" {
 		playlistName = pending.Name
@@ -205,7 +209,7 @@ func (h *ImportHandler) confirmFileImport(w http.ResponseWriter, r *http.Request
 
 	userServer, err := db.GetUserMusicServer(h.DB, user.ID)
 	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
-		http.Error(w, "No music library selected. Please select a library first.", http.StatusBadRequest)
+		httpError(w, r, err, "No music library selected. Please select a library first.", http.StatusBadRequest)
 		return
 	}
 

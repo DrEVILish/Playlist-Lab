@@ -26,6 +26,7 @@ import (
 	"github.com/drevilish/playlist-lab/internal/adapters"
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/actionqueue"
 	"github.com/drevilish/playlist-lab/internal/services/importreview"
 	"github.com/drevilish/playlist-lab/internal/services/importsvc"
@@ -104,7 +105,7 @@ var importSources = []string{
 
 func (h *ImportHandler) page(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	userServer, _ := db.GetUserMusicServer(h.DB, user.ID)
+	userServer := logging.Value(db.GetUserMusicServer(h.DB, user.ID))
 
 	var sources []adapters.ServiceMeta
 	for _, id := range importSources {
@@ -118,7 +119,7 @@ func (h *ImportHandler) page(w http.ResponseWriter, r *http.Request) {
 	for i, code := range scrapers.PopularCountries {
 		countries[i] = countryOption{Code: code, Name: scrapers.PopularCountryName(code)}
 	}
-	country, _ := db.GetCountry(h.DB, user.ID)
+	country := logging.Value(db.GetCountry(h.DB, user.ID))
 
 	data := map[string]any{
 		"User": user, "HasServer": userServer != nil && userServer.LibraryID.Valid,
@@ -139,7 +140,7 @@ func (h *ImportHandler) page(w http.ResponseWriter, r *http.Request) {
 func (h *ImportHandler) startImport(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
+		httpError(w, r, err, "invalid form", http.StatusBadRequest)
 		return
 	}
 	identifier := r.FormValue("identifier")
@@ -156,7 +157,7 @@ func (h *ImportHandler) startImport(w http.ResponseWriter, r *http.Request) {
 
 	userServer, err := db.GetUserMusicServer(h.DB, user.ID)
 	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
-		http.Error(w, "No music library selected. Please select a library first.", http.StatusBadRequest)
+		httpError(w, r, err, "No music library selected. Please select a library first.", http.StatusBadRequest)
 		return
 	}
 

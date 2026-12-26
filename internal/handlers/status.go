@@ -15,6 +15,7 @@ import (
 
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 )
 
 type StatusHandler struct {
@@ -54,7 +55,7 @@ func formatDurationHM(ms int) string {
 
 func (h *StatusHandler) page(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	isAdmin, _ := db.IsAdmin(h.DB, user.ID)
+	isAdmin := logging.Value(db.IsAdmin(h.DB, user.ID))
 	data := map[string]any{"User": user, "IsAdmin": isAdmin}
 	render := func() {
 		if IsModalRequest(r) {
@@ -66,6 +67,7 @@ func (h *StatusHandler) page(w http.ResponseWriter, r *http.Request) {
 
 	userServer, err := db.GetUserMusicServer(h.DB, user.ID)
 	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
+		logging.Check(err)
 		render()
 		return
 	}
@@ -74,12 +76,13 @@ func (h *StatusHandler) page(w http.ResponseWriter, r *http.Request) {
 	client := plexClient(h.PlexAuth.ClientID, user, userServer)
 	plexPlaylists, err := client.GetPlaylists()
 	if err != nil {
+		logging.Check(err)
 		data["PlexError"] = true
 		render()
 		return
 	}
 
-	tracked, _ := db.GetUserPlaylists(h.DB, user.ID)
+	tracked := logging.Value(db.GetUserPlaylists(h.DB, user.ID))
 	sourceByPlexID := make(map[string]string, len(tracked))
 	for _, p := range tracked {
 		sourceByPlexID[p.PlexPlaylistID] = p.Source
@@ -113,9 +116,9 @@ func (h *StatusHandler) page(w http.ResponseWriter, r *http.Request) {
 		return sourceList[i].Label < sourceList[j].Label // stable across reloads
 	})
 
-	missingTracks, _ := db.GetUserMissingTracks(h.DB, user.ID)
+	missingTracks := logging.Value(db.GetUserMissingTracks(h.DB, user.ID))
 
-	schedules, _ := db.GetUserSchedules(h.DB, user.ID)
+	schedules := logging.Value(db.GetUserSchedules(h.DB, user.ID))
 	byFreq := map[string]int{}
 	for _, s := range schedules {
 		byFreq[s.Frequency]++
@@ -131,7 +134,7 @@ func (h *StatusHandler) page(w http.ResponseWriter, r *http.Request) {
 		return freqList[i].Freq < freqList[j].Freq
 	})
 
-	executions, _ := db.GetUserRecentExecutions(h.DB, user.ID, 100)
+	executions := logging.Value(db.GetUserRecentExecutions(h.DB, user.ID, 100))
 	var succeeded, failed int
 	for _, e := range executions {
 		switch e.Status {

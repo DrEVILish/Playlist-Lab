@@ -26,6 +26,7 @@ import (
 
 	"github.com/drevilish/playlist-lab/internal/adapters"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/imdb"
 	"github.com/drevilish/playlist-lab/internal/services/importsvc"
 	"github.com/drevilish/playlist-lab/internal/services/letterboxd"
@@ -83,6 +84,7 @@ func NextRun(s db.Schedule, now time.Time) (time.Time, bool) {
 	}
 	if !last.Valid {
 		if startErr != nil {
+			logging.Check(startErr)
 			return time.Time{}, false
 		}
 		next := withClock(start)
@@ -323,6 +325,7 @@ func executePlaylistRefresh(d Deps, s db.Schedule) error {
 	}
 	user, err := db.GetUserByID(d.DB, s.UserID)
 	if err != nil || user == nil {
+		logging.Check(err)
 		return fmt.Errorf("user not found for schedule %d", s.ID)
 	}
 	playlist, err := db.GetPlaylistByID(d.DB, s.PlaylistID.Int64)
@@ -338,7 +341,7 @@ func executePlaylistRefresh(d Deps, s db.Schedule) error {
 	}
 	fail := func(err error) error {
 		if executionID != 0 {
-			_ = db.CompleteScheduleExecution(d.DB, executionID, "failed", 0, 0, err.Error())
+			logging.Check(db.CompleteScheduleExecution(d.DB, executionID, "failed", 0, 0, err.Error()))
 		}
 		return err
 	}
@@ -642,6 +645,7 @@ func accumulateIntoPlaylist(client *plex.Client, playlistID string, matched []ma
 func executeMixGeneration(d Deps, s db.Schedule) error {
 	user, err := db.GetUserByID(d.DB, s.UserID)
 	if err != nil || user == nil {
+		logging.Check(err)
 		return fmt.Errorf("user not found for schedule %d", s.ID)
 	}
 	var linkedPlaylist *db.Playlist
@@ -670,7 +674,7 @@ func executeMixGeneration(d Deps, s db.Schedule) error {
 	}
 	fail := func(err error) error {
 		if executionID != 0 {
-			_ = db.CompleteScheduleExecution(d.DB, executionID, "failed", 0, 0, err.Error())
+			logging.Check(db.CompleteScheduleExecution(d.DB, executionID, "failed", 0, 0, err.Error()))
 		}
 		return err
 	}
@@ -752,10 +756,12 @@ func executeCollectionRefresh(d Deps, s db.Schedule) error {
 	}
 	coll, err := db.GetCollectionByID(d.DB, s.CollectionID.Int64)
 	if err != nil || coll == nil || coll.UserID != s.UserID {
+		logging.Check(err)
 		return db.ErrScheduleTargetNotFound
 	}
 	user, err := db.GetUserByID(d.DB, s.UserID)
 	if err != nil || user == nil {
+		logging.Check(err)
 		return fmt.Errorf("user not found for schedule %d", s.ID)
 	}
 	// A collection carries its own server (coll.ServerID), independent of
@@ -763,6 +769,7 @@ func executeCollectionRefresh(d Deps, s db.Schedule) error {
 	// user's connected libraries, not just their default music one.
 	server, err := db.GetUserServerByID(d.DB, coll.ServerID)
 	if err != nil || server == nil || server.UserID != s.UserID || !server.IsOwner {
+		logging.Check(err)
 		return fmt.Errorf("owned server not found for collection %d", coll.ID)
 	}
 
@@ -774,7 +781,7 @@ func executeCollectionRefresh(d Deps, s db.Schedule) error {
 	added, removed, err := refreshCollectionLocked(d.DB, buildClient(d, user, server), coll, server)
 	if err != nil {
 		if executionID != 0 {
-			_ = db.CompleteScheduleExecution(d.DB, executionID, "failed", added, removed, err.Error())
+			logging.Check(db.CompleteScheduleExecution(d.DB, executionID, "failed", added, removed, err.Error()))
 		}
 		return err
 	}
@@ -973,7 +980,7 @@ func resolveExternalListTargets(sqlDB *sql.DB, client *plex.Client, coll *db.Col
 			items, err = imdb.GetListItems(ctx, src.ListID)
 		}
 	case "tvdb":
-		apiKey, _, _ := db.GetAdminConfig(sqlDB, tvdbAdminConfigKey)
+		apiKey, _ := logging.Value2(db.GetAdminConfig(sqlDB, tvdbAdminConfigKey))
 		if apiKey == "" {
 			return nil, fmt.Errorf("no TVDb API key configured (Settings > Administration > TVDb)")
 		}
@@ -981,13 +988,13 @@ func resolveExternalListTargets(sqlDB *sql.DB, client *plex.Client, coll *db.Col
 	case "letterboxd":
 		items, err = letterboxd.GetListItems(ctx, src.ListID, src.Limit)
 	case "trakt":
-		apiKey, _, _ := db.GetAdminConfig(sqlDB, traktAdminConfigKey)
+		apiKey, _ := logging.Value2(db.GetAdminConfig(sqlDB, traktAdminConfigKey))
 		if apiKey == "" {
 			return nil, fmt.Errorf("no Trakt Client ID configured (Settings > Administration > Trakt)")
 		}
 		items, err = trakt.NewClient(apiKey).GetListItems(src.ListID, wantType)
 	default: // "tmdb"
-		apiKey, _, _ := db.GetAdminConfig(sqlDB, tmdbAdminConfigKey)
+		apiKey, _ := logging.Value2(db.GetAdminConfig(sqlDB, tmdbAdminConfigKey))
 		if apiKey == "" {
 			return nil, fmt.Errorf("no TMDb API key configured (Settings > Administration > TMDb)")
 		}

@@ -170,7 +170,7 @@ func (h *ServersHandler) renderServerList(w http.ResponseWriter, r *http.Request
 	user := auth.CurrentUser(r)
 	servers, err := db.GetUserServers(h.DB, user.ID)
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		httpError(w, r, err, "internal error", http.StatusInternalServerError)
 		return
 	}
 	views := make([]serverView, len(servers))
@@ -258,7 +258,7 @@ func (h *ServersHandler) removeServer(w http.ResponseWriter, r *http.Request) {
 	}
 	server, err := db.GetUserServerByID(h.DB, id)
 	if err != nil || server == nil || server.UserID != user.ID {
-		http.Error(w, "Server not found", http.StatusNotFound)
+		httpError(w, r, err, "Server not found", http.StatusNotFound)
 		return
 	}
 	if err := db.RemoveUserServer(h.DB, user.ID, id); err != nil {
@@ -285,7 +285,7 @@ func (h *ServersHandler) refreshServerConnection(w http.ResponseWriter, r *http.
 	}
 	server, err := db.GetUserServerByID(h.DB, id)
 	if err != nil || server == nil || server.UserID != user.ID {
-		http.Error(w, "Server not found", http.StatusNotFound)
+		httpError(w, r, err, "Server not found", http.StatusNotFound)
 		return
 	}
 	discovered, address, err := h.resolveServer(user.PlexToken, server.ServerClientID)

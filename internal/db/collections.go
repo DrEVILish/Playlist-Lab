@@ -8,6 +8,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"time"
+
+	"github.com/drevilish/playlist-lab/internal/logging"
 )
 
 // Collection mirrors the collections table.
@@ -42,6 +44,7 @@ type Rule struct {
 func (c Collection) ParsedRules() []Rule {
 	var rules []Rule
 	if c.Rules.Valid {
+		// Not logged: external-list collections keep an object in this column.
 		_ = json.Unmarshal([]byte(c.Rules.String), &rules)
 	}
 	return rules
@@ -49,8 +52,8 @@ func (c Collection) ParsedRules() []Rule {
 
 func (c Collection) ParsedManualItems() []string {
 	var items []string
-	if c.ManualItems.Valid {
-		_ = json.Unmarshal([]byte(c.ManualItems.String), &items)
+	if c.ManualItems.String != "" {
+		logging.Check(json.Unmarshal([]byte(c.ManualItems.String), &items))
 	}
 	return items
 }
@@ -73,6 +76,7 @@ type ExternalListSource struct {
 func (c Collection) ParsedExternalListSource() ExternalListSource {
 	var src ExternalListSource
 	if c.Rules.Valid {
+		// Not logged: rule-based collections keep an array in this column.
 		_ = json.Unmarshal([]byte(c.Rules.String), &src)
 	}
 	if src.Provider == "" {

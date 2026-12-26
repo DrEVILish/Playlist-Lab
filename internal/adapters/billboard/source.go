@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/drevilish/playlist-lab/internal/adapters"
+	"github.com/drevilish/playlist-lab/internal/logging"
 )
 
 const serviceName = "billboard"
@@ -82,6 +83,7 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 		} `json:"data"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 10<<20)).Decode(&chart); err != nil || chart.Data == nil {
+		logging.Check(err)
 		return adapters.PlaylistInfo{}, nil, fmt.Errorf("invalid response from Billboard data source")
 	}
 

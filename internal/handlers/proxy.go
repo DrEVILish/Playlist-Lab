@@ -26,6 +26,7 @@ import (
 
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/plex"
 )
 
@@ -77,6 +78,7 @@ func (h *ProxyHandler) image(w http.ResponseWriter, r *http.Request) {
 
 	userServer, err := db.GetUserMusicServer(h.DB, user.ID)
 	if err != nil || userServer == nil {
+		logging.Check(err)
 		h.servePixel(w)
 		return
 	}
@@ -97,6 +99,7 @@ func (h *ProxyHandler) image(w http.ResponseWriter, r *http.Request) {
 	n, err := io.ReadFull(body, prefix[:])
 	contentType := plex.RasterContentType(prefix[:n])
 	if contentType == "" || (err != nil && err != io.ErrUnexpectedEOF) {
+		logging.Check(err)
 		h.servePixel(w)
 		return
 	}

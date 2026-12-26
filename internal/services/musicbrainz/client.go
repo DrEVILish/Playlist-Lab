@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 )
 
 const (
@@ -99,6 +100,7 @@ func (c *Client) IsLiveByISRC(ctx context.Context, isrc string) (isLive bool, fo
 			Recordings []mbRecording `json:"recordings"`
 		}
 		if err := json.Unmarshal(body, &resp); err != nil || len(resp.Recordings) == 0 {
+			logging.Check(err)
 			return false, false
 		}
 		for _, rec := range resp.Recordings {
@@ -120,6 +122,7 @@ func (c *Client) IsLiveByMBID(ctx context.Context, mbid string) (isLive bool, fo
 	return c.lookup(ctx, "mbid:"+mbid, "/recording/"+url.PathEscape(mbid), func(body []byte) (bool, bool) {
 		var rec mbRecording
 		if err := json.Unmarshal(body, &rec); err != nil {
+			logging.Check(err)
 			return false, false
 		}
 		return classifyRecording(rec), true
@@ -160,6 +163,7 @@ func (c *Client) lookupCache(key string) (*db.MusicBrainzCacheEntry, bool) {
 	}
 	entry, err := db.GetMusicBrainzCache(c.db, key)
 	if err != nil || entry == nil {
+		logging.Check(err)
 		return nil, false
 	}
 	if time.Since(time.Unix(entry.CheckedAt, 0)) > cacheTTL {
@@ -172,7 +176,7 @@ func (c *Client) saveCache(key string, isLive, found bool) {
 	if c.db == nil {
 		return
 	}
-	_ = db.SaveMusicBrainzCache(c.db, key, isLive, found)
+	logging.Check(db.SaveMusicBrainzCache(c.db, key, isLive, found))
 }
 
 func (c *Client) fetch(ctx context.Context, endpoint string) ([]byte, int, error) {

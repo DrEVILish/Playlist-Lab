@@ -23,6 +23,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/drevilish/playlist-lab/internal/logging"
 )
 
 type Collection struct {
@@ -100,11 +102,12 @@ func (c *Client) CreateCollection(libraryID string, itemType int, title string, 
 	}
 	collections, err := decodeCollections(mc.MediaContainer.Metadata)
 	if err != nil || len(collections) == 0 {
+		logging.Check(err)
 		return nil, fmt.Errorf("failed to create collection - no collection returned")
 	}
 	if len(batches) > 1 {
 		if err := c.putCollectionItemBatches(collections[0].RatingKey, batches[1:]); err != nil {
-			_ = c.DeleteCollection(collections[0].RatingKey)
+			logging.Check(c.DeleteCollection(collections[0].RatingKey))
 			return nil, err
 		}
 	}

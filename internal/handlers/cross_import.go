@@ -24,6 +24,7 @@ import (
 	"github.com/drevilish/playlist-lab/internal/adapters"
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/actionqueue"
 	"github.com/drevilish/playlist-lab/internal/services/crossimport"
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
@@ -47,6 +48,7 @@ func RegisterCrossImport(r chi.Router, mw *auth.Middleware, h *CrossImportHandle
 		r.Get("/cross-import/playlists", h.playlists)
 		r.Post("/cross-import/match", h.startMatch)
 		r.Get("/cross-import/match/{sessionId}/status", h.matchStatus)
+		r.Get("/cross-import/match/{sessionId}/stream", h.matchStream)
 		r.Post("/cross-import/match/{sessionId}/cancel", h.cancelMatch)
 		r.Post("/cross-import/review/{sessionId}/track/{idx}/skip", h.toggleSkip)
 		r.Get("/cross-import/review/{sessionId}/track/{idx}/search", h.searchCandidates)
@@ -74,17 +76,17 @@ func (h *CrossImportHandler) page(w http.ResponseWriter, r *http.Request) {
 	connected := false
 	if ok {
 		if oauth, ok := target.(adapters.OAuthCapable); ok {
-			connected, _ = oauth.HasValidConnection(r.Context(), user.ID)
+			connected = logging.Value(oauth.HasValidConnection(r.Context(), user.ID))
 		}
 	}
 
-	userServer, _ := db.GetUserMusicServer(h.DB, user.ID)
-	jobs, _ := db.GetCrossImportJobs(h.DB, user.ID)
+	userServer := logging.Value(db.GetUserMusicServer(h.DB, user.ID))
+	jobs := logging.Value(db.GetCrossImportJobs(h.DB, user.ID))
 	var plexPlaylists []adapters.PlaylistInfo
 	if userServer != nil && h.Registry != nil {
 		if src, ok := h.Registry.GetSource("plex"); ok {
 			if lister, ok := src.(adapters.PlaylistLister); ok {
-				plexPlaylists, _ = lister.ListPlaylists(r.Context(), user.ID)
+				plexPlaylists = logging.Value(lister.ListPlaylists(r.Context(), user.ID))
 			}
 		}
 	}
@@ -121,7 +123,7 @@ func (h *CrossImportHandler) playlists(w http.ResponseWriter, r *http.Request) {
 
 // startMatch enqueues fetch+match as a background action-queue job (same
 // pattern as mixes.go's generate) and hands back a progress partial that
-// polls matchStatus every second until the job reaches the review phase.
+// follows matchStream until the job reaches the review phase.
 func (h *CrossImportHandler) startMatch(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	playlistID := r.FormValue("playlistId")
@@ -143,7 +145,7 @@ func (h *CrossImportHandler) startMatch(w http.ResponseWriter, r *http.Request) 
 
 	jobID, err := db.CreateCrossImportJob(h.DB, user.ID, "plex", playlistID, defaultTargetID)
 	if err != nil {
-		http.Error(w, "failed to create job", http.StatusInternalServerError)
+		httpError(w, r, err, "failed to create job", http.StatusInternalServerError)
 		return
 	}
 
@@ -159,7 +161,7 @@ func (h *CrossImportHandler) startMatch(w http.ResponseWriter, r *http.Request) 
 	})
 	sess.SetMatchNotification(notificationID)
 
-	h.Tmpl.RenderPartial(w, "partials/cross_import_progress.html", map[string]any{
+	h.Tmpl.RenderPartial(w, "partials/cross_import_live.html", map[string]any{
 		"SessionID": sessionID, "Progress": sess.GetProgress(),
 	})
 }
@@ -181,10 +183,10 @@ func (h *CrossImportHandler) runMatch(ctx context.Context, userID, jobID int64, 
 	}
 	if err != nil {
 		sess.SetProgress(crossimport.Progress{Phase: crossimport.PhaseError, Message: err.Error()})
-		_ = db.UpdateCrossImportJobStatus(h.DB, jobID, "failed")
+		logging.Check(db.UpdateCrossImportJobStatus(h.DB, jobID, "failed"))
 		return err
 	}
-	_ = db.UpdateCrossImportJobPlaylist(h.DB, jobID, playlist.Name, len(tracks))
+	logging.Check(db.UpdateCrossImportJobPlaylist(h.DB, jobID, playlist.Name, len(tracks)))
 	sess.SetPlaylistName(playlist.Name)
 
 	sess.SetProgress(crossimport.Progress{Phase: crossimport.PhaseMatching, Total: len(tracks), PlaylistName: playlist.Name})
@@ -200,11 +202,11 @@ func (h *CrossImportHandler) runMatch(ctx context.Context, userID, jobID int64, 
 	}
 	if err != nil {
 		sess.SetProgress(crossimport.Progress{Phase: crossimport.PhaseError, Message: err.Error()})
-		_ = db.UpdateCrossImportJobStatus(h.DB, jobID, "failed")
+		logging.Check(db.UpdateCrossImportJobStatus(h.DB, jobID, "failed"))
 		return err
 	}
 
-	_ = db.UpdateCrossImportJobStatus(h.DB, jobID, "review")
+	logging.Check(db.UpdateCrossImportJobStatus(h.DB, jobID, "review"))
 
 	matched := 0
 	for _, res := range results {
@@ -219,22 +221,43 @@ func (h *CrossImportHandler) runMatch(ctx context.Context, userID, jobID int64, 
 	return nil
 }
 
+// matchStatus answers the progress panel's fallback polling, used only while
+// matchStream is not connected.
 func (h *CrossImportHandler) matchStatus(w http.ResponseWriter, r *http.Request) {
-	user := auth.CurrentUser(r)
 	sessionID := chi.URLParam(r, "sessionId")
-	sess, ok := h.Sessions.Get(sessionID, user.ID)
-	if !ok {
-		http.Error(w, "session not found", http.StatusNotFound)
-		return
+	sess, _ := h.Sessions.Get(sessionID, auth.CurrentUser(r).ID)
+	h.renderMatch(w, sessionID, sess)
+}
+
+// matchStream pushes the progress panel, then the review table once
+// matching is done.
+func (h *CrossImportHandler) matchStream(w http.ResponseWriter, r *http.Request) {
+	sessionID := chi.URLParam(r, "sessionId")
+	sess, _ := h.Sessions.Get(sessionID, auth.CurrentUser(r).ID)
+	var changes <-chan struct{}
+	if sess != nil {
+		ch, unsubscribe := sess.Changed.Subscribe()
+		defer unsubscribe()
+		changes = ch
 	}
-	progress := sess.GetProgress()
+	streamFragment(w, r, changes, func(w http.ResponseWriter) bool { return h.renderMatch(w, sessionID, sess) })
+}
+
+// renderMatch draws the session's current state and reports whether matching
+// is over. A nil session is one lost to a server restart or its age limit.
+func (h *CrossImportHandler) renderMatch(w http.ResponseWriter, sessionID string, sess *crossimport.Session) (done bool) {
+	progress := crossimport.Progress{Phase: crossimport.PhaseError, Message: "this export is no longer available. Choose a playlist to start again."}
+	if sess != nil {
+		progress = sess.GetProgress()
+	}
 	if progress.Phase == crossimport.PhaseReview {
 		h.renderReview(w, sessionID, sess)
-		return
+		return true
 	}
 	h.Tmpl.RenderPartial(w, "partials/cross_import_progress.html", map[string]any{
 		"SessionID": sessionID, "Progress": progress,
 	})
+	return progress.Phase != crossimport.PhaseFetching && progress.Phase != crossimport.PhaseMatching
 }
 
 func (h *CrossImportHandler) cancelMatch(w http.ResponseWriter, r *http.Request) {
@@ -416,7 +439,7 @@ func (h *CrossImportHandler) execute(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 		if err != nil {
-			_ = db.UpdateCrossImportJobStatus(h.DB, jobID, "failed")
+			logging.Check(db.UpdateCrossImportJobStatus(h.DB, jobID, "failed"))
 			return err
 		}
 
@@ -458,7 +481,7 @@ func (h *CrossImportHandler) history(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	jobs, err := db.GetCrossImportJobs(h.DB, user.ID)
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		httpError(w, r, err, "internal error", http.StatusInternalServerError)
 		return
 	}
 	h.Tmpl.RenderPartial(w, "partials/cross_import_history.html", map[string]any{"Jobs": jobs})
@@ -494,12 +517,12 @@ func (h *CrossImportHandler) oauthStart(w http.ResponseWriter, r *http.Request) 
 	// server links the attacker's OAuth account to the victim's session.
 	nonce, err := session.NewSessionID()
 	if err != nil {
-		http.Error(w, "failed to start OAuth flow", http.StatusInternalServerError)
+		httpError(w, r, err, "failed to start OAuth flow", http.StatusInternalServerError)
 		return
 	}
 	sid := auth.SessionID(r)
 	if err := h.Store.SetOAuthState(sid, user.ID, service+":"+nonce); err != nil {
-		http.Error(w, "failed to start OAuth flow", http.StatusInternalServerError)
+		httpError(w, r, err, "failed to start OAuth flow", http.StatusInternalServerError)
 		return
 	}
 
@@ -570,7 +593,7 @@ func (h *CrossImportHandler) oauthServices(w http.ResponseWriter, r *http.Reques
 		if !ok {
 			continue
 		}
-		connected, _ := oauth.HasValidConnection(r.Context(), user.ID)
+		connected := logging.Value(oauth.HasValidConnection(r.Context(), user.ID))
 		services = append(services, oauthServiceStatus{ID: target.Meta().ID, Name: target.Meta().Name, Connected: connected})
 	}
 	h.Tmpl.RenderPartial(w, "partials/oauth_services.html", map[string]any{"Services": services})

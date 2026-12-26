@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/drevilish/playlist-lab/internal/logging"
 )
 
 // GetRecentTracks returns tracks played within the last `days` days, most
@@ -606,6 +608,7 @@ func (c *Client) GetSonicallySimilarTracks(seedTrackKey, _libraryID string, opts
 		map[string]string{"X-Plex-Container-Size": strconv.Itoa(limit)},
 	)
 	if err != nil {
+		logging.Check(err)
 		return c.GetSimilarTracks(seedTrackKey, limit)
 	}
 	tracks, err := DecodeTracks(mc.MediaContainer.Metadata)

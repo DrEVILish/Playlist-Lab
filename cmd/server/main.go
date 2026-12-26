@@ -72,6 +72,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer closeLogs()
+	http.DefaultTransport = logging.Transport(http.DefaultTransport)
 
 	db.SetEncryptionKey(cfg.SessionSecret)
 	lastfm.SetAPIKey(cfg.LastFMAPIKey)
@@ -94,7 +95,7 @@ func main() {
 	// A level set from the admin Logs tab outranks LOG_LEVEL, and has to be
 	// reapplied here because logging.Setup ran before the database was open.
 	// Same admin_config-overrides-env pattern as deemix_arl/lidarr below.
-	if v, ok, _ := db.GetAdminConfig(sqlDB, "log_level"); ok {
+	if v, ok := logging.Value2(db.GetAdminConfig(sqlDB, "log_level")); ok {
 		if err := logging.SetLevel(v); err != nil {
 			slog.Warn("ignoring unusable persisted log level", "error", err)
 		}
@@ -232,13 +233,13 @@ func main() {
 	// lets an admin paste Google OAuth credentials into /admin instead of
 	// editing .env and restarting.
 	youtubeClientID, youtubeClientSecret, youtubeRedirectURI := cfg.YouTubeClientID, cfg.YouTubeClientSecret, cfg.YouTubeRedirectURI
-	if v, ok, _ := db.GetAdminConfig(sqlDB, "youtube_client_id"); ok {
+	if v, ok := logging.Value2(db.GetAdminConfig(sqlDB, "youtube_client_id")); ok {
 		youtubeClientID = v
 	}
-	if v, ok, _ := db.GetAdminConfig(sqlDB, "youtube_client_secret"); ok {
+	if v, ok := logging.Value2(db.GetAdminConfig(sqlDB, "youtube_client_secret")); ok {
 		youtubeClientSecret = v
 	}
-	if v, ok, _ := db.GetAdminConfig(sqlDB, "youtube_redirect_uri"); ok {
+	if v, ok := logging.Value2(db.GetAdminConfig(sqlDB, "youtube_redirect_uri")); ok {
 		youtubeRedirectURI = v
 	}
 	youtubeTarget := youtube.NewTarget(sqlDB, cfg.SessionSecret, youtubeClientID, youtubeClientSecret, youtubeRedirectURI)
@@ -269,14 +270,14 @@ func main() {
 	// than through the cross-import adapter registry, since neither is a
 	// cross-import source/target.
 	deemixArl := cfg.DeemixArl
-	if v, ok, _ := db.GetAdminConfig(sqlDB, "deemix_arl"); ok {
+	if v, ok := logging.Value2(db.GetAdminConfig(sqlDB, "deemix_arl")); ok {
 		deemixArl = v
 	}
 	lidarrURL, lidarrAPIKey := cfg.LidarrURL, cfg.LidarrAPIKey
-	if v, ok, _ := db.GetAdminConfig(sqlDB, "lidarr_url"); ok {
+	if v, ok := logging.Value2(db.GetAdminConfig(sqlDB, "lidarr_url")); ok {
 		lidarrURL = v
 	}
-	if v, ok, _ := db.GetAdminConfig(sqlDB, "lidarr_api_key"); ok {
+	if v, ok := logging.Value2(db.GetAdminConfig(sqlDB, "lidarr_api_key")); ok {
 		lidarrAPIKey = v
 	}
 	mbClient := musicbrainz.New(sqlDB, version.String())
@@ -472,6 +473,7 @@ func reencryptLegacySpotifyCredentials(sqlDB *sql.DB, currentSecret string) {
 	for _, u := range users {
 		creds, err := db.GetSpotifyCredentials(sqlDB, u.ID)
 		if err != nil || creds == nil {
+			logging.Check(err)
 			continue
 		}
 		if _, err := crypto.Decrypt(creds.ClientID, currentSecret); err == nil {

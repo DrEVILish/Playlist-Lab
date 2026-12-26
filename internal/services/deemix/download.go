@@ -16,11 +16,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/drevilish/playlist-lab/internal/logging"
 )
 
 // formatForBitrate maps a Settings.MaxBitrate value to the format string
@@ -204,6 +207,7 @@ func fetchCover(md5Image string, size int) []byte {
 func fetchImageBytes(url string) []byte {
 	resp, err := metadataClient.Get(url)
 	if err != nil {
+		logging.Check(err)
 		return nil
 	}
 	defer resp.Body.Close()
@@ -213,6 +217,7 @@ func fetchImageBytes(url string) []byte {
 	const maxArtworkBytes = 10 << 20
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxArtworkBytes+1))
 	if err != nil || len(data) > maxArtworkBytes {
+		logging.Check(err)
 		return nil
 	}
 	return data
@@ -516,7 +521,7 @@ func (s *Service) runTrackDownload(uuid string, track gwTrack, bitrate string) {
 	report("inQueue", 0, "")
 	defer func() {
 		if r := recover(); r != nil {
-			slog.Error("[Deemix] download worker panicked", "uuid", uuid, "title", title, "panic", r)
+			slog.Error("[Deemix] download worker panicked", "uuid", uuid, "title", title, "panic", r, "stack", string(debug.Stack()))
 			report("failed", 0, fmt.Sprintf("internal error: %v", r))
 		}
 	}()
@@ -558,7 +563,7 @@ func (s *Service) runAlbumDownload(uuid string, tracks []gwTrack, bitrate string
 	total := len(tracks)
 	defer func() {
 		if r := recover(); r != nil {
-			slog.Error("[Deemix] album download worker panicked", "uuid", uuid, "title", title, "panic", r)
+			slog.Error("[Deemix] album download worker panicked", "uuid", uuid, "title", title, "panic", r, "stack", string(debug.Stack()))
 			s.setQueueItem(uuid, QueueItem{Status: "failed", Progress: 100, Title: title, Artist: artist, Size: total, Errors: []queueError{{Message: fmt.Sprintf("internal error: %v", r)}}})
 		}
 	}()
@@ -606,7 +611,7 @@ func (s *Service) runAlbumDownload(uuid string, tracks []gwTrack, bitrate string
 	}
 	sem := make(chan struct{}, concurrency)
 	var wg sync.WaitGroup
-	trackLoop:
+trackLoop:
 	for _, track := range tracks {
 		if ctx.Err() != nil {
 			break
@@ -636,7 +641,7 @@ func (s *Service) runAlbumDownload(uuid string, tracks []gwTrack, bitrate string
 			defer func() { <-sem }()
 			defer func() {
 				if r := recover(); r != nil {
-					slog.Error("[Deemix] album track worker panicked", "uuid", uuid, "track", track.SNG_TITLE, "panic", r)
+					slog.Error("[Deemix] album track worker panicked", "uuid", uuid, "track", track.SNG_TITLE, "panic", r, "stack", string(debug.Stack()))
 					mu.Lock()
 					failed++
 					if firstErr == "" {

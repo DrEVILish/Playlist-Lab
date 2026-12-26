@@ -311,6 +311,7 @@ func (h *AdminLogsHandler) stream(w http.ResponseWriter, r *http.Request) {
 			}
 			var buf strings.Builder
 			if err := h.Tmpl.partials.ExecuteTemplate(&buf, "adminLogEntry", e); err != nil {
+				// Not logged: the line would come straight back here.
 				continue
 			}
 			if err := writeSSEEvent(w, buf.String()); err != nil {
@@ -362,7 +363,7 @@ func logLimit(raw string) int {
 
 func (h *AdminLogsHandler) setLevel(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	_ = r.ParseForm()
+	logging.Check(r.ParseForm())
 	requested := r.FormValue("level")
 	if err := logging.SetLevel(requested); err != nil {
 		h.Notifications.Add(user.ID, notifications.TypeAction, "Set log level", err.Error(), notifications.StatusError, nil)
@@ -382,7 +383,7 @@ func (h *AdminLogsHandler) setLevel(w http.ResponseWriter, r *http.Request) {
 // leave it writing to a file nobody can read any more.
 func (h *AdminLogsHandler) clear(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	_ = r.ParseForm()
+	logging.Check(r.ParseForm())
 	failed := 0
 	for _, base := range []string{"combined", "error"} {
 		livePath := filepath.Join(h.LogDir, base+".log")

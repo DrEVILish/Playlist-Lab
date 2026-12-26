@@ -30,6 +30,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/browser"
 	"github.com/drevilish/playlist-lab/internal/services/medialist"
 )
@@ -217,6 +218,7 @@ func GetListItems(ctx context.Context, listURL string, limit int) ([]medialist.I
 func parseFilmSlugs(hrefsJSON string) []string {
 	var hrefs []string
 	if err := json.Unmarshal([]byte(hrefsJSON), &hrefs); err != nil {
+		logging.Check(err)
 		return nil
 	}
 	var slugs []string

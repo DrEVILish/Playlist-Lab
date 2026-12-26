@@ -61,7 +61,7 @@
         <td data-label="Album" class="text-muted missing-track-meta">{{if .Album.Valid}}{{.Album.String}}{{else}}&mdash;{{end}}</td>
         <td class="col-actions">
           <div class="cluster cluster-sm">
-            <button type="button" class="btn btn-secondary btn-sm" title="Search your Plex library for the right track" hx-get="/missing/{{.ID}}/match{{if $scope}}?listScope={{$scope}}{{end}}" hx-target="#modal-root" hx-swap="innerHTML">Match&hellip;</button>
+            <button type="button" class="btn btn-secondary btn-sm" title="Search your Plex library for the right track" hx-get="/missing/{{.ID}}/match{{if $scope}}?listScope={{$scope}}{{end}}" hx-preload="mousedown, touchstart" hx-target="#modal-root" hx-swap="innerHTML">Match&hellip;</button>
             {{if $deemix}}<button type="button" class="btn btn-primary btn-sm" title="Find this track on Deezer and download it with deemix" hx-post="/missing/{{.ID}}/deemix-download" hx-target="#notifications" hx-swap="innerHTML">Download</button>{{end}}
             <button type="button" class="btn btn-ghost btn-icon btn-sm" data-row-menu-trigger popovertarget="missing-menu-{{$scope}}-{{.ID}}" title="More actions" aria-label="More actions for {{.Title}}">
               <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>

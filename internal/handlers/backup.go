@@ -22,6 +22,7 @@ import (
 	"github.com/drevilish/playlist-lab/internal/adapters"
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/actionqueue"
 	"github.com/drevilish/playlist-lab/internal/services/importsvc"
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
@@ -47,7 +48,7 @@ func RegisterBackup(r chi.Router, mw *auth.Middleware, h *BackupHandler) {
 
 func (h *BackupHandler) page(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	userServer, _ := db.GetUserMusicServer(h.DB, user.ID)
+	userServer := logging.Value(db.GetUserMusicServer(h.DB, user.ID))
 	data := map[string]any{"User": user, "HasServer": userServer != nil && userServer.LibraryID.Valid}
 	if userServer != nil && userServer.LibraryID.Valid {
 		client := plexClient(h.PlexAuth.ClientID, user, userServer)
@@ -91,7 +92,7 @@ func (h *BackupHandler) export(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	userServer, err := db.GetUserMusicServer(h.DB, user.ID)
 	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
-		http.Error(w, "no Plex server selected", http.StatusBadRequest)
+		httpError(w, r, err, "no Plex server selected", http.StatusBadRequest)
 		return
 	}
 	client := plexClient(h.PlexAuth.ClientID, user, userServer)
@@ -103,7 +104,7 @@ func (h *BackupHandler) export(w http.ResponseWriter, r *http.Request) {
 	}
 	plexPlaylists, err := client.GetPlaylists()
 	if err != nil {
-		http.Error(w, "failed to load playlists from Plex", http.StatusBadGateway)
+		httpError(w, r, err, "failed to load playlists from Plex", http.StatusBadGateway)
 		return
 	}
 	byID := make(map[string]plex.Playlist, len(plexPlaylists))
@@ -149,12 +150,12 @@ func (h *BackupHandler) restore(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	userServer, err := db.GetUserMusicServer(h.DB, user.ID)
 	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
-		http.Error(w, "no Plex server selected", http.StatusBadRequest)
+		httpError(w, r, err, "no Plex server selected", http.StatusBadRequest)
 		return
 	}
 
 	if err := parseLimitedMultipart(w, r, maxImportFileSize); err != nil {
-		http.Error(w, "invalid or too-large file upload (50MB limit)", http.StatusBadRequest)
+		httpError(w, r, err, "invalid or too-large file upload (50MB limit)", http.StatusBadRequest)
 		return
 	}
 	if r.MultipartForm != nil {
@@ -162,7 +163,7 @@ func (h *BackupHandler) restore(w http.ResponseWriter, r *http.Request) {
 	}
 	file, header, err := r.FormFile("file")
 	if err != nil {
-		http.Error(w, "no backup file uploaded", http.StatusBadRequest)
+		httpError(w, r, err, "no backup file uploaded", http.StatusBadRequest)
 		return
 	}
 	defer file.Close()
@@ -173,7 +174,7 @@ func (h *BackupHandler) restore(w http.ResponseWriter, r *http.Request) {
 
 	var data backupFile
 	if err := json.NewDecoder(file).Decode(&data); err != nil || data.Version != 1 {
-		http.Error(w, "invalid backup file format", http.StatusBadRequest)
+		httpError(w, r, err, "invalid backup file format", http.StatusBadRequest)
 		return
 	}
 	if len(data.Playlists) == 0 {

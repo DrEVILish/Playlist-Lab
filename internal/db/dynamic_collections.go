@@ -10,6 +10,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"time"
+
+	"github.com/drevilish/playlist-lab/internal/logging"
 )
 
 // DynamicCollection mirrors the dynamic_collections table.
@@ -34,8 +36,8 @@ func (d DynamicCollection) ParsedExclude() []string { return parseStringList(d.E
 
 func parseStringList(v sql.NullString) []string {
 	var out []string
-	if v.Valid {
-		_ = json.Unmarshal([]byte(v.String), &out)
+	if v.String != "" {
+		logging.Check(json.Unmarshal([]byte(v.String), &out))
 	}
 	return out
 }

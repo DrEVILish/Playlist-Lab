@@ -16,6 +16,7 @@ import (
 
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/importreview"
 	"github.com/drevilish/playlist-lab/internal/services/importsvc"
 	"github.com/drevilish/playlist-lab/internal/services/matching"
@@ -28,6 +29,7 @@ func RegisterImportReview(r chi.Router, mw *auth.Middleware, h *ImportHandler) {
 		r.Use(mw.RequireAuth)
 		r.Post("/import/preview", h.preview)
 		r.Get("/import/preview/{sessionId}/status", h.previewStatus)
+		r.Get("/import/preview/{sessionId}/stream", h.previewStream)
 		r.Get("/import/review/{sessionId}/track/{idx}/search", h.reviewTrackSearch)
 		r.Post("/import/review/{sessionId}/track/{idx}/select", h.reviewTrackSelect)
 		r.Post("/import/review/{sessionId}/track/{idx}/skip", h.reviewTrackSkip)
@@ -41,18 +43,16 @@ func RegisterImportReview(r chi.Router, mw *auth.Middleware, h *ImportHandler) {
 // fetch (or re-use importsvc.ImportPlaylist's own stale-cache fallback) and
 // match sourceIdentifier's tracks against Plex. The fetch/match itself runs
 // in a background goroutine (importPreviewJob below) so this handler can
-// return immediately with a progress panel that polls
-// GET /import/preview/{sessionId}/status once a second until it's done -
-// same 1s-polling idea as cross-import's own progress panel
-// (cross_import.go's startMatch/matchStatus), chosen over both SSE (this
-// app reserves that for the notification bell) and the shared actionqueue
+// return immediately with a progress panel that follows
+// GET /import/preview/{sessionId}/stream until it's done, rather than
+// going through the shared actionqueue
 // (that would queue a click-and-see-results preview behind unrelated
 // background jobs from other users - a real regression for the single
 // most common action on this page). Renders progress/review, never
 // creates anything yet.
 func (h *ImportHandler) preview(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	_ = r.ParseForm()
+	logging.Check(r.ParseForm())
 	identifier := r.FormValue("identifier")
 	source := h.importSource(r.FormValue("source"), identifier)
 	customName := r.FormValue("playlistName")
@@ -67,7 +67,7 @@ func (h *ImportHandler) preview(w http.ResponseWriter, r *http.Request) {
 
 	userServer, err := db.GetUserMusicServer(h.DB, user.ID)
 	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
-		http.Error(w, "No music library selected. Please select a library first.", http.StatusBadRequest)
+		httpError(w, r, err, "No music library selected. Please select a library first.", http.StatusBadRequest)
 		return
 	}
 	client := plexClient(h.PlexAuth.ClientID, user, userServer)
@@ -111,23 +111,41 @@ func (h *ImportHandler) runPreview(ctx context.Context, userID int64, libraryID 
 	sess.SetProgress(importreview.Progress{Phase: "review"})
 }
 
-// previewStatus is the progress panel's poll target, mirroring
-// cross_import.go's matchStatus: hand off to the review partial once
-// runPreview reaches the "review" phase, otherwise re-render progress.
+// previewStatus answers the progress panel's fallback polling, used only
+// while previewStream is not connected.
 func (h *ImportHandler) previewStatus(w http.ResponseWriter, r *http.Request) {
-	user := auth.CurrentUser(r)
-	sess, ok := h.Reviews.Get(chi.URLParam(r, "sessionId"), user.ID)
-	if !ok {
-		http.Error(w, "review session not found or expired - try importing again", http.StatusNotFound)
-		return
+	sess, _ := h.Reviews.Get(chi.URLParam(r, "sessionId"), auth.CurrentUser(r).ID)
+	h.renderPreview(w, sess)
+}
+
+// previewStream pushes the progress panel, then the review list once
+// runPreview is done.
+func (h *ImportHandler) previewStream(w http.ResponseWriter, r *http.Request) {
+	sess, _ := h.Reviews.Get(chi.URLParam(r, "sessionId"), auth.CurrentUser(r).ID)
+	var changes <-chan struct{}
+	if sess != nil {
+		ch, unsubscribe := sess.Changed.Subscribe()
+		defer unsubscribe()
+		changes = ch
 	}
-	if sess.GetProgress().Phase == "review" {
+	streamFragment(w, r, changes, func(w http.ResponseWriter) bool { return h.renderPreview(w, sess) })
+}
+
+// renderPreview draws the session's current state and reports whether that
+// state is final. A nil session is one lost to a server restart or its age
+// limit.
+func (h *ImportHandler) renderPreview(w http.ResponseWriter, sess *importreview.Session) (done bool) {
+	id := ""
+	p := importreview.Progress{Phase: "error", Message: "this import is no longer available. Close this window and start it again."}
+	if sess != nil {
+		id, p = sess.ID, sess.GetProgress()
+	}
+	if p.Phase == "review" {
 		h.renderReview(w, sess)
-		return
+		return true
 	}
-	h.Tmpl.RenderPartial(w, "partials/import_preview_progress.html", map[string]any{
-		"SessionID": sess.ID, "Progress": sess.GetProgress(),
-	})
+	h.Tmpl.RenderPartial(w, "partials/import_preview_progress.html", map[string]any{"SessionID": id, "Progress": p})
+	return p.Phase == "error"
 }
 
 func (h *ImportHandler) renderReview(w http.ResponseWriter, sess *importreview.Session) {
@@ -171,13 +189,13 @@ func (h *ImportHandler) reviewTrackSearch(w http.ResponseWriter, r *http.Request
 
 	userServer, err := db.GetUserMusicServer(h.DB, user.ID)
 	if err != nil || userServer == nil {
-		http.Error(w, "no server selected", http.StatusBadRequest)
+		httpError(w, r, err, "no server selected", http.StatusBadRequest)
 		return
 	}
 	client := plexClient(h.PlexAuth.ClientID, user, userServer)
 	tracks, err := client.SearchTrack(q, userServer.LibraryID.String, "", "")
 	if err != nil {
-		http.Error(w, "search failed", http.StatusBadGateway)
+		httpError(w, r, err, "search failed", http.StatusBadGateway)
 		return
 	}
 	if len(tracks) > 20 {
@@ -193,7 +211,7 @@ func (h *ImportHandler) reviewTrackSelect(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	_ = r.ParseForm()
+	logging.Check(r.ParseForm())
 	ratingKey, title, trackArtist, album := r.FormValue("ratingKey"), r.FormValue("title"), r.FormValue("artist"), r.FormValue("album")
 	if ratingKey == "" {
 		http.Error(w, "ratingKey is required", http.StatusBadRequest)
@@ -232,7 +250,7 @@ func (h *ImportHandler) reviewTrackMove(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	_ = r.ParseForm()
+	logging.Check(r.ParseForm())
 	afterIndex, err := strconv.Atoi(r.FormValue("afterIndex"))
 	if err != nil {
 		http.Error(w, "invalid afterIndex", http.StatusBadRequest)
@@ -287,7 +305,7 @@ func (h *ImportHandler) confirmImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer sess.EndConfirm()
-	_ = r.ParseForm()
+	logging.Check(r.ParseForm())
 	playlistName := strings.Join(strings.Fields(r.FormValue("playlistName")), " ")
 	if playlistName == "" {
 		http.Error(w, "playlistName is required", http.StatusBadRequest)
@@ -298,7 +316,7 @@ func (h *ImportHandler) confirmImport(w http.ResponseWriter, r *http.Request) {
 
 	userServer, err := db.GetUserMusicServer(h.DB, user.ID)
 	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
-		http.Error(w, "No music library selected.", http.StatusBadRequest)
+		httpError(w, r, err, "No music library selected.", http.StatusBadRequest)
 		return
 	}
 	client := plexClient(h.PlexAuth.ClientID, user, userServer)
@@ -327,7 +345,7 @@ func (h *ImportHandler) confirmImport(w http.ResponseWriter, r *http.Request) {
 	if overwriteExisting {
 		playlists, err := client.GetPlaylists()
 		if err != nil {
-			http.Error(w, "Could not list existing playlists", http.StatusBadGateway)
+			httpError(w, r, err, "Could not list existing playlists", http.StatusBadGateway)
 			return
 		}
 		for _, p := range playlists {
@@ -349,6 +367,7 @@ func (h *ImportHandler) confirmImport(w http.ResponseWriter, r *http.Request) {
 			coverRequested = true
 			body, _, err := client.FetchMedia(original.Composite)
 			if err != nil {
+				logging.Check(err)
 				continue
 			}
 			cover, coverType, err = plex.ReadPoster(body)

@@ -1,11 +1,18 @@
 {{define "partials/missing_retry_status.html"}}
 {{if .Progress}}
-{{$p := .Progress}}
-{{if not $p.Err}}<div hx-get="/missing/retry-status" hx-trigger="every 2s" hx-target="closest [aria-live]" hx-swap="innerHTML"></div>{{end}}
-<p{{if $p.Err}} class="status status-error"{{end}}>
-  {{if $p.Err}}Retry failed: {{$p.Err}}
-  {{else}}Retrying missing tracks: {{$p.Current}} / {{$p.Total}}
-  {{end}}
-</p>
+<div hx-sse:connect="/missing/retry-status/stream" hx-sse:close="done" hx-swap="innerHTML">
+  {{template "missing_retry_line" .Progress}}
+</div>
+{{end}}
+{{end}}
+
+{{define "missing_retry_line"}}
+{{if not .}}
+<p>Retry finished.</p>
+{{else if .Err}}
+<p class="status status-error">Retry failed: {{.Err}}</p>
+{{else}}
+<span hidden hx-get="/missing/retry-status" hx-trigger="every[liveDown(this)] 2s" hx-target="closest [aria-live]" hx-swap="innerHTML"></span>
+<p>Retrying missing tracks: {{.Current}} / {{.Total}}</p>
 {{end}}
 {{end}}

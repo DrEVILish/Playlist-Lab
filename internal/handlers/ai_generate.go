@@ -15,6 +15,7 @@ import (
 
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/ai"
 	"github.com/drevilish/playlist-lab/internal/services/importsvc"
 	"github.com/drevilish/playlist-lab/internal/services/limiter"
@@ -25,7 +26,7 @@ import (
 
 func (h *ImportHandler) startAIImport(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	_ = r.ParseForm()
+	logging.Check(r.ParseForm())
 	prompt := r.FormValue("prompt")
 	if prompt == "" {
 		http.Error(w, "prompt is required", http.StatusBadRequest)
@@ -39,7 +40,7 @@ func (h *ImportHandler) startAIImport(w http.ResponseWriter, r *http.Request) {
 
 	settings, err := db.GetAISettings(h.DB, user.ID)
 	if err != nil {
-		http.Error(w, "failed to load AI settings", http.StatusInternalServerError)
+		httpError(w, r, err, "failed to load AI settings", http.StatusInternalServerError)
 		return
 	}
 	provider := settings.Provider
@@ -61,7 +62,7 @@ func (h *ImportHandler) startAIImport(w http.ResponseWriter, r *http.Request) {
 
 	userServer, err := db.GetUserMusicServer(h.DB, user.ID)
 	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
-		http.Error(w, "No library selected. Please go to Settings and select a music library first.", http.StatusBadRequest)
+		httpError(w, r, err, "No library selected. Please go to Settings and select a music library first.", http.StatusBadRequest)
 		return
 	}
 

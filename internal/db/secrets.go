@@ -64,6 +64,7 @@ func decryptSecretChecked(stored string) (string, bool) {
 	}
 	key := currentEncryptionKey()
 	if key == "" {
+		slog.Warn("stored secret cannot be read: no encryption key is set")
 		return "", false
 	}
 	decryptCacheMu.RLock()

@@ -6,8 +6,8 @@
 //
 // Retrying a large batch does a real Plex search per track and can take
 // well over a minute, so a retry runs detached from
-// the request that started it; the client polls GET /missing/retry-status
-// to watch progress. Deemix/Lidarr downloads and "Deemix All" instead run
+// the request that started it; the client follows
+// GET /missing/retry-status/stream to watch progress. Deemix/Lidarr downloads and "Deemix All" instead run
 // through the shared actionqueue+notifications pattern every other
 // background job in this app uses.
 package handlers
@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,6 +28,8 @@ import (
 
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
+	"github.com/drevilish/playlist-lab/internal/pulse"
 	"github.com/drevilish/playlist-lab/internal/services/actionqueue"
 	deemixsvc "github.com/drevilish/playlist-lab/internal/services/deemix"
 	lidarrsvc "github.com/drevilish/playlist-lab/internal/services/lidarr"
@@ -47,6 +50,7 @@ type MissingHandler struct {
 	mu            sync.Mutex
 	activeRetries map[int64]*retryProgress
 	pending       map[int64]map[int64]db.MissingTrack
+	retryChanged  pulse.Signal // fires on every change to activeRetries
 }
 
 // retryProgress is exported-field so html/template (used to render
@@ -66,6 +70,7 @@ func RegisterMissing(r chi.Router, mw *auth.Middleware, h *MissingHandler) {
 		r.Get("/missing/list", h.list)
 		r.Get("/missing/export", h.exportCSV)
 		r.Get("/missing/retry-status", h.retryStatus)
+		r.Get("/missing/retry-status/stream", h.retryStream)
 		r.Post("/missing/retry", h.retry)
 		r.Post("/missing/deemix-all", h.deemixAll)
 		r.Post("/missing/{id}/deemix-download", h.deemixDownload)
@@ -81,7 +86,7 @@ func RegisterMissing(r chi.Router, mw *auth.Middleware, h *MissingHandler) {
 }
 
 func (h *MissingHandler) matchingSettings(userID int64) matching.Settings {
-	raw, _ := db.GetMatchingSettingsJSON(h.DB, userID)
+	raw := logging.Value(db.GetMatchingSettingsJSON(h.DB, userID))
 	return matching.SettingsFromJSON(raw)
 }
 
@@ -155,7 +160,7 @@ func (h *MissingHandler) exportCSV(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	tracks, err := db.GetUserMissingTracks(h.DB, user.ID)
 	if err != nil {
-		http.Error(w, "Failed to load missing tracks", http.StatusInternalServerError)
+		httpError(w, r, err, "Failed to load missing tracks", http.StatusInternalServerError)
 		return
 	}
 
@@ -173,15 +178,30 @@ func (h *MissingHandler) exportCSV(w http.ResponseWriter, r *http.Request) {
 	cw.Flush()
 }
 
-func (h *MissingHandler) renderRetryStatus(w http.ResponseWriter, userID int64) {
+func (h *MissingHandler) retryProgress(userID int64) *retryProgress {
 	h.mu.Lock()
-	var progress *retryProgress
+	defer h.mu.Unlock()
 	if p := h.activeRetries[userID]; p != nil {
 		cp := *p
-		progress = &cp
+		return &cp
 	}
-	h.mu.Unlock()
-	h.Tmpl.RenderPartial(w, "partials/missing_retry_status.html", map[string]any{"Progress": progress})
+	return nil
+}
+
+func (h *MissingHandler) renderRetryStatus(w http.ResponseWriter, userID int64) {
+	h.Tmpl.RenderPartial(w, "partials/missing_retry_status.html", map[string]any{"Progress": h.retryProgress(userID)})
+}
+
+// retryStream pushes a running retry's progress until it ends.
+func (h *MissingHandler) retryStream(w http.ResponseWriter, r *http.Request) {
+	user := auth.CurrentUser(r)
+	changes, unsubscribe := h.retryChanged.Subscribe()
+	defer unsubscribe()
+	streamFragment(w, r, changes, func(w http.ResponseWriter) bool {
+		p := h.retryProgress(user.ID)
+		h.Tmpl.RenderPartial(w, "missing_retry_line", p)
+		return p == nil || p.Err != ""
+	})
 }
 
 func (h *MissingHandler) retryStatus(w http.ResponseWriter, r *http.Request) {
@@ -193,11 +213,11 @@ func (h *MissingHandler) retryStatus(w http.ResponseWriter, r *http.Request) {
 // tracks, a specific set, or everything, in the background.
 func (h *MissingHandler) retry(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	_ = r.ParseForm()
+	logging.Check(r.ParseForm())
 
 	all, err := db.GetUserMissingTracks(h.DB, user.ID)
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		httpError(w, r, err, "internal error", http.StatusInternalServerError)
 		return
 	}
 	var toRetry []db.MissingTrack
@@ -246,7 +266,7 @@ func (h *MissingHandler) retry(w http.ResponseWriter, r *http.Request) {
 
 	userServer, err := db.GetUserMusicServer(h.DB, user.ID)
 	if err != nil || userServer == nil {
-		http.Error(w, "No server selected. Please select a server first.", http.StatusBadRequest)
+		httpError(w, r, err, "No server selected. Please select a server first.", http.StatusBadRequest)
 		return
 	}
 
@@ -254,6 +274,7 @@ func (h *MissingHandler) retry(w http.ResponseWriter, r *http.Request) {
 	existing := h.activeRetries[user.ID]
 	if existing != nil && existing.Err != "" {
 		delete(h.activeRetries, user.ID)
+		h.retryChanged.Notify()
 		existing = nil
 	}
 	if existing != nil {
@@ -277,6 +298,7 @@ func (h *MissingHandler) retry(w http.ResponseWriter, r *http.Request) {
 	// the same tracks. Reserving it here, still under the same lock as the
 	// check above, closes that window.
 	h.activeRetries[user.ID] = &retryProgress{Total: len(toRetry)}
+	h.retryChanged.Notify()
 	h.mu.Unlock()
 
 	goRecover("missing-track retry", func() {
@@ -314,12 +336,14 @@ func (h *MissingHandler) startRetryChain(userID int64, user *db.User, userServer
 	}
 	h.mu.Lock()
 	h.activeRetries[userID] = &retryProgress{Total: len(tracks)}
+	h.retryChanged.Notify()
 	h.mu.Unlock()
 	defer func() {
 		if r := recover(); r != nil {
-			slog.Error("Missing-track retry chain panicked", "panic", r, "userId", userID)
+			slog.Error("Missing-track retry chain panicked", "panic", r, "userId", userID, "stack", string(debug.Stack()))
 			h.mu.Lock()
 			delete(h.activeRetries, userID)
+			h.retryChanged.Notify()
 			delete(h.pending, userID)
 			h.mu.Unlock()
 			panic(r)
@@ -344,6 +368,7 @@ func (h *MissingHandler) startRetryChain(userID int64, user *db.User, userServer
 			}
 			next.Err = err.Error()
 			h.activeRetries[userID] = &next
+			h.retryChanged.Notify()
 			delete(h.pending, userID)
 			h.mu.Unlock()
 			status, detail := notifications.StatusError, err.Error()
@@ -361,12 +386,13 @@ func (h *MissingHandler) startRetryChain(userID int64, user *db.User, userServer
 			delete(h.pending, userID)
 			if len(queue) == 0 {
 				delete(h.activeRetries, userID)
+				h.retryChanged.Notify()
 				h.mu.Unlock()
 				break
 			}
 			h.mu.Unlock()
 
-			stillMissing, _ := db.GetUserMissingTracks(h.DB, userID)
+			stillMissing := logging.Value(db.GetUserMissingTracks(h.DB, userID))
 			stillMissingIDs := map[int64]bool{}
 			for _, t := range stillMissing {
 				stillMissingIDs[t.ID] = true
@@ -379,6 +405,7 @@ func (h *MissingHandler) startRetryChain(userID int64, user *db.User, userServer
 			if len(batch) > 0 {
 				h.mu.Lock()
 				h.activeRetries[userID] = &retryProgress{Total: len(batch)}
+				h.retryChanged.Notify()
 				h.mu.Unlock()
 				// The notification keeps the first batch's title; it is not
 				// renamed (via Patch.Title) to the follow-up batch's playlist.
@@ -400,7 +427,7 @@ func (h *MissingHandler) runRetryBatch(userID int64, user *db.User, userServer *
 		sourceTracks[i] = matching.Track{Title: t.Title, Artist: t.Artist, Album: t.Album.String}
 	}
 
-	manualMatches, _ := db.GetUserManualMatches(h.DB, userID)
+	manualMatches := logging.Value(db.GetUserManualMatches(h.DB, userID))
 	remembered := make([]matching.RememberedMatch, len(manualMatches))
 	for i, m := range manualMatches {
 		remembered[i] = matching.RememberedMatch{Title: m.Title, Artist: m.Artist, Album: m.Album.String, PlexRatingKey: m.PlexRatingKey}
@@ -411,6 +438,7 @@ func (h *MissingHandler) runRetryBatch(userID int64, user *db.User, userServer *
 	progress := func(current, total int) {
 		h.mu.Lock()
 		h.activeRetries[userID] = &retryProgress{Current: current, Total: total}
+		h.retryChanged.Notify()
 		h.mu.Unlock()
 		detail := fmt.Sprintf("%d of %d", current, total)
 		pct := 0
@@ -454,7 +482,7 @@ func (h *MissingHandler) deemixDownload(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	userServer, _ := db.GetUserMusicServer(h.DB, user.ID)
+	userServer := logging.Value(db.GetUserMusicServer(h.DB, user.ID))
 	settings := h.matchingSettings(user.ID)
 
 	result, err := h.queueDeemixForTrack(user.ID, user, userServer, track, settings)
@@ -533,7 +561,7 @@ func firstArtistName(artist string) string {
 func (h *MissingHandler) deemixAll(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
+		httpError(w, r, err, "invalid form", http.StatusBadRequest)
 		return
 	}
 	var playlistID int64
@@ -559,7 +587,7 @@ func (h *MissingHandler) deemixAll(w http.ResponseWriter, r *http.Request) {
 
 	userServer, err := db.GetUserMusicServer(h.DB, user.ID)
 	if err != nil || userServer == nil {
-		http.Error(w, "No server selected. Please select a server first.", http.StatusBadRequest)
+		httpError(w, r, err, "No server selected. Please select a server first.", http.StatusBadRequest)
 		return
 	}
 	settings := h.matchingSettings(user.ID)
@@ -574,6 +602,7 @@ func (h *MissingHandler) deemixAll(w http.ResponseWriter, r *http.Request) {
 			retryBusy := h.activeRetries[user.ID] != nil && h.activeRetries[user.ID].Err == ""
 			if !retryBusy {
 				h.activeRetries[user.ID] = &retryProgress{Total: len(stillMissing)}
+				h.retryChanged.Notify()
 			}
 			h.mu.Unlock()
 			if !retryBusy {
@@ -684,7 +713,7 @@ func goRecover(name string, fn func()) {
 		defer backgroundWG.Done()
 		defer func() {
 			if r := recover(); r != nil {
-				slog.Error("background goroutine panicked", "component", "handlers", "name", name, "panic", r)
+				slog.Error("background goroutine panicked", "component", "handlers", "name", name, "panic", r, "stack", string(debug.Stack()))
 			}
 		}()
 		fn()
@@ -705,7 +734,7 @@ func (h *MissingHandler) lidarrDownload(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	userServer, _ := db.GetUserMusicServer(h.DB, user.ID)
+	userServer := logging.Value(db.GetUserMusicServer(h.DB, user.ID))
 
 	firstArtist := firstArtistName(track.Artist)
 	artistLookup, err := h.Lidarr.FindArtist(firstArtist)
@@ -723,7 +752,7 @@ func (h *MissingHandler) lidarrDownload(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	album, _ := h.Lidarr.FindAlbumForArtist(artistID, track.Album.String)
+	album := logging.Value(h.Lidarr.FindAlbumForArtist(artistID, track.Album.String))
 	var albumID int
 	if album != nil {
 		albumID = album.ID
@@ -760,6 +789,7 @@ func (h *MissingHandler) lidarrDownload(w http.ResponseWriter, r *http.Request) 
 func (h *MissingHandler) findMissingTrack(userID, trackID int64) (db.MissingTrack, bool) {
 	all, err := db.GetUserMissingTracks(h.DB, userID)
 	if err != nil {
+		logging.Check(err)
 		return db.MissingTrack{}, false
 	}
 	for _, t := range all {
@@ -779,7 +809,7 @@ func (h *MissingHandler) rematch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid track id", http.StatusBadRequest)
 		return
 	}
-	_ = r.ParseForm()
+	logging.Check(r.ParseForm())
 	ratingKey := r.FormValue("ratingKey")
 	if ratingKey == "" {
 		http.Error(w, "ratingKey is required", http.StatusBadRequest)
@@ -792,7 +822,7 @@ func (h *MissingHandler) rematch(w http.ResponseWriter, r *http.Request) {
 	}
 	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
 	if err != nil || userServer == nil {
-		http.Error(w, "No server selected", http.StatusBadRequest)
+		httpError(w, r, err, "No server selected", http.StatusBadRequest)
 		return
 	}
 
@@ -802,7 +832,7 @@ func (h *MissingHandler) rematch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Failed to add track to playlist", http.StatusInternalServerError)
 		return
 	}
-	_ = db.RecordManualMatch(h.DB, user.ID, track.Title, track.Artist, track.Album.String, ratingKey)
+	logging.Check(db.RecordManualMatch(h.DB, user.ID, track.Title, track.Artist, track.Album.String, ratingKey))
 	slog.Info("Missing track manually rematched", "userId", user.ID, "trackId", trackID, "ratingKey", ratingKey)
 	h.Notifications.Add(user.ID, notifications.TypeAction, "Rematch track", track.Artist+" - "+track.Title, notifications.StatusSuccess, nil)
 
@@ -826,7 +856,7 @@ func (h *MissingHandler) replaceSimilar(w http.ResponseWriter, r *http.Request) 
 	}
 	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
 	if err != nil || userServer == nil || userServer.LibraryID.String == "" {
-		http.Error(w, "No server selected", http.StatusBadRequest)
+		httpError(w, r, err, "No server selected", http.StatusBadRequest)
 		return
 	}
 
@@ -834,14 +864,14 @@ func (h *MissingHandler) replaceSimilar(w http.ResponseWriter, r *http.Request) 
 	if err != nil || artist == nil || artist.RatingKey == "" {
 		msg := fmt.Sprintf("No artist matching %q found in your Plex library", track.Artist)
 		h.Notifications.Add(user.ID, notifications.TypeAction, "Find similar track", msg, notifications.StatusError, nil)
-		http.Error(w, msg, http.StatusNotFound)
+		httpError(w, r, err, msg, http.StatusNotFound)
 		return
 	}
 	seedTracks, err := client.GetArtistPopularTracks(userServer.LibraryID.String, artist.RatingKey, 1)
 	if err != nil || len(seedTracks) == 0 {
 		msg := fmt.Sprintf("%q has no tracks in your Plex library to seed a similarity search from", track.Artist)
 		h.Notifications.Add(user.ID, notifications.TypeAction, "Find similar track", msg, notifications.StatusError, nil)
-		http.Error(w, msg, http.StatusNotFound)
+		httpError(w, r, err, msg, http.StatusNotFound)
 		return
 	}
 	candidates, err := client.GetSonicallySimilarTracks(seedTracks[0].RatingKey, userServer.LibraryID.String, plex.SonicSimilarOptions{MaxDistance: 0.25, Limit: 10})
@@ -889,7 +919,7 @@ func (h *MissingHandler) replaceSimilar(w http.ResponseWriter, r *http.Request) 
 // renderGroups renders every missing track grouped by playlist, or (with
 // playlistID != 0) just that one playlist's, for the inline expando row.
 func (h *MissingHandler) renderGroups(w http.ResponseWriter, userID, playlistID int64) {
-	tracks, _ := db.GetUserMissingTracks(h.DB, userID)
+	tracks := logging.Value(db.GetUserMissingTracks(h.DB, userID))
 	if playlistID != 0 {
 		filtered := make([]db.MissingTrack, 0, len(tracks))
 		for _, t := range tracks {
@@ -941,14 +971,14 @@ func (h *MissingHandler) deleteTrack(w http.ResponseWriter, r *http.Request) {
 // id from the URL path.
 func (h *MissingHandler) bulkRemove(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	_ = r.ParseForm()
+	logging.Check(r.ParseForm())
 	ids := r.Form["missingId"]
 	if len(ids) == 0 {
 		ids = r.Form["id"]
 	}
 	all, err := db.GetUserMissingTracks(h.DB, user.ID)
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		httpError(w, r, err, "internal error", http.StatusInternalServerError)
 		return
 	}
 	owned := make(map[int64]bool, len(all))
@@ -987,7 +1017,7 @@ func (h *MissingHandler) clearPlaylist(w http.ResponseWriter, r *http.Request) {
 	}
 	playlist, err := db.GetPlaylistByID(h.DB, playlistID)
 	if err != nil || playlist == nil {
-		http.Error(w, "playlist not found", http.StatusNotFound)
+		httpError(w, r, err, "playlist not found", http.StatusNotFound)
 		return
 	}
 	if playlist.UserID != user.ID {

@@ -88,10 +88,10 @@ func TestPreview_RendersReviewListFromMatchedAndUnmatched(t *testing.T) {
 		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
 	}
 	// preview() now hands back a progress panel immediately and runs the
-	// fetch/match in a background goroutine (so the UI can poll live
-	// progress) - a session must exist right away for that poll to find,
+	// fetch/match in a background goroutine (so the UI can follow live
+	// progress) - a session must exist right away for the stream to find,
 	// but the review list itself only appears once the goroutine finishes.
-	sessionID := strings.SplitN(strings.SplitN(rec.Body.String(), "/import/preview/", 2)[1], "/status", 2)[0]
+	sessionID := strings.SplitN(strings.SplitN(rec.Body.String(), "/import/preview/", 2)[1], "/stream", 2)[0]
 	if _, ok := h.Reviews.Get(sessionID, user.ID); !ok {
 		t.Fatalf("want a review session created for %q", sessionID)
 	}

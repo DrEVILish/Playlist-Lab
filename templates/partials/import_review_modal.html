@@ -2,7 +2,7 @@
      panel - matching never finishes within one request) in the app's
      standard modal chrome, same pattern as every other "next step" modal
      transition here (import_file_modal.html, collection_presets.html's
-     preset-to-create-form). Every response AFTER this one - previewStatus's poll, and every
+     preset-to-create-form). Every response AFTER this one - previewStream's pushes, and every
      review-row action (skip/select/move) - re-renders only the inner
      #import-review div via outerHTML, so this outer shell is never
      re-emitted and never nests inside itself. It is, however, opened with
@@ -19,7 +19,9 @@
       <button type="button" class="btn-close" onclick="closeTopModal()" aria-label="Close"></button>
     </div>
     <div class="stack advanced-mix-content">
-      {{template "partials/import_preview_progress.html" .}}
+      <div hx-sse:connect="/import/preview/{{.SessionID}}/stream" hx-sse:close="done" hx-swap="innerHTML">
+        {{template "partials/import_preview_progress.html" .}}
+      </div>
     </div>
   </div>
 </div>

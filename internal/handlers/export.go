@@ -19,6 +19,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/drevilish/playlist-lab/internal/auth"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/plex"
 )
 
@@ -41,7 +42,7 @@ var exportFormats = map[string]string{
 func (h *PlaylistsHandler) export(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	plexID := chi.URLParam(r, "plexId")
-	_ = r.ParseForm()
+	logging.Check(r.ParseForm())
 	format := r.FormValue("format")
 	contentType, ok := exportFormats[format]
 	if !ok {
@@ -58,7 +59,7 @@ func (h *PlaylistsHandler) export(w http.ResponseWriter, r *http.Request) {
 
 	client, userServer, err := musicClient(h.DB, h.PlexAuth.ClientID, user)
 	if err != nil || userServer == nil {
-		http.Error(w, "no server selected", http.StatusBadRequest)
+		httpError(w, r, err, "no server selected", http.StatusBadRequest)
 		return
 	}
 
@@ -74,7 +75,7 @@ func (h *PlaylistsHandler) export(w http.ResponseWriter, r *http.Request) {
 
 	tracks, err := client.GetPlaylistTracks(plexID)
 	if err != nil {
-		http.Error(w, "Failed to load playlist tracks", http.StatusBadGateway)
+		httpError(w, r, err, "Failed to load playlist tracks", http.StatusBadGateway)
 		return
 	}
 

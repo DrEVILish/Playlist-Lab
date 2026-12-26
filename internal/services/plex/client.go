@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/limiter"
 )
 
@@ -324,12 +325,12 @@ const (
 // Plex server survive across the per-request/per-schedule NewClient calls.
 // http.DefaultTransport keeps only 2 idle connections per host, fewer than
 // limiter.Plex lets run at once, so most requests re-dialed (and re-did TLS).
-var plexTransport = func() *http.Transport {
+var plexTransport = func() http.RoundTripper {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.MaxIdleConns = 64
 	t.MaxIdleConnsPerHost = 16
 	t.IdleConnTimeout = 90 * time.Second
-	return t
+	return logging.Transport(t)
 }()
 
 func NewClient(serverURL, token, clientID, product string) *Client {
@@ -522,6 +523,7 @@ func (c *Client) GetPlaylist(playlistID string) (*Playlist, error) {
 	}
 	playlists, err := decodePlaylists(mc.MediaContainer.Metadata)
 	if err != nil || len(playlists) == 0 {
+		logging.Check(err)
 		return nil, fmt.Errorf("playlist %w", ErrNotFound)
 	}
 	return &playlists[0], nil
@@ -535,6 +537,7 @@ func (c *Client) CreatePlaylist(name, libraryURI string, trackURIs []string) (*P
 	}
 	playlists, err := decodePlaylists(mc.MediaContainer.Metadata)
 	if err != nil || len(playlists) == 0 {
+		logging.Check(err)
 		return nil, fmt.Errorf("failed to create playlist - no playlist returned")
 	}
 	if len(trackURIs) > 0 {

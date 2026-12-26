@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/drevilish/playlist-lab/internal/logging"
 )
 
 // sanitizeName strips characters illegal in filenames on common
@@ -47,6 +49,7 @@ func sanitizeName(name, replacement string) string {
 func withinDir(baseDir, target string) bool {
 	rel, err := filepath.Rel(filepath.Clean(baseDir), filepath.Clean(target))
 	if err != nil {
+		logging.Check(err)
 		return false
 	}
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)

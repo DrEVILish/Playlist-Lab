@@ -219,6 +219,13 @@
     htmx.config.noSwap = [204, 304, '4xx', '5xx'];
     // htmax's history cache would show stale lists on Back and keep form values in sessionStorage.
     htmx.config.historyCache.disable = true;
+  </script>
+  <!-- Fetch a main page while its link is being pointed at. Browsers without
+       speculation rules ignore this. -->
+  <script type="speculationrules">
+  {"prefetch": [{"where": {"selector_matches": ".nav-item, #mobile-nav-menu a"}, "eagerness": "moderate"}]}
+  </script>
+  <script>
 
     // Browser-side failures go to the server log too (POST /client-errors),
     // so something a user only saw as a toast can still be fixed later.
@@ -286,6 +293,20 @@
       if (mqTouchLandscape.addEventListener) mqTouchLandscape.addEventListener('change', syncResponsive);
     })();
 
+    // Live connections (hx-sse:connect) push updates. Elements inside one may
+    // poll as a fallback with hx-trigger="every[liveDown(this)] 2s", which
+    // only fires while the connection is not delivering.
+    window.liveDown = function (el) { return !el.closest('[data-live]'); };
+    document.addEventListener('htmx:sse:after:message', function (e) { e.target.setAttribute('data-live', ''); });
+    ['htmx:sse:before:connection', 'htmx:sse:close'].forEach(function (name) {
+      document.addEventListener(name, function (e) { e.target.removeAttribute('data-live'); });
+    });
+    // Only refusals are worth a log line: a dropped network is reported by
+    // nobody or by everybody, and every page change ends the streams.
+    document.addEventListener('htmx:sse:error', function (e) {
+      if (e.detail.status) reportClientError('live', 'connection refused with status ' + e.detail.status, e.target.getAttribute('hx-sse:connect'));
+    });
+
     // htmx 4 event names (htmx:after:request, htmx:response:error,
     // htmx:error), not htmx 2's camelCase ones. Pending feedback needs no
     // script: core styles .htmx-request (dimmed, clicks blocked).
@@ -309,6 +330,8 @@
         var ctx = e.detail.ctx;
         if (!ctx) return;
         var msg = (ctx.text || '').trim();
+        var live = ctx.sourceElement && ctx.sourceElement.getAttribute('hx-sse:connect');
+        if (live) { reportClientError('live', 'connection refused with status ' + ctx.response.status, live); return; }
         // Plex rejected the account's token: nothing will work until the
         // user signs in again, so go there (the login page confirms it with
         // Plex before ending the session).
@@ -368,9 +391,9 @@
       </button>
       <div class="context-menu" popover id="account-menu" role="menu">
         <a class="context-menu-item{{if eq .Path "/settings"}} is-active{{end}}" role="menuitem" href="/settings">Settings</a>
-        <a class="context-menu-item" role="menuitem" href="/playlists/shared-with-me" hx-get="/playlists/shared-with-me" hx-target="#modal-root" hx-swap="innerHTML">Shared with me</a>
-        <a class="context-menu-item" role="menuitem" href="/status" hx-get="/status" hx-target="#modal-root" hx-swap="innerHTML">Status &amp; reports</a>
-        <a class="context-menu-item" role="menuitem" href="/backup" hx-get="/backup" hx-target="#modal-root" hx-swap="innerHTML">Backup &amp; restore</a>
+        <a class="context-menu-item" role="menuitem" href="/playlists/shared-with-me" hx-get="/playlists/shared-with-me" hx-preload="mouseenter, touchstart" hx-target="#modal-root" hx-swap="innerHTML">Shared with me</a>
+        <a class="context-menu-item" role="menuitem" href="/status" hx-get="/status" hx-preload="mouseenter, touchstart" hx-target="#modal-root" hx-swap="innerHTML">Status &amp; reports</a>
+        <a class="context-menu-item" role="menuitem" href="/backup" hx-get="/backup" hx-preload="mouseenter, touchstart" hx-target="#modal-root" hx-swap="innerHTML">Backup &amp; restore</a>
         <div class="context-menu-divider" role="separator"></div>
         <form hx-post="/auth/logout"><button type="submit" class="context-menu-item" role="menuitem">Log out</button></form>
       </div>

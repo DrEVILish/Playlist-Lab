@@ -1,7 +1,15 @@
+{{/* The live connection redraws only the list, so a notice stays until the
+     next action. innerMorph keeps buttons in place under the pointer. */}}
 {{define "partials/downloads_queue.html"}}
-{{if .HasActive}}<div hx-get="/downloads/queue" hx-trigger="every 2s" hx-target="#downloads-queue" hx-swap="innerHTML"></div>{{end}}
 {{if .Notice}}<div class="alert alert-success">{{.Notice}}</div>{{end}}
 {{if .Error}}<div class="alert alert-danger">{{.Error}}</div>{{end}}
+<div class="stack stack-sm" hx-sse:connect="/downloads/queue/stream" hx-swap="innerMorph">
+  {{template "downloads_queue_items" .}}
+</div>
+{{end}}
+
+{{define "downloads_queue_items"}}
+{{if .HasActive}}<span id="downloads-poll" hidden hx-get="/downloads/queue" hx-trigger="every[liveDown(this)] 2s" hx-target="#downloads-queue" hx-swap="innerHTML"></span>{{end}}
 {{if .HasFinished}}
 <div class="cluster">
   <button type="button" class="btn btn-secondary btn-sm push"
@@ -16,7 +24,7 @@
 {{else}}
 <div class="list">
   {{range .Items}}
-  <div class="list-item stack stack-sm is-items-stretch">
+  <div id="download-{{.UUID}}" class="list-item stack stack-sm is-items-stretch">
     <div class="row is-items-center is-justify-between is-wrap">
       <div class="stack stack-sm">
         <div class="list-item-title">{{if .Item.Artist}}{{.Item.Artist}} &mdash; {{end}}{{.Item.Title}}</div>

@@ -18,6 +18,7 @@ import (
 
 	"github.com/drevilish/playlist-lab/internal/crypto"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 )
 
 var errDecryptCredentials = errors.New("failed to decrypt Spotify credentials")
@@ -118,14 +119,14 @@ func refreshToken(ctx context.Context, sqlDB *sql.DB, secret string, userID int6
 	clientID, clientSecret, err := getCredentials(sqlDB, secret, userID)
 	if err != nil {
 		if errors.Is(err, errDecryptCredentials) {
-			_ = db.ClearSpotifyCredentials(sqlDB, userID)
+			logging.Check(db.ClearSpotifyCredentials(sqlDB, userID))
 		}
 		return "", err
 	}
 
 	refreshTok, err := crypto.Decrypt(encryptedRefreshToken, secret)
 	if err != nil {
-		_ = db.ClearSpotifyTokens(sqlDB, userID)
+		logging.Check(db.ClearSpotifyTokens(sqlDB, userID))
 		return "", fmt.Errorf("failed to decrypt Spotify refresh token: %w", err)
 	}
 
@@ -134,7 +135,7 @@ func refreshToken(ctx context.Context, sqlDB *sql.DB, secret string, userID int6
 	if err != nil {
 		var tokErr *TokenError
 		if errors.As(err, &tokErr) && tokErr.Permanent() {
-			_ = db.ClearSpotifyTokens(sqlDB, userID)
+			logging.Check(db.ClearSpotifyTokens(sqlDB, userID))
 		}
 		return "", err
 	}

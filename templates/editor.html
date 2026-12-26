@@ -32,12 +32,12 @@
         {{end}}
         {{if $header.ScheduleID}}
         <button type="button" class="badge badge-button{{if $header.ScheduleFailed}} badge-warning{{end}}" title="Edit schedule"
-          hx-get="/playlists/{{$plexId}}/schedule" hx-target="#modal-root" hx-swap="innerHTML">
+          hx-get="/playlists/{{$plexId}}/schedule" hx-preload="mouseenter, touchstart" hx-target="#modal-root" hx-swap="innerHTML">
           <span class="lamp{{with lampState $header.LastRunStatus}} {{.}}{{end}}"></span>
           {{$header.Frequency}}{{if $header.NextRun}}, next {{$header.NextRun}}{{end}}
         </button>
         {{else}}
-        <button type="button" class="badge badge-button" title="Refresh this playlist from its source on a schedule" hx-get="/playlists/{{$plexId}}/schedule" hx-target="#modal-root" hx-swap="innerHTML">Set schedule</button>
+        <button type="button" class="badge badge-button" title="Refresh this playlist from its source on a schedule" hx-get="/playlists/{{$plexId}}/schedule" hx-preload="mouseenter, touchstart" hx-target="#modal-root" hx-swap="innerHTML">Set schedule</button>
         {{end}}
         {{end}}
       </p>
@@ -84,7 +84,7 @@
         <button type="button" class="context-menu-item" role="menuitem" hx-post="/missing/deemix-all" hx-vals='{"playlistId":"{{.DBID}}"}' hx-target="#notifications" hx-swap="innerHTML" hx-confirm="Retry matching, then download all {{$header.MissingCount}} missing track(s) in &quot;{{.Name}}&quot; with deemix?">Download all missing</button>
         {{end}}
         <div class="context-menu-divider"></div>
-        <button type="button" class="context-menu-item" role="menuitem" hx-get="/playlists/{{$plexId}}/share" hx-target="#modal-root" hx-swap="innerHTML">Share&hellip;</button>
+        <button type="button" class="context-menu-item" role="menuitem" hx-get="/playlists/{{$plexId}}/share" hx-preload="mouseenter, touchstart" hx-target="#modal-root" hx-swap="innerHTML">Share&hellip;</button>
         <div class="context-menu-divider"></div>
         <button type="button" class="context-menu-item is-danger" role="menuitem" hx-delete="/playlists/{{$plexId}}" hx-confirm="Delete &quot;{{.Name}}&quot; from Plex? This can't be undone.">Delete playlist</button>
       </div>

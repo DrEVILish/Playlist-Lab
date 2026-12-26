@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/drevilish/playlist-lab/internal/adapters"
+	"github.com/drevilish/playlist-lab/internal/pulse"
 )
 
 type Phase string
@@ -54,6 +55,7 @@ type Session struct {
 	TargetID     string
 	PlaylistName string
 	CreatedAt    time.Time
+	Changed      pulse.Signal // fires on every phase or progress change
 
 	Progress Progress
 	Results  []adapters.MatchResult
@@ -66,6 +68,7 @@ func (s *Session) SetProgress(p Progress) {
 	s.mu.Lock()
 	if s.Progress.Phase != PhaseCancelled && s.Progress.Phase != PhaseExecuting {
 		s.Progress = p
+		s.Changed.Notify()
 	}
 	s.mu.Unlock()
 }
@@ -96,6 +99,7 @@ func (s *Session) SetResults(results []adapters.MatchResult) bool {
 	}
 	s.Results = results
 	s.Progress.Phase = PhaseReview
+	s.Changed.Notify()
 	return true
 }
 
@@ -144,6 +148,7 @@ func (s *Session) Cancel() (notificationID string, changed bool) {
 		return "", false
 	}
 	s.Progress.Phase = PhaseCancelled
+	s.Changed.Notify()
 	s.Results = nil
 	if s.stopMatching != nil {
 		s.stopMatching()

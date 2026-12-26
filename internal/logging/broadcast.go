@@ -8,7 +8,7 @@ import (
 // broadcaster fans out each formatted log line to every subscribed admin
 // Logs viewer (live-tail instead of polling). It's an
 // io.Writer so it can sit alongside the stdout/combined.log/error.log
-// handlers in Setup's multiHandler - slog.NewJSONHandler already does all
+// handlers in Setup's multi-handler - slog.NewJSONHandler already does all
 // the formatting work; this just captures a copy of each line instead of
 // writing it anywhere persistent.
 type broadcaster struct {

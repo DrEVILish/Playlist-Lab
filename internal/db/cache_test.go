@@ -82,8 +82,8 @@ func TestDeleteOldCache(t *testing.T) {
 	sqlDB := newTestDB(t)
 	now := time.Now().Unix()
 
-	fresh := now - 3600     // 1 hour old
-	stale := now - 3*86400  // 3 days old
+	fresh := now - 3600    // 1 hour old
+	stale := now - 3*86400 // 3 days old
 
 	insert := func(sourceID string, scrapedAt int64) {
 		_, err := sqlDB.Exec(

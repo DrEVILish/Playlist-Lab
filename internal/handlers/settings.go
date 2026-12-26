@@ -26,6 +26,7 @@ import (
 
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/ai"
 	"github.com/drevilish/playlist-lab/internal/services/matching"
 	"github.com/drevilish/playlist-lab/internal/services/mixes"
@@ -69,16 +70,16 @@ var processStartedAt = time.Now()
 
 func (h *SettingsHandler) page(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	matchingJSON, _ := db.GetMatchingSettingsJSON(h.DB, user.ID)
-	mixJSON, _ := db.GetMixSettingsJSON(h.DB, user.ID)
-	aiSettings, _ := db.GetAISettings(h.DB, user.ID)
-	isAdmin, _ := db.IsAdmin(h.DB, user.ID)
-	userServer, _ := db.GetUserMusicServer(h.DB, user.ID)
-	textScale, _ := db.GetTextScale(h.DB, user.ID)
-	theme, _ := db.GetTheme(h.DB, user.ID)
-	themeVariant, _ := db.GetThemeVariant(h.DB, user.ID)
+	matchingJSON := logging.Value(db.GetMatchingSettingsJSON(h.DB, user.ID))
+	mixJSON := logging.Value(db.GetMixSettingsJSON(h.DB, user.ID))
+	aiSettings := logging.Value(db.GetAISettings(h.DB, user.ID))
+	isAdmin := logging.Value(db.IsAdmin(h.DB, user.ID))
+	userServer := logging.Value(db.GetUserMusicServer(h.DB, user.ID))
+	textScale := logging.Value(db.GetTextScale(h.DB, user.ID))
+	theme := logging.Value(db.GetTheme(h.DB, user.ID))
+	themeVariant := logging.Value(db.GetThemeVariant(h.DB, user.ID))
 	theme, themeVariant = themeSelection(theme, themeVariant)
-	themeTints, _ := db.GetThemeTints(h.DB, user.ID)
+	themeTints := logging.Value(db.GetThemeTints(h.DB, user.ID))
 
 	h.Tmpl.RenderPage(w, r, "settings", map[string]any{
 		"User":      user,
@@ -120,6 +121,7 @@ func (h *SettingsHandler) scanLibrary(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	userServer, err := db.GetUserMusicServer(h.DB, user.ID)
 	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
+		logging.Check(err)
 		h.renderAlert(w, "", errNoLibrarySelected)
 		return
 	}
@@ -147,6 +149,7 @@ func (h *SettingsHandler) libraryFolders(w http.ResponseWriter, r *http.Request)
 	user := auth.CurrentUser(r)
 	userServer, err := db.GetUserMusicServer(h.DB, user.ID)
 	if err != nil || userServer == nil || !userServer.LibraryID.Valid {
+		logging.Check(err)
 		h.Tmpl.RenderPartial(w, "partials/library_folders.html", map[string]any{"Error": errNoLibrarySelected.Error()})
 		return
 	}
@@ -162,7 +165,7 @@ func (h *SettingsHandler) libraryFolders(w http.ResponseWriter, r *http.Request)
 func (h *SettingsHandler) saveMatching(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
+		httpError(w, r, err, "invalid form", http.StatusBadRequest)
 		return
 	}
 	settings := matching.SettingsFromJSON("") // start from defaults, override below
@@ -191,7 +194,7 @@ func (h *SettingsHandler) resetMatching(w http.ResponseWriter, r *http.Request) 
 func (h *SettingsHandler) saveMixes(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
+		httpError(w, r, err, "invalid form", http.StatusBadRequest)
 		return
 	}
 	getInt := func(key string, def int) int {
@@ -238,7 +241,7 @@ func (h *SettingsHandler) resetMixes(w http.ResponseWriter, r *http.Request) {
 func (h *SettingsHandler) saveAppearance(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
+		httpError(w, r, err, "invalid form", http.StatusBadRequest)
 		return
 	}
 
@@ -290,7 +293,7 @@ func (h *SettingsHandler) saveAppearance(w http.ResponseWriter, r *http.Request)
 func (h *SettingsHandler) saveAI(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
+		httpError(w, r, err, "invalid form", http.StatusBadRequest)
 		return
 	}
 	provider := r.FormValue("aiProvider")
@@ -325,7 +328,7 @@ func (h *SettingsHandler) saveAI(w http.ResponseWriter, r *http.Request) {
 func (h *SettingsHandler) testAI(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
+		httpError(w, r, err, "invalid form", http.StatusBadRequest)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)

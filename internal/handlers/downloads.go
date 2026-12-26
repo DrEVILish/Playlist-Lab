@@ -14,6 +14,7 @@ import (
 
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/deemix"
 	"github.com/drevilish/playlist-lab/internal/services/matching"
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
@@ -40,6 +41,7 @@ func RegisterDownloads(r chi.Router, mw *auth.Middleware, h *DownloadsHandler) {
 		r.Get("/downloads/artist/{id}", h.artistReleases)
 		r.Post("/downloads/queue", h.queue)
 		r.Get("/downloads/queue", h.queueFragment)
+		r.Get("/downloads/queue/stream", h.queueStream)
 		r.Post("/downloads/queue/cancel", h.cancel)
 		r.Post("/downloads/queue/clear", h.clearCompleted)
 	})
@@ -51,7 +53,7 @@ func (h *DownloadsHandler) deemixReady() bool {
 
 func (h *DownloadsHandler) page(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	isAdmin, _ := db.IsAdmin(h.DB, user.ID)
+	isAdmin := logging.Value(db.IsAdmin(h.DB, user.ID))
 	var bitrateLabel string
 	if h.Deemix != nil {
 		switch h.Deemix.Settings().MaxBitrate {
@@ -377,12 +379,12 @@ func (h *DownloadsHandler) artistReleases(w http.ResponseWriter, r *http.Request
 
 func (h *DownloadsHandler) queue(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	isAdmin, _ := db.IsAdmin(h.DB, user.ID)
+	isAdmin := logging.Value(db.IsAdmin(h.DB, user.ID))
 	if !h.deemixReady() {
 		h.renderQueue(w, user.ID, isAdmin, "", "Deemix is not configured yet. Add a Deezer ARL in Settings > Admin > Deemix.")
 		return
 	}
-	_ = r.ParseForm()
+	logging.Check(r.ParseForm())
 	rawURL := strings.TrimSpace(r.FormValue("url"))
 	if rawURL == "" {
 		h.renderQueue(w, user.ID, isAdmin, "", "Paste a Deezer track or album URL to download.")
@@ -398,7 +400,7 @@ func (h *DownloadsHandler) queue(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var reconcile *matching.ReconcileTarget
-	if _, srv, _ := musicClient(h.DB, h.PlexAuth.ClientID, user); srv != nil && srv.LibraryID.Valid {
+	if _, srv := logging.Value2(musicClient(h.DB, h.PlexAuth.ClientID, user)); srv != nil && srv.LibraryID.Valid {
 		reconcile = &matching.ReconcileTarget{
 			ServerURL:      srv.ServerURL,
 			ServerClientID: srv.ServerClientID,
@@ -432,14 +434,14 @@ func (h *DownloadsHandler) queue(w http.ResponseWriter, r *http.Request) {
 
 func (h *DownloadsHandler) queueFragment(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	isAdmin, _ := db.IsAdmin(h.DB, user.ID)
+	isAdmin := logging.Value(db.IsAdmin(h.DB, user.ID))
 	h.renderQueue(w, user.ID, isAdmin, "", "")
 }
 
 func (h *DownloadsHandler) cancel(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	isAdmin, _ := db.IsAdmin(h.DB, user.ID)
-	_ = r.ParseForm()
+	isAdmin := logging.Value(db.IsAdmin(h.DB, user.ID))
+	logging.Check(r.ParseForm())
 	uuid := strings.TrimSpace(r.FormValue("uuid"))
 	if uuid == "" || h.Deemix == nil {
 		h.renderQueue(w, user.ID, isAdmin, "", "Download not found in queue.")
@@ -454,7 +456,7 @@ func (h *DownloadsHandler) cancel(w http.ResponseWriter, r *http.Request) {
 
 func (h *DownloadsHandler) clearCompleted(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
-	isAdmin, _ := db.IsAdmin(h.DB, user.ID)
+	isAdmin := logging.Value(db.IsAdmin(h.DB, user.ID))
 	if h.Deemix == nil {
 		h.renderQueue(w, user.ID, isAdmin, "", "")
 		return
@@ -467,7 +469,24 @@ func (h *DownloadsHandler) clearCompleted(w http.ResponseWriter, r *http.Request
 	h.renderQueue(w, user.ID, isAdmin, "", "")
 }
 
-func (h *DownloadsHandler) renderQueue(w http.ResponseWriter, userID int64, isAdmin bool, notice, errMsg string) {
+// queueStream pushes the queue list whenever a download moves, for as long
+// as the page is open.
+func (h *DownloadsHandler) queueStream(w http.ResponseWriter, r *http.Request) {
+	user := auth.CurrentUser(r)
+	isAdmin := logging.Value(db.IsAdmin(h.DB, user.ID))
+	var changes <-chan struct{}
+	if h.Deemix != nil {
+		ch, unsubscribe := h.Deemix.QueueChanged.Subscribe()
+		defer unsubscribe()
+		changes = ch
+	}
+	streamFragment(w, r, changes, func(w http.ResponseWriter) bool {
+		h.Tmpl.RenderPartial(w, "downloads_queue_items", h.queueData(user.ID, isAdmin))
+		return false
+	})
+}
+
+func (h *DownloadsHandler) queueData(userID int64, isAdmin bool) map[string]any {
 	var items []deemix.QueueEntry
 	hasActive, hasFinished := false, false
 	if h.Deemix != nil {
@@ -480,11 +499,11 @@ func (h *DownloadsHandler) renderQueue(w http.ResponseWriter, userID int64, isAd
 			}
 		}
 	}
-	h.Tmpl.RenderPartial(w, "partials/downloads_queue.html", map[string]any{
-		"Items":       items,
-		"HasActive":   hasActive,
-		"HasFinished": hasFinished,
-		"Notice":      notice,
-		"Error":       errMsg,
-	})
+	return map[string]any{"Items": items, "HasActive": hasActive, "HasFinished": hasFinished}
+}
+
+func (h *DownloadsHandler) renderQueue(w http.ResponseWriter, userID int64, isAdmin bool, notice, errMsg string) {
+	data := h.queueData(userID, isAdmin)
+	data["Notice"], data["Error"] = notice, errMsg
+	h.Tmpl.RenderPartial(w, "partials/downloads_queue.html", data)
 }

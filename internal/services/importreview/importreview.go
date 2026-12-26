@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/drevilish/playlist-lab/internal/pulse"
 	"github.com/drevilish/playlist-lab/internal/services/matching"
 )
 
@@ -55,6 +56,7 @@ type Session struct {
 	Source           string
 	SourceIdentifier string
 	CreatedAt        time.Time
+	Changed          pulse.Signal // fires on every SetProgress
 
 	mu           sync.Mutex
 	playlistName string
@@ -111,6 +113,7 @@ func (s *Session) SetProgress(p Progress) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.progress = p
+	s.Changed.Notify()
 }
 
 func (s *Session) GetProgress() Progress {
@@ -235,7 +238,7 @@ func (s *Store) New(source, sourceIdentifier, playlistName, coverURL string, use
 
 // NewBare creates a session before the fetch/match results (playlist name,
 // cover, tracks) are known - used by the live-progress preview path, which
-// needs a session id to poll against while importsvc.ImportPlaylist is
+// needs a session id to follow while importsvc.ImportPlaylist is
 // still running in a background goroutine. SetPlaylistName/SetCoverURL/
 // SetTracks fill it in once that finishes.
 func (s *Store) NewBare(source, sourceIdentifier string, userID int64) *Session {

@@ -2,11 +2,17 @@ package handlers
 
 import (
 	"bytes"
+	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
+	"path/filepath"
+	"runtime"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"time"
 
@@ -67,8 +73,27 @@ func Recoverer(tmpl *Templates) func(http.Handler) http.Handler {
 	}
 }
 
+type failure struct {
+	err error
+	at  string
+}
+
+type failureKey struct{}
+
+// httpError answers like http.Error and hands the underlying error to
+// LogFailures: the user sees the short message, the log line gets the cause.
+func httpError(w http.ResponseWriter, r *http.Request, err error, msg string, code int) {
+	if f, ok := r.Context().Value(failureKey{}).(*failure); ok {
+		f.err = err
+		if _, file, line, ok := runtime.Caller(1); ok {
+			f.at = filepath.Base(file) + ":" + strconv.Itoa(line)
+		}
+	}
+	http.Error(w, msg, code)
+}
+
 // LogFailures records HTTP request outcomes via slog: 5xx as Error, 4xx
-// (excluding routine 401/404) as Warn, slow non-SSE requests (>2s) as Warn,
+// (excluding 401/404 that no error caused) as Warn, slow non-SSE requests (>2s) as Warn,
 // and normal 2xx/3xx requests as Debug. Skips static assets and favicon.
 func LogFailures(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -80,7 +105,8 @@ func LogFailures(next http.Handler) http.Handler {
 		ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 		body := &cappedBuffer{max: 300}
 		ww.Tee(body)
-		next.ServeHTTP(ww, r)
+		var cause failure
+		next.ServeHTTP(ww, r.WithContext(context.WithValue(r.Context(), failureKey{}, &cause)))
 		status := ww.Status()
 		if status == 0 {
 			status = http.StatusOK
@@ -98,7 +124,12 @@ func LogFailures(next http.Handler) http.Handler {
 		if u := auth.CurrentUser(r); u != nil {
 			attrs = append(attrs, "userId", u.ID)
 		}
-		if status >= 400 && status != http.StatusUnauthorized && status != http.StatusNotFound {
+		hasCause := cause.err != nil && !errors.Is(cause.err, sql.ErrNoRows)
+		if hasCause {
+			attrs = append(attrs, "error", cause.err, "at", cause.at)
+		}
+		routine := status == http.StatusUnauthorized || status == http.StatusNotFound
+		if status >= 400 && (hasCause || !routine) {
 			if msg := strings.TrimSpace(body.String()); msg != "" && !strings.HasPrefix(msg, "<") {
 				attrs = append(attrs, "message", msg)
 			}

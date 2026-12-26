@@ -26,6 +26,7 @@ import (
 	youtubetarget "github.com/drevilish/playlist-lab/internal/adapters/youtube"
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/services/actionqueue"
 	deemixsvc "github.com/drevilish/playlist-lab/internal/services/deemix"
 	lidarrsvc "github.com/drevilish/playlist-lab/internal/services/lidarr"
@@ -107,10 +108,10 @@ func RegisterAdmin(r chi.Router, mw *auth.Middleware, h *AdminHandler) {
 // own reasons (internal/db/admin_stats.go) - no new metrics tracking was
 // added just to feed a chart.
 func (h *AdminHandler) statsPanel(w http.ResponseWriter, r *http.Request) {
-	userCount, _ := db.GetUserCount(h.DB)
-	playlistCount, _ := db.GetPlaylistCount(h.DB)
-	missingCount, _ := db.GetMissingTrackCount(h.DB)
-	users, _ := db.GetAllUsers(h.DB)
+	userCount := logging.Value(db.GetUserCount(h.DB))
+	playlistCount := logging.Value(db.GetPlaylistCount(h.DB))
+	missingCount := logging.Value(db.GetMissingTrackCount(h.DB))
+	users := logging.Value(db.GetAllUsers(h.DB))
 
 	thirtyDaysAgo := time.Now().AddDate(0, 0, -30).UnixMilli()
 	activeUsers := 0
@@ -121,11 +122,11 @@ func (h *AdminHandler) statsPanel(w http.ResponseWriter, r *http.Request) {
 	}
 
 	const sparklineDays = 14
-	userSignups, _ := db.GetUserSignupsByDay(h.DB, sparklineDays)
-	activeByDay, _ := db.GetActiveUsersByDay(h.DB, sparklineDays)
-	playlistsByDay, _ := db.GetPlaylistsCreatedByDay(h.DB, sparklineDays)
-	missingByDay, _ := db.GetMissingTracksAddedByDay(h.DB, sparklineDays)
-	execTrend, _ := db.GetScheduleExecutionTrend(h.DB, sparklineDays)
+	userSignups := logging.Value(db.GetUserSignupsByDay(h.DB, sparklineDays))
+	activeByDay := logging.Value(db.GetActiveUsersByDay(h.DB, sparklineDays))
+	playlistsByDay := logging.Value(db.GetPlaylistsCreatedByDay(h.DB, sparklineDays))
+	missingByDay := logging.Value(db.GetMissingTracksAddedByDay(h.DB, sparklineDays))
+	execTrend := logging.Value(db.GetScheduleExecutionTrend(h.DB, sparklineDays))
 
 	h.Tmpl.RenderPartial(w, "partials/admin_stats.html", map[string]any{
 		"Stats": map[string]int{
@@ -288,7 +289,7 @@ func buildScheduleTrendChart(trend []db.ScheduleExecutionTrend) trendChartData {
 // rows aren't built into every /settings load regardless of which tab is
 // active, same pattern Schedules/Logs already use in this file.
 func (h *AdminHandler) missingList(w http.ResponseWriter, r *http.Request) {
-	missingStats, _ := db.GetMissingTrackStats(h.DB)
+	missingStats := logging.Value(db.GetMissingTrackStats(h.DB))
 	h.Tmpl.RenderPartial(w, "partials/admin_missing.html", map[string]any{"MissingStats": missingStats})
 }
 
@@ -407,7 +408,7 @@ var keyPanels = []keyPanel{
 }
 
 func (h *AdminHandler) renderKeyPanel(w http.ResponseWriter, p keyPanel, errMsg, notice string) {
-	apiKey, _, _ := db.GetAdminConfig(h.DB, p.ConfigKey)
+	apiKey, _ := logging.Value2(db.GetAdminConfig(h.DB, p.ConfigKey))
 	h.Tmpl.RenderPartial(w, "partials/admin_key_panel.html", map[string]any{
 		"Panel":  p,
 		"Error":  errMsg,
@@ -428,9 +429,9 @@ func submittedSecret(r *http.Request, field, saved string) string {
 
 func (h *AdminHandler) saveKeyConfig(w http.ResponseWriter, r *http.Request, p keyPanel) {
 	admin := auth.CurrentUser(r)
-	_ = r.ParseForm()
+	logging.Check(r.ParseForm())
 	title := "Save " + p.Name + " " + p.Term
-	saved, _, _ := db.GetAdminConfig(h.DB, p.ConfigKey)
+	saved, _ := logging.Value2(db.GetAdminConfig(h.DB, p.ConfigKey))
 	apiKey := submittedSecret(r, "apiKey", saved)
 	if err := db.SetAdminConfig(h.DB, p.ConfigKey, apiKey); err != nil {
 		slog.Error("failed to save "+p.Name+" config", "error", err, "adminId", admin.ID)
@@ -507,6 +508,7 @@ func (h *AdminHandler) userAction(w http.ResponseWriter, r *http.Request, title,
 	admin := auth.CurrentUser(r)
 	userID, err := userIDParam(r)
 	if err != nil {
+		logging.Check(err)
 		h.renderUsersPanel(w, r, "Invalid user ID")
 		return
 	}
@@ -565,6 +567,7 @@ func (h *AdminHandler) queueDeemixForStat(adminID int64, title, artist string) i
 	settings := h.matchingSettings(adminID)
 	matches, err := h.Deemix.FindBestMatches(title, searchArtist, settings, limit)
 	if err != nil || len(matches) == 0 {
+		logging.Check(err)
 		return 0
 	}
 	// No single missing_tracks row to resolve, but the admin's library still
@@ -584,6 +587,7 @@ func (h *AdminHandler) queueDeemixForStat(adminID int64, title, artist string) i
 		isFullAlbum := downloadURL != m.Match.Link
 		q, err := h.Deemix.QueueDownload(downloadURL, m.Match.Link)
 		if err != nil {
+			logging.Check(err)
 			continue
 		}
 		detail := m.Match.Artist.Name
@@ -601,7 +605,7 @@ func (h *AdminHandler) queueDeemixForStat(adminID int64, title, artist string) i
 }
 
 func (h *AdminHandler) matchingSettings(userID int64) matching.Settings {
-	raw, _ := db.GetMatchingSettingsJSON(h.DB, userID)
+	raw := logging.Value(db.GetMatchingSettingsJSON(h.DB, userID))
 	return matching.SettingsFromJSON(raw)
 }
 
@@ -611,7 +615,7 @@ func (h *AdminHandler) matchingSettings(userID int64) matching.Settings {
 // every user) and queue it for download.
 func (h *AdminHandler) deemixDownload(w http.ResponseWriter, r *http.Request) {
 	admin := auth.CurrentUser(r)
-	_ = r.ParseForm()
+	logging.Check(r.ParseForm())
 	title := strings.TrimSpace(r.FormValue("title"))
 	artist := r.FormValue("artist")
 	if title == "" {
@@ -643,7 +647,7 @@ func (h *AdminHandler) deemixAll(w http.ResponseWriter, r *http.Request) {
 	admin := auth.CurrentUser(r)
 	stats, err := db.GetMissingTrackStats(h.DB)
 	if err != nil || len(stats) == 0 {
-		http.Error(w, "no missing tracks to queue", http.StatusBadRequest)
+		httpError(w, r, err, "no missing tracks to queue", http.StatusBadRequest)
 		return
 	}
 
@@ -674,7 +678,7 @@ func (h *AdminHandler) deemixAll(w http.ResponseWriter, r *http.Request) {
 func (h *AdminHandler) saveDeemixArl(w http.ResponseWriter, r *http.Request) {
 	admin := auth.CurrentUser(r)
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "invalid form", http.StatusBadRequest)
+		httpError(w, r, err, "invalid form", http.StatusBadRequest)
 		return
 	}
 	clear := r.PostForm.Get("clear") == "1"
@@ -840,7 +844,7 @@ func parseDeemixSettingsForm(r *http.Request) deemixsvc.Settings {
 // the very next queued track's new config with no restart.
 func (h *AdminHandler) saveDeemixSettings(w http.ResponseWriter, r *http.Request) {
 	admin := auth.CurrentUser(r)
-	_ = r.ParseForm()
+	logging.Check(r.ParseForm())
 	settings := parseDeemixSettingsForm(r)
 	if err := deemixsvc.SaveSettings(h.DB, settings); err != nil {
 		slog.Error("failed to save deemix settings", "error", err, "adminId", admin.ID)
@@ -857,7 +861,7 @@ func (h *AdminHandler) saveDeemixSettings(w http.ResponseWriter, r *http.Request
 // URL and API key used to find/monitor artists and trigger searches.
 func (h *AdminHandler) saveLidarrConfig(w http.ResponseWriter, r *http.Request) {
 	admin := auth.CurrentUser(r)
-	_ = r.ParseForm()
+	logging.Check(r.ParseForm())
 	lidarrURL := strings.TrimSuffix(strings.TrimSpace(r.FormValue("url")), "/")
 	if r.FormValue("clear") == "1" && !r.PostForm.Has("url") {
 		lidarrURL = h.Lidarr.GetConfig().URL
@@ -886,7 +890,7 @@ func (h *AdminHandler) saveLidarrConfig(w http.ResponseWriter, r *http.Request) 
 // in-place, so the change takes effect on the very next OAuth attempt.
 func (h *AdminHandler) saveYouTubeConfig(w http.ResponseWriter, r *http.Request) {
 	admin := auth.CurrentUser(r)
-	_ = r.ParseForm()
+	logging.Check(r.ParseForm())
 	clientID := strings.TrimSpace(r.FormValue("clientId"))
 	clientSecret := submittedSecret(r, "clientSecret", h.YouTube.OAuthConfig().ClientSecret)
 	redirectURI := strings.TrimSpace(r.FormValue("redirectUri"))

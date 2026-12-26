@@ -220,8 +220,8 @@
       </td>
       <td data-label="Schedule">
         {{if not .ID}}—
-        {{else if .ScheduleID}}<button type="button" class="badge badge-button" title="Edit schedule{{if .NextRun}} - next run {{.NextRun}}{{end}}" hx-get="/collections/{{.ID}}/schedule" hx-target="#modal-root" hx-swap="innerHTML">{{.Frequency}}</button>
-        {{else}}<button type="button" class="badge badge-button" title="Create schedule" hx-get="/collections/{{.ID}}/schedule" hx-target="#modal-root" hx-swap="innerHTML">off</button>{{end}}
+        {{else if .ScheduleID}}<button type="button" class="badge badge-button" title="Edit schedule{{if .NextRun}} - next run {{.NextRun}}{{end}}" hx-get="/collections/{{.ID}}/schedule" hx-preload="mouseenter, touchstart" hx-target="#modal-root" hx-swap="innerHTML">{{.Frequency}}</button>
+        {{else}}<button type="button" class="badge badge-button" title="Create schedule" hx-get="/collections/{{.ID}}/schedule" hx-preload="mouseenter, touchstart" hx-target="#modal-root" hx-swap="innerHTML">off</button>{{end}}
       </td>
       <td data-label="Last Run" class="mono">{{if .LastRun}}<span title="{{dateFromUnix .LastRun}}">{{relativeUnix .LastRun}}</span>{{else}}—{{end}}</td>
       <td data-label="Next Run" class="mono">{{if .NextRunAt}}<span title="{{dateFromUnix .NextRunAt}}">{{.NextRun}}</span>{{else}}—{{end}}</td>
@@ -279,7 +279,7 @@
      of the row's "⋯" context menu. Takes a CollectionView as context. */}}
 {{define "collectionRowActions"}}
 {{if .ID}}
-<button type="button" class="context-menu-item" role="menuitem" hx-get="/collections/{{.ID}}" hx-target="#modal-root" hx-swap="innerHTML">Edit&hellip;</button>
+<button type="button" class="context-menu-item" role="menuitem" hx-get="/collections/{{.ID}}" hx-preload="mouseenter, touchstart" hx-target="#modal-root" hx-swap="innerHTML">Edit&hellip;</button>
 <button type="button" class="context-menu-item" role="menuitem" hx-post="/collections/{{.ID}}/run" hx-target="#notifications" hx-swap="innerHTML">Refresh now</button>
 <!-- Plain confirm+delete here (Plex-side left alone by default, matching
      Kometa's own convention); the rarer "also delete on Plex" option lives

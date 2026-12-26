@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/drevilish/playlist-lab/internal/logging"
 )
 
 // SmartRule is one filter condition in a native Plex smart playlist.
@@ -306,6 +308,7 @@ func (c *Client) CreateSmartPlaylist(libraryID, machineID string, spec SmartPlay
 	}
 	playlists, err := decodePlaylists(mc.MediaContainer.Metadata)
 	if err != nil || len(playlists) == 0 {
+		logging.Check(err)
 		return nil, fmt.Errorf("failed to create smart playlist - no playlist returned")
 	}
 	return &playlists[0], nil
@@ -420,6 +423,7 @@ func ParseSmartPlaylistContent(content string) (SmartPlaylistSpec, error) {
 		}
 		val, valErr := url.QueryUnescape(rawVal)
 		if keyErr != nil || valErr != nil {
+			logging.Check(valErr)
 			unsupported = append(unsupported, token)
 			continue
 		}

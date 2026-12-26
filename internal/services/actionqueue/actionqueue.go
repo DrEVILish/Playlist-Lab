@@ -12,6 +12,7 @@ package actionqueue
 import (
 	"context"
 	"log/slog"
+	"runtime/debug"
 	"strconv"
 	"sync"
 	"time"
@@ -130,7 +131,7 @@ func (q *Queue) run(j job) {
 	start := time.Now()
 	defer func() {
 		if r := recover(); r != nil {
-			slog.Error("action queue job panicked", "component", "actionqueue", "jobId", j.id, "userId", j.userID, "title", j.title, "type", j.notifType, "durationMs", time.Since(start).Milliseconds(), "panic", r)
+			slog.Error("action queue job panicked", "component", "actionqueue", "jobId", j.id, "userId", j.userID, "title", j.title, "type", j.notifType, "durationMs", time.Since(start).Milliseconds(), "panic", r, "stack", string(debug.Stack()))
 			status, detail := notifications.StatusError, "Action failed"
 			q.notifications.Update(j.userID, j.id, notifications.Patch{Status: &status, Detail: &detail})
 		}

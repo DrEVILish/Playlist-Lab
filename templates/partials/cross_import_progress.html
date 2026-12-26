@@ -12,12 +12,21 @@
 </nav>
 {{end}}
 
+{{/* The first answer to POST /cross-import/match: the panel below plus the
+     live connection that keeps it current. innerMorph keeps the Cancel
+     button in place while the numbers around it change. */}}
+{{define "partials/cross_import_live.html"}}
+<div hx-sse:connect="/cross-import/match/{{.SessionID}}/stream" hx-sse:close="done" hx-swap="innerMorph">
+  {{template "partials/cross_import_progress.html" .}}
+</div>
+{{end}}
+
 {{define "partials/cross_import_progress.html"}}
 {{$p := .Progress}}
-<div id="cross-import-match-status" class="stack"
-     {{if or (eq $p.Phase "fetching") (eq $p.Phase "matching")}}
-     hx-get="/cross-import/match/{{.SessionID}}/status" hx-trigger="every 1s" hx-swap="outerHTML" hx-sync="#cross-import-match-status:drop"
-     {{end}}>
+<div id="cross-import-match-status" class="stack">
+  {{if or (eq $p.Phase "fetching") (eq $p.Phase "matching")}}
+  <span id="cross-import-poll" hidden hx-get="/cross-import/match/{{.SessionID}}/status" hx-trigger="every[liveDown(this)] 2s" hx-target="#cross-import-match-status" hx-swap="outerHTML" hx-sync="#cross-import-match-status:drop"></span>
+  {{end}}
   {{template "partials/ci_step_indicator" 3}}
   {{if eq $p.Phase "error"}}
   <div class="alert alert-danger">Matching failed: {{$p.Message}}</div>

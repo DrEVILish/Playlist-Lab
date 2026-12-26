@@ -71,7 +71,7 @@ func (h *AdminSchedulesHandler) list(w http.ResponseWriter, r *http.Request) {
 
 	rows, err := db.GetAllSchedules(h.DB)
 	if err != nil {
-		http.Error(w, "failed to load schedules", http.StatusInternalServerError)
+		httpError(w, r, err, "failed to load schedules", http.StatusInternalServerError)
 		return
 	}
 

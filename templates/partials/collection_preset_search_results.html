@@ -16,7 +16,7 @@
     <div>{{.Name}}</div>
     {{if .Description}}<div class="text-muted">{{.Description}}</div>{{end}}
     <div class="field-hint">{{.Detail}}</div>
-    <button type="button" class="btn btn-secondary btn-sm" hx-get="/collections/new?provider={{.Provider}}&amp;mode={{.Mode}}&amp;listId={{.ListID | urlquery}}&amp;name={{.Name | urlquery}}&amp;mediaType={{.MediaType}}" hx-target="#modal-root" hx-swap="innerHTML">Add</button>
+    <button type="button" class="btn btn-secondary btn-sm" hx-get="/collections/new?provider={{.Provider}}&amp;mode={{.Mode}}&amp;listId={{.ListID | urlquery}}&amp;name={{.Name | urlquery}}&amp;mediaType={{.MediaType}}" hx-preload="mouseenter, touchstart" hx-target="#modal-root" hx-swap="innerHTML">Add</button>
   </div>
   {{end}}
 </div>

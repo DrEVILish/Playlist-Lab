@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/logging"
 )
 
 // TagSettings mirrors deemix-gui's settings.js DEFAULTS.tags - which ID3/
@@ -200,10 +201,12 @@ func (s Settings) FileMode() os.FileMode {
 func LoadSettings(sqlDB *sql.DB) Settings {
 	raw, ok, err := db.GetAdminConfig(sqlDB, adminConfigKeySettings)
 	if err != nil || !ok {
+		logging.Check(err)
 		return DefaultSettings()
 	}
 	s := DefaultSettings()
 	if err := json.Unmarshal([]byte(raw), &s); err != nil {
+		logging.Check(err)
 		return DefaultSettings()
 	}
 	return s

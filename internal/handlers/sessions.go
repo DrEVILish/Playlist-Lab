@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/drevilish/playlist-lab/internal/auth"
+	"github.com/drevilish/playlist-lab/internal/logging"
 	"github.com/drevilish/playlist-lab/internal/session"
 )
 
@@ -88,6 +89,7 @@ func (h *SettingsHandler) sessionsSection(w http.ResponseWriter, r *http.Request
 	user := auth.CurrentUser(r)
 	rows, err := h.sessionRows(r, user.ID)
 	if err != nil {
+		logging.Check(err)
 		h.Tmpl.RenderPartial(w, "partials/settings_sessions.html", map[string]any{"Error": "Failed to load sessions."})
 		return
 	}
@@ -98,7 +100,7 @@ func (h *SettingsHandler) revokeSession(w http.ResponseWriter, r *http.Request) 
 	user := auth.CurrentUser(r)
 	id := chi.URLParam(r, "id")
 	if err := h.Store.Revoke(user.ID, id); err != nil && err != session.ErrNotFound {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		httpError(w, r, err, "internal error", http.StatusInternalServerError)
 		return
 	}
 	h.sessionsSection(w, r)
