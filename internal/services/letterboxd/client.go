@@ -31,6 +31,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/drevilish/playlist-lab/internal/services/browser"
@@ -79,7 +80,7 @@ func GetListItems(ctx context.Context, listURL string, limit int) ([]medialist.I
 	// results by that point.
 	var slugs []string
 	seenSlugs := make(map[string]bool, limit)
-	for page := 1; len(slugs) < limit && page <= 10; page++ {
+	for page := 1; len(slugs) < limit && page <= 50; page++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -122,33 +123,75 @@ func GetListItems(ctx context.Context, listURL string, limit int) ([]medialist.I
 		slugs = slugs[:limit]
 	}
 
+	// Resolve film pages concurrently (up to 3 tabs) while preserving list order.
+	const maxFilmWorkers = 3
+	type filmResult struct {
+		item medialist.Item
+		ok   bool
+		err  error
+	}
+	results := make([]filmResult, len(slugs))
+	jobs := make(chan int, len(slugs))
+	for i := range slugs {
+		jobs <- i
+	}
+	close(jobs)
+
+	workers := maxFilmWorkers
+	if len(slugs) < workers {
+		workers = len(slugs)
+	}
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for w := 0; w < workers; w++ {
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				if err := ctx.Err(); err != nil {
+					results[idx] = filmResult{err: err}
+					continue
+				}
+				slug := slugs[idx]
+				var href string
+				err := browser.Scrape(ctx, "Letterboxd film", browser.DefaultTimeout, "https://letterboxd.com/film/"+slug+"/", []string{"letterboxd.com", "ltrbxd.com", "letterboxdusercontent.com"},
+					func(ctx context.Context, p *browser.Page) error {
+						if err := p.Sleep(ctx, 1*time.Second); err != nil {
+							return err
+						}
+						return p.Eval(ctx, filmTMDbLinkJS, &href)
+					},
+				)
+				if err != nil {
+					results[idx] = filmResult{err: err}
+					continue
+				}
+				if href == "" {
+					continue
+				}
+				if m := tmdbLinkPattern.FindStringSubmatch(href); m != nil {
+					results[idx] = filmResult{
+						item: medialist.Item{GuidKey: "tmdb://" + m[1], MediaType: "movie", Title: slug},
+						ok:   true,
+					}
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
 	var lastErr error
 	out := make([]medialist.Item, 0, len(slugs))
-	for _, slug := range slugs {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		var href string
-		err := browser.Scrape(ctx, "Letterboxd film", browser.DefaultTimeout, "https://letterboxd.com/film/"+slug+"/", []string{"letterboxd.com", "ltrbxd.com", "letterboxdusercontent.com"},
-			func(ctx context.Context, p *browser.Page) error {
-				if err := p.Sleep(ctx, 1*time.Second); err != nil {
-					return err
-				}
-				return p.Eval(ctx, filmTMDbLinkJS, &href)
-			},
-		)
-		if err != nil {
-			lastErr = err
+	for _, r := range results {
+		if r.err != nil {
+			lastErr = r.err
 			continue
 		}
-		if href == "" {
-			continue // no TMDb link found for this film - skip rather than fail the whole list
+		if r.ok {
+			out = append(out, r.item)
 		}
-		m := tmdbLinkPattern.FindStringSubmatch(href)
-		if m == nil {
-			continue
-		}
-		out = append(out, medialist.Item{GuidKey: "tmdb://" + m[1], MediaType: "movie", Title: slug})
 	}
 	if len(out) == 0 {
 		if lastErr != nil {

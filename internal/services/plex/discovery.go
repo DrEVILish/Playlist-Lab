@@ -415,22 +415,23 @@ func (c *Client) GetTracksWithAdvancedFilters(libraryID string, opts AdvancedFil
 		}
 		path += "&sort=" + url.QueryEscape(sortField) + ":" + direction
 	}
-	limit := opts.Limit
-	if limit <= 0 {
-		limit = 1000
-	}
+	limit := opts.Limit // 0 = unbounded (stream all matching pages)
 
 	var tracks []Track
-	if hasClientAdvancedFilters(opts) {
+	if hasClientAdvancedFilters(opts) || limit <= 0 {
 		seen := make(map[string]bool)
 		if err := c.forEachTrackPage(path, func(page []Track) (bool, error) {
-			for _, t := range filterAdvancedTracks(page, opts) {
+			filtered := page
+			if hasClientAdvancedFilters(opts) {
+				filtered = filterAdvancedTracks(page, opts)
+			}
+			for _, t := range filtered {
 				if seen[t.RatingKey] {
 					continue
 				}
 				seen[t.RatingKey] = true
 				tracks = append(tracks, t)
-				if len(tracks) >= limit {
+				if limit > 0 && len(tracks) >= limit {
 					return false, nil
 				}
 			}

@@ -129,8 +129,10 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 	continuation := extractPage(contents)
 	if continuation != "" {
 		if apiKey := extractInnertubeAPIKey(body); apiKey != "" {
-			const maxContinuationPages = 20 // up to ~2,100 tracks
-			for page := 0; page < maxContinuationPages && continuation != ""; page++ {
+			const maxContinuationPages = 200 // safety ceiling (~20,000 tracks); cycle-guarded below
+			seenTokens := map[string]bool{}
+			for page := 0; page < maxContinuationPages && continuation != "" && !seenTokens[continuation]; page++ {
+				seenTokens[continuation] = true
 				nextItems, err := s.fetchContinuation(ctx, apiKey, continuation)
 				if err != nil {
 					if ctx.Err() != nil {

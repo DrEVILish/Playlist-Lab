@@ -142,7 +142,7 @@ func parseSpotifyEmbedHTML(html, playlistID string) (adapters.PlaylistInfo, []ad
 func scrapeWithBrowser(ctx context.Context, playlistID string) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
 	pageURL := "https://open.spotify.com/playlist/" + url.PathEscape(playlistID)
 	var raw string
-	err := browser.Scrape(ctx, "Spotify Browser", 3*time.Minute, pageURL, []string{"spotify.com", "scdn.co", "spotifycdn.com"},
+	err := browser.Scrape(ctx, "Spotify Browser", 5*time.Minute, pageURL, []string{"spotify.com", "scdn.co", "spotifycdn.com"},
 		func(ctx context.Context, p *browser.Page) error {
 			if err := p.WaitSelector(ctx, `a[href*="/track/"]`, 25*time.Second); err != nil {
 				return err
@@ -173,17 +173,21 @@ func scrapeWithBrowser(ctx context.Context, playlistID string) (adapters.Playlis
 
 func collectPlaylist(ctx context.Context, p *browser.Page) error {
 	type scrollState struct {
-		Count     int
-		AtEnd     bool
-		ScrollTop int
+		Count      int
+		TotalCount int
+		AtEnd      bool
+		ScrollTop  int
 	}
 	var prev scrollState
 	stable := 0
-	const maxIterations = 500
+	const maxIterations = 1500
 	for i := 0; i < maxIterations && stable < 4; i++ {
 		var current scrollState
 		if err := p.Eval(ctx, collectTracksJS, &current); err != nil {
 			return err
+		}
+		if current.TotalCount > 0 && current.Count >= current.TotalCount {
+			break
 		}
 		if (current.AtEnd && current.Count == prev.Count) || (i > 0 && current.Count == prev.Count && current.ScrollTop == prev.ScrollTop) {
 			stable++
@@ -218,9 +222,11 @@ const collectTracksJS = `(() => {
     scroller = scroller.parentElement;
   }
   scroller ||= document.scrollingElement;
+  const grid = document.querySelector('[role="grid"][aria-rowcount]');
+  const rowCount = grid ? Math.max(0, parseInt(grid.getAttribute('aria-rowcount'), 10) - 1) : 0;
   const atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
   if (!atEnd) scroller.scrollBy(0, Math.max(100, Math.floor(scroller.clientHeight * .75)));
-  return {Count: window.__plTracks.size, AtEnd: atEnd, ScrollTop: Math.round(scroller.scrollTop)};
+  return {Count: window.__plTracks.size, TotalCount: isNaN(rowCount) ? 0 : rowCount, AtEnd: atEnd, ScrollTop: Math.round(scroller.scrollTop)};
 })()`
 
 // oembedTitle gets the playlist's display name from Spotify's public,

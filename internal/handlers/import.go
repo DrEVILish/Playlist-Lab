@@ -60,8 +60,8 @@ func RegisterImport(r chi.Router, mw *auth.Middleware, h *ImportHandler) {
 	})
 }
 
-// maxImportFileSize caps an uploaded playlist file at 10MB.
-const maxImportFileSize = 10 << 20
+// maxImportFileSize caps an uploaded playlist file at 50MB.
+const maxImportFileSize = 50 << 20
 
 // sourceHosts maps a pasted link's host to the source that reads it, so a
 // Deezer link imports from Deezer whichever source tab happens to be

@@ -195,8 +195,10 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 
 	tracks := toTrackInfos(data.Tracks.Data)
 	nextURL := data.Tracks.Next
-	const maxExtraPages = 25
-	for page := 0; page < maxExtraPages && strings.HasPrefix(nextURL, "https://api.deezer.com/"); page++ {
+	const maxExtraPages = 200 // safety ceiling; cycle-guarded via seenURLs
+	seenURLs := map[string]bool{}
+	for page := 0; page < maxExtraPages && strings.HasPrefix(nextURL, "https://api.deezer.com/") && !seenURLs[nextURL]; page++ {
+		seenURLs[nextURL] = true
 		if err := ctx.Err(); err != nil {
 			return adapters.PlaylistInfo{}, nil, err
 		}
@@ -211,9 +213,6 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 			break
 		}
 		tracks = append(tracks, toTrackInfos(pageData.Data)...)
-		if pageData.Next == nextURL {
-			break
-		}
 		nextURL = pageData.Next
 	}
 

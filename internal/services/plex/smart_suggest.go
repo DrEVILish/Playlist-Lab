@@ -64,8 +64,8 @@ var commonAudioCodecs = []string{"flac", "alac", "mp3", "aac", "opus", "ogg", "w
 // genres, moods, countries, collections, audio codecs). Compensates for
 // accents/diacritics, punctuation differences, and minor typos.
 func (c *Client) SuggestSmartValues(libraryID, field, query string, limit int) ([]string, error) {
-	if limit <= 0 || limit > 25 {
-		limit = 12
+	if limit <= 0 || limit > 50 {
+		limit = 20
 	}
 	var pool []suggestItem
 	var err error
@@ -133,7 +133,7 @@ func (c *Client) cachedSectionTitles(libraryID, itemType string) ([]suggestItem,
 	}
 	const (
 		pageSize = 2500
-		maxItems = 50000
+		maxItems = 100000
 	)
 	basePath := "/library/sections/" + url.PathEscape(libraryID) + "/all?type=" + itemType
 	seen := make(map[string]bool)

@@ -314,7 +314,7 @@ type cacheEntry[T any] struct {
 const (
 	searchCacheTTL   = 5 * time.Minute
 	maxCacheEntries  = 500
-	maxArtistCatalog = 3000
+	maxArtistCatalog = 6000
 )
 
 // plexTransport is shared by every Client so keep-alive connections to a

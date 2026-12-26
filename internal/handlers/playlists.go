@@ -1512,7 +1512,7 @@ func (h *PlaylistsHandler) suggestSmartValues(w http.ResponseWriter, r *http.Req
 	}
 	field := strings.TrimSpace(r.URL.Query().Get("field"))
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	vals, err := client.SuggestSmartValues(userServer.LibraryID.String, field, q, 12)
+	vals, err := client.SuggestSmartValues(userServer.LibraryID.String, field, q, 20)
 	if err != nil || vals == nil {
 		vals = []string{}
 	}
@@ -1826,7 +1826,7 @@ func (h *PlaylistsHandler) rename(w http.ResponseWriter, r *http.Request) {
 }
 
 // maxCoverUploadSize caps a cover image upload at 5MB.
-const maxCoverUploadSize = 5 << 20
+const maxCoverUploadSize = 15 << 20
 
 // uploadCover uploads a local image file as a playlist's poster.
 // Synchronous, not queued - a single-file upload is fast enough.

@@ -57,7 +57,7 @@ const tidalScrapeJS = `(() => {
   if (tracks.length === 0) {
     document.querySelectorAll('a[href*="/track/"]').forEach(link => {
       const title = link.textContent.trim();
-      if (!title || title.length > 100) return;
+      if (!title || title.length > 250) return;
 
       const container = link.closest('div, li, tr, article');
       if (container) {
