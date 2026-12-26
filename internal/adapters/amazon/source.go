@@ -19,7 +19,7 @@ func (s *Source) Meta() adapters.ServiceMeta {
 	return adapters.ServiceMeta{ID: "amazon", Name: "Amazon Music"}
 }
 
-var amazonPlaylistIDPattern = regexp.MustCompile(`playlists/([A-Z0-9]+)`)
+var amazonPlaylistIDPattern = regexp.MustCompile(`(?i)playlists/([A-Z0-9]+)`)
 
 // amazonScrapeJS runs in the rendered page and returns the playlist name
 // and tracks.

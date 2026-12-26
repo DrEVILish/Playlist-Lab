@@ -227,6 +227,35 @@
   </script>
   <script>
 
+    // Shared drag-to-reorder helper for sibling lists (playlist editor rows,
+    // column picker, import review tracks).
+    window.wireDragReorder = function (container, itemSelector, onDrop) {
+      var dragged = null;
+      container.addEventListener('dragstart', function (e) {
+        var item = e.target.closest(itemSelector);
+        if (item) dragged = item;
+      });
+      container.addEventListener('dragover', function (e) {
+        if (!dragged) return;
+        e.preventDefault();
+        var target = e.target.closest(itemSelector);
+        if (!target || target === dragged) return;
+        var rect = target.getBoundingClientRect();
+        var before = (e.clientY - rect.top) / rect.height < 0.5;
+        container.insertBefore(dragged, before ? target : target.nextSibling);
+      });
+      container.addEventListener('drop', function (e) {
+        if (!dragged) return;
+        e.preventDefault();
+        onDrop(dragged);
+        dragged = null;
+      });
+      container.addEventListener('dragend', function () {
+        if (dragged) dragged.draggable = false;
+        dragged = null;
+      });
+    };
+
     // Browser-side failures go to the server log too (POST /client-errors),
     // so something a user only saw as a toast can still be fixed later.
     // Capped per page so a looping error can't flood the log.

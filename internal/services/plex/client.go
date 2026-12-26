@@ -376,16 +376,18 @@ func (c *Client) do(req *http.Request) (*http.Response, error) {
 	}
 
 	limiter.Plex.Acquire()
-	defer limiter.Plex.Release()
-
 	resp, err := c.http.Do(req)
+	limiter.Plex.Release()
 	if err != nil && retryableConnError(req, err) {
 		// A refused/reset connection (Plex restarting, a network blip) used
 		// to fail a whole scheduled refresh on its first request. Reads are
 		// safe to repeat; timeouts aren't retried since they already cost
-		// the full client timeout.
+		// the full client timeout. Release the limiter before sleeping so
+		// other Plex servers aren't throttled during the backoff.
 		time.Sleep(connRetryDelay)
+		limiter.Plex.Acquire()
 		resp, err = c.http.Do(req)
+		limiter.Plex.Release()
 	}
 	if err != nil {
 		slog.Warn("Plex request failed", "server", c.ServerURL, "path", req.URL.Path, "error", err)

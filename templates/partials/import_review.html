@@ -95,33 +95,6 @@
     });
   }
 
-  function wireDragReorder(container, itemSelector, onDrop) {
-    let dragged = null;
-    container.addEventListener('dragstart', (e) => {
-      const item = e.target.closest(itemSelector);
-      if (item) dragged = item;
-    });
-    container.addEventListener('dragover', (e) => {
-      if (!dragged) return;
-      e.preventDefault();
-      const target = e.target.closest(itemSelector);
-      if (!target || target === dragged) return;
-      const rect = target.getBoundingClientRect();
-      const before = (e.clientY - rect.top) / rect.height < 0.5;
-      container.insertBefore(dragged, before ? target : target.nextSibling);
-    });
-    container.addEventListener('drop', (e) => {
-      if (!dragged) return;
-      e.preventDefault();
-      onDrop(dragged);
-      dragged = null;
-    });
-    container.addEventListener('dragend', () => {
-      if (dragged) dragged.draggable = false;
-      dragged = null;
-    });
-  }
-
   list.addEventListener('mousedown', (e) => {
     const handle = e.target.closest('.track-drag-handle');
     if (!handle) return;

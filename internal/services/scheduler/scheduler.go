@@ -166,23 +166,46 @@ func RunDue(d Deps) {
 		return
 	}
 	now := time.Now()
-	var executed, failed int
+	var due []db.Schedule
 	for _, s := range all {
-		if d.ctx().Err() != nil {
-			slog.Info("schedule checker: stopping early on shutdown", "executed", executed, "failed", failed)
-			return
-		}
-		if !IsDue(s, now) {
-			continue
-		}
-		if ran, err := run(d, s, true); err != nil {
-			slog.Error("schedule checker: schedule failed", "scheduleId", s.ID, "error", err)
-			failed++
-			continue
-		} else if ran {
-			executed++
+		if IsDue(s, now) {
+			due = append(due, s)
 		}
 	}
+	if len(due) == 0 {
+		slog.Debug("schedule checker job completed", "executed", 0, "failed", 0)
+		return
+	}
+
+	var mu sync.Mutex
+	var executed, failed int
+	sem := make(chan struct{}, 2)
+	var wg sync.WaitGroup
+	for _, s := range due {
+		if d.ctx().Err() != nil {
+			slog.Info("schedule checker: stopping early on shutdown", "executed", executed, "failed", failed)
+			break
+		}
+		sem <- struct{}{}
+		wg.Add(1)
+		go func(sched db.Schedule) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if d.ctx().Err() != nil {
+				return
+			}
+			ran, err := run(d, sched, true)
+			mu.Lock()
+			if err != nil {
+				slog.Error("schedule checker: schedule failed", "scheduleId", sched.ID, "error", err)
+				failed++
+			} else if ran {
+				executed++
+			}
+			mu.Unlock()
+		}(s)
+	}
+	wg.Wait()
 	if executed+failed > 0 {
 		slog.Info("schedule checker job completed", "executed", executed, "failed", failed)
 	} else {
@@ -745,6 +768,8 @@ func executeMixGeneration(d Deps, s db.Schedule) error {
 			if err := db.UpdatePlaylistPlexID(d.DB, linkedPlaylist.ID, ratingKey); err != nil {
 				return fail(err)
 			}
+		} else {
+			logging.Check(db.TouchPlaylist(d.DB, linkedPlaylist.ID))
 		}
 	} else {
 		row, err := db.CreatePlaylistRowForServer(d.DB, s.UserID, server.ServerClientID, ratingKey, playlistName, "mix", "")

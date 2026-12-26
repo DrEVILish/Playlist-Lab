@@ -5,6 +5,7 @@ package db
 
 import (
 	"database/sql"
+	"strings"
 	"time"
 )
 
@@ -84,28 +85,27 @@ type MixTemplateUpdate struct {
 }
 
 func UpdateMixTemplate(sqlDB *sql.DB, id int64, update MixTemplateUpdate) error {
-	tx, err := sqlDB.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	now := time.Now().Unix()
+	var sets []string
+	var args []any
 	if update.Name != nil {
-		if _, err := tx.Exec("UPDATE mix_templates SET name = ?, updated_at = ? WHERE id = ?", *update.Name, now, id); err != nil {
-			return err
-		}
+		sets = append(sets, "name = ?")
+		args = append(args, *update.Name)
 	}
 	if update.Description != nil {
-		if _, err := tx.Exec("UPDATE mix_templates SET description = ?, updated_at = ? WHERE id = ?", nullIfEmpty(*update.Description), now, id); err != nil {
-			return err
-		}
+		sets = append(sets, "description = ?")
+		args = append(args, nullIfEmpty(*update.Description))
 	}
 	if update.Configuration != nil {
-		if _, err := tx.Exec("UPDATE mix_templates SET configuration = ?, updated_at = ? WHERE id = ?", *update.Configuration, now, id); err != nil {
-			return err
-		}
+		sets = append(sets, "configuration = ?")
+		args = append(args, *update.Configuration)
 	}
-	return tx.Commit()
+	if len(sets) == 0 {
+		return nil
+	}
+	sets = append(sets, "updated_at = ?")
+	args = append(args, time.Now().Unix(), id)
+	_, err := sqlDB.Exec("UPDATE mix_templates SET "+strings.Join(sets, ", ")+" WHERE id = ?", args...)
+	return err
 }
 
 func DeleteMixTemplate(sqlDB *sql.DB, id int64) error {

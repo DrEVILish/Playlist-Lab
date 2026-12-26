@@ -243,35 +243,6 @@
   const table = document.getElementById('tracks');
   const tbody = table.querySelector('tbody');
 
-  // --- Generic drag-to-reorder: dragstart/dragover/drop on a container of
-  // sibling elements, used below for both track rows and the column menu.
-  function wireDragReorder(container, itemSelector, onDrop) {
-    let dragged = null;
-    container.addEventListener('dragstart', (e) => {
-      const item = e.target.closest(itemSelector);
-      if (item) dragged = item;
-    });
-    container.addEventListener('dragover', (e) => {
-      if (!dragged) return;
-      e.preventDefault();
-      const target = e.target.closest(itemSelector);
-      if (!target || target === dragged) return;
-      const rect = target.getBoundingClientRect();
-      const before = (e.clientY - rect.top) / rect.height < 0.5;
-      container.insertBefore(dragged, before ? target : target.nextSibling);
-    });
-    container.addEventListener('drop', (e) => {
-      if (!dragged) return;
-      e.preventDefault();
-      onDrop(dragged);
-      dragged = null;
-    });
-    container.addEventListener('dragend', () => {
-      if (dragged) dragged.draggable = false;
-      dragged = null;
-    });
-  }
-
   // --- Row reordering: drag via the dedicated handle column, plus
   // keyboard-accessible move-up/move-down buttons for non-pointer users
   // Both paths persist through the same

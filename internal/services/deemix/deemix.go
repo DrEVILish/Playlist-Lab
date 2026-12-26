@@ -339,7 +339,7 @@ func (s *Service) SearchTrack(term string) ([]SearchResult, error) {
 	var data struct {
 		Data []SearchResult `json:"data"`
 	}
-	if err := publicAPIGet("https://api.deezer.com/search/track?"+q.Encode(), &data); err != nil {
+	if err := publicAPIGet(s.publicAPIBase()+"/search/track?"+q.Encode(), &data); err != nil {
 		return nil, err
 	}
 	return data.Data, nil
@@ -358,7 +358,7 @@ func (s *Service) SearchAlbum(term string) ([]AlbumSearchResult, error) {
 	var data struct {
 		Data []AlbumSearchResult `json:"data"`
 	}
-	if err := publicAPIGet("https://api.deezer.com/search/album?"+q.Encode(), &data); err != nil {
+	if err := publicAPIGet(s.publicAPIBase()+"/search/album?"+q.Encode(), &data); err != nil {
 		return nil, err
 	}
 	return data.Data, nil
@@ -374,7 +374,7 @@ func (s *Service) SearchPlaylist(term string) ([]PlaylistSearchResult, error) {
 	var data struct {
 		Data []PlaylistSearchResult `json:"data"`
 	}
-	if err := publicAPIGet("https://api.deezer.com/search/playlist?"+q.Encode(), &data); err != nil {
+	if err := publicAPIGet(s.publicAPIBase()+"/search/playlist?"+q.Encode(), &data); err != nil {
 		return nil, err
 	}
 	return data.Data, nil
@@ -390,7 +390,7 @@ func (s *Service) SearchArtist(term string) ([]ArtistSearchResult, error) {
 	var data struct {
 		Data []ArtistSearchResult `json:"data"`
 	}
-	if err := publicAPIGet("https://api.deezer.com/search/artist?"+q.Encode(), &data); err != nil {
+	if err := publicAPIGet(s.publicAPIBase()+"/search/artist?"+q.Encode(), &data); err != nil {
 		return nil, err
 	}
 	return data.Data, nil
@@ -401,7 +401,7 @@ func (s *Service) ArtistAlbums(artistID int) ([]AlbumSearchResult, error) {
 	var data struct {
 		Data []AlbumSearchResult `json:"data"`
 	}
-	endpoint := fmt.Sprintf("https://api.deezer.com/artist/%d/albums?limit=25", artistID)
+	endpoint := fmt.Sprintf("%s/artist/%d/albums?limit=25", s.publicAPIBase(), artistID)
 	if err := publicAPIGet(endpoint, &data); err != nil {
 		return nil, err
 	}
@@ -634,7 +634,7 @@ func (s *Service) fetchTrackISRC(trackID int) string {
 	var data struct {
 		ISRC string `json:"isrc"`
 	}
-	if err := publicAPIGet(fmt.Sprintf("https://api.deezer.com/track/%d", trackID), &data); err != nil {
+	if err := publicAPIGet(fmt.Sprintf("%s/track/%d", s.publicAPIBase(), trackID), &data); err != nil {
 		logging.Check(err)
 		return ""
 	}
@@ -649,7 +649,7 @@ func (s *Service) getAlbumTrackCount(albumID int) (int, bool) {
 	var data struct {
 		NbTracks int `json:"nb_tracks"`
 	}
-	if err := publicAPIGet(fmt.Sprintf("https://api.deezer.com/album/%d", albumID), &data); err != nil {
+	if err := publicAPIGet(fmt.Sprintf("%s/album/%d", s.publicAPIBase(), albumID), &data); err != nil {
 		slog.Warn("[Deemix] Failed to fetch album track count, downloading matched track only", "albumId", albumID, "error", err)
 		return 0, false
 	}
