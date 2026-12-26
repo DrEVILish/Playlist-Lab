@@ -379,3 +379,53 @@ func TestSuggestSmartValuesAllFieldKindsAndFallback(t *testing.T) {
 		t.Fatalf("track.audioCodec suggest = %v, %v", got, err)
 	}
 }
+
+func TestCachedSectionTitles_DoesNotCachePartialPages(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"MediaContainer":{"totalSize":2501,"Metadata":[`)
+	for i := 0; i < 2500; i++ {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(`{"title":"Artist `)
+		b.WriteString(strings.Repeat("a", 1))
+		b.WriteString(`"}`)
+	}
+	b.WriteString(`]}}`)
+	page1 := b.String()
+
+	failPage2 := true
+	page2Hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Plex-Container-Start") == "2500" {
+			page2Hits++
+			if failPage2 {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			_, _ = w.Write([]byte(`{"MediaContainer":{"totalSize":2501,"Metadata":[{"title":"Zebra Page Two"}]}}`))
+			return
+		}
+		_, _ = w.Write([]byte(page1))
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL, "tok", "cid", "Playlist Lab")
+	items1, err := c.cachedSectionTitles("9", "8")
+	if err != nil {
+		t.Fatalf("first call unexpected error: %v", err)
+	}
+	if len(items1) != 1 {
+		t.Fatalf("first call len = %d, want 1", len(items1))
+	}
+
+	// Second call must re-fetch (not serve the truncated page-1 result from cache) and pick up page 2.
+	failPage2 = false
+	items2, err := c.cachedSectionTitles("9", "8")
+	if err != nil {
+		t.Fatalf("second call unexpected error: %v", err)
+	}
+	if page2Hits != 2 || len(items2) != 2 {
+		t.Fatalf("page2Hits=%d len=%d, want 2 and 2 (partial page must not be cached)", page2Hits, len(items2))
+	}
+}

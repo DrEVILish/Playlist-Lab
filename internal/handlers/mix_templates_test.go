@@ -213,3 +213,22 @@ func TestMixTemplateDelete_RoundTrip(t *testing.T) {
 		t.Errorf("template still present after delete")
 	}
 }
+
+func TestMixTemplate_DuplicateDefaultsAndTrackLimits(t *testing.T) {
+	// Absent allowDuplicate* keys must render checked in the edit form and leave limits uncapped.
+	view := buildTemplateView(db.MixTemplate{Configuration: `{"trackCount":50,"artistIds":["a1","a2"]}`})
+	if !view.AllowDuplicateArtists || !view.AllowDuplicateAlbums {
+		t.Fatalf("absent flags should default true, got artists=%v albums=%v", view.AllowDuplicateArtists, view.AllowDuplicateAlbums)
+	}
+	if a, b := templateTrackLimits(map[string]any{"trackCount": float64(50)}); a != 0 || b != 0 {
+		t.Fatalf("absent flags: limits = (%d, %d), want (0, 0)", a, b)
+	}
+	// Explicit false with no numeric cap forces 1 per artist/album.
+	if a, b := templateTrackLimits(map[string]any{"allowDuplicateArtists": false, "allowDuplicateAlbums": false}); a != 1 || b != 1 {
+		t.Fatalf("explicit false: limits = (%d, %d), want (1, 1)", a, b)
+	}
+	// Explicit numeric cap is not overwritten by false.
+	if a, b := templateTrackLimits(map[string]any{"allowDuplicateArtists": false, "maxTracksPerArtist": float64(5), "allowDuplicateAlbums": false, "maxTracksPerAlbum": float64(3)}); a != 5 || b != 3 {
+		t.Fatalf("explicit numeric cap: limits = (%d, %d), want (5, 3)", a, b)
+	}
+}

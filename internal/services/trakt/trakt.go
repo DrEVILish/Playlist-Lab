@@ -246,5 +246,8 @@ func extractUserList(v string) (username, list string, err error) {
 	if q := strings.IndexAny(list, "?#"); q != -1 {
 		list = list[:q]
 	}
+	if parts[1] == "" || list == "" {
+		return "", "", fmt.Errorf("invalid Trakt list URL %q - expected https://trakt.tv/users/{username}/lists/{list}", v)
+	}
 	return parts[1], list, nil
 }

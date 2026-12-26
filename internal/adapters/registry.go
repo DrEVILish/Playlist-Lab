@@ -108,9 +108,9 @@ func (t rateLimitedOAuthTarget) RevokeConnection(ctx context.Context, userID int
 	return t.oauth.RevokeConnection(ctx, userID)
 }
 
-func (t rateLimitedTarget) SearchCatalog(ctx context.Context, query string, userID int64, allowLive, allowStatic bool) ([]MatchResult, error) {
+func (t rateLimitedTarget) SearchCatalog(ctx context.Context, query string, userID int64) ([]MatchResult, error) {
 	return limiter.Run(limiter.External, func() ([]MatchResult, error) {
-		return t.TargetAdapter.SearchCatalog(ctx, query, userID, allowLive, allowStatic)
+		return t.TargetAdapter.SearchCatalog(ctx, query, userID)
 	})
 }
 

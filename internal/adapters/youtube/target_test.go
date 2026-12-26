@@ -1,7 +1,9 @@
 package youtube
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -341,4 +343,55 @@ func TestHasValidConnection_ChecksDecryptionAndExpiry(t *testing.T) {
 			t.Fatalf("HasValidConnection = (%v, %v), want (true, nil)", ok, err)
 		}
 	})
+}
+
+func TestCreatePlaylist_PropagatesContextCancellation(t *testing.T) {
+	sqlDB := dbtest.New(t)
+	userID := newTestUser(t, sqlDB)
+	access, _ := crypto.Encrypt("valid-tok", testSecret)
+	expiry := time.Now().Add(time.Hour)
+	if err := db.SaveOAuthConnection(sqlDB, userID, ServiceName, access, "", &expiry); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	addCalls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/youtube/v3/playlists" {
+			_, _ = w.Write([]byte(`{"id":"pl-1"}`))
+			return
+		}
+		addCalls++
+		if addCalls == 2 {
+			cancel()
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	target := NewTarget(sqlDB, testSecret, "id", "secret", "")
+	origTransport := srv.Client().Transport
+	target.httpClient = &http.Client{Transport: ytRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		copied := req.Clone(req.Context())
+		copied.URL.Scheme = "http"
+		copied.URL.Host = srv.Listener.Addr().String()
+		if origTransport != nil {
+			return origTransport.RoundTrip(copied)
+		}
+		return http.DefaultTransport.RoundTrip(copied)
+	})}
+
+	matches := []adapters.MatchResult{
+		{Matched: true, TargetTrackID: "vid-1"},
+		{Matched: true, TargetTrackID: "vid-2"},
+		{Matched: true, TargetTrackID: "vid-3"},
+	}
+	_, _, added, err := target.CreatePlaylist(ctx, "Test", matches, userID)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if added != 1 || addCalls != 2 {
+		t.Fatalf("added=%d addCalls=%d, want 1 and 2", added, addCalls)
+	}
 }

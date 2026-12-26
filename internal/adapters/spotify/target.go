@@ -38,7 +38,7 @@ func (t *Target) Meta() adapters.ServiceMeta {
 
 var errNotExportTarget = errors.New("spotify is not an export target")
 
-func (t *Target) SearchCatalog(ctx context.Context, query string, userID int64, allowLive, allowStatic bool) ([]adapters.MatchResult, error) {
+func (t *Target) SearchCatalog(ctx context.Context, query string, userID int64) ([]adapters.MatchResult, error) {
 	return nil, errNotExportTarget
 }
 

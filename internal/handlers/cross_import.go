@@ -361,7 +361,7 @@ func (h *CrossImportHandler) searchCandidates(w http.ResponseWriter, r *http.Req
 		http.Error(w, "target adapter not available", http.StatusInternalServerError)
 		return
 	}
-	results, err := target.SearchCatalog(r.Context(), query, user.ID, false, false)
+	results, err := target.SearchCatalog(r.Context(), query, user.ID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return

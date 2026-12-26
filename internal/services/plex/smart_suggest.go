@@ -139,6 +139,7 @@ func (c *Client) cachedSectionTitles(libraryID, itemType string) ([]suggestItem,
 	seen := make(map[string]bool)
 	var vals []string
 	totalSize := -1
+	partial := false
 
 	for start := 0; start < maxItems; start += pageSize {
 		mc, err := c.getWithHeaders(basePath, map[string]string{
@@ -149,6 +150,7 @@ func (c *Client) cachedSectionTitles(libraryID, itemType string) ([]suggestItem,
 			if start == 0 {
 				return nil, err
 			}
+			partial = true
 			break
 		}
 		if mc.MediaContainer.TotalSize > 0 {
@@ -159,6 +161,7 @@ func (c *Client) cachedSectionTitles(libraryID, itemType string) ([]suggestItem,
 			if start == 0 {
 				return nil, err
 			}
+			partial = true
 			break
 		}
 		for _, t := range tracks {
@@ -178,7 +181,7 @@ func (c *Client) cachedSectionTitles(libraryID, itemType string) ([]suggestItem,
 	sort.Strings(vals)
 	slog.Debug("smart suggest section cache loaded", "libraryId", libraryID, "itemType", itemType, "count", len(vals), "totalSize", totalSize)
 	items := prepareSuggestItems(vals)
-	if len(items) > 0 {
+	if !partial && len(items) > 0 {
 		setSuggestCache(key, items)
 	}
 	return items, nil

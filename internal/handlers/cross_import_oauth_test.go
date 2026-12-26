@@ -27,7 +27,7 @@ type fakeOAuthTarget struct {
 func (f *fakeOAuthTarget) Meta() adapters.ServiceMeta {
 	return adapters.ServiceMeta{ID: "fake", Name: "Fake"}
 }
-func (f *fakeOAuthTarget) SearchCatalog(ctx context.Context, query string, userID int64, allowLive, allowStatic bool) ([]adapters.MatchResult, error) {
+func (f *fakeOAuthTarget) SearchCatalog(ctx context.Context, query string, userID int64) ([]adapters.MatchResult, error) {
 	return nil, nil
 }
 func (f *fakeOAuthTarget) MatchTracks(ctx context.Context, tracks []adapters.TrackInfo, userID int64, progress func(current, total int), isCancelled func() bool) ([]adapters.MatchResult, error) {

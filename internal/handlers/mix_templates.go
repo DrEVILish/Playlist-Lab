@@ -116,8 +116,8 @@ func buildTemplateView(t db.MixTemplate) TemplateView {
 		Genres:                cfgStrings(cfg, "genres"),
 		Moods:                 cfgStrings(cfg, "moods"),
 		Decades:               cfgFloats(cfg, "decades"),
-		AllowDuplicateArtists: cfgBool(cfg, "allowDuplicateArtists"),
-		AllowDuplicateAlbums:  cfgBool(cfg, "allowDuplicateAlbums"),
+		AllowDuplicateArtists: cfgBool(cfg, "allowDuplicateArtists", true),
+		AllowDuplicateAlbums:  cfgBool(cfg, "allowDuplicateAlbums", true),
 		MaxTracksPerArtist:    int(cfgFloat(cfg, "maxTracksPerArtist", 0)),
 		MaxTracksPerAlbum:     int(cfgFloat(cfg, "maxTracksPerAlbum", 0)),
 		IncludeGenres:         cfgStrings(rules, "includeGenres"),
@@ -126,11 +126,14 @@ func buildTemplateView(t db.MixTemplate) TemplateView {
 	}
 }
 
-func cfgBool(cfg map[string]any, key string) bool {
+func cfgBool(cfg map[string]any, key string, fallback bool) bool {
 	if cfg == nil {
-		return false
+		return fallback
 	}
-	b, _ := cfg[key].(bool)
+	b, ok := cfg[key].(bool)
+	if !ok {
+		return fallback
+	}
 	return b
 }
 
@@ -478,11 +481,11 @@ func collectTrackKeys(ids []string, limit, maxPerArtist, maxPerAlbum int, fetch 
 
 func templateTrackLimits(cfg map[string]any) (maxPerArtist, maxPerAlbum int) {
 	maxPerArtist = int(cfgFloat(cfg, "maxTracksPerArtist", 0))
-	if allow, ok := cfg["allowDuplicateArtists"].(bool); ok && !allow {
+	if allow, ok := cfg["allowDuplicateArtists"].(bool); ok && !allow && maxPerArtist == 0 {
 		maxPerArtist = 1
 	}
 	maxPerAlbum = int(cfgFloat(cfg, "maxTracksPerAlbum", 0))
-	if allow, ok := cfg["allowDuplicateAlbums"].(bool); ok && !allow {
+	if allow, ok := cfg["allowDuplicateAlbums"].(bool); ok && !allow && maxPerAlbum == 0 {
 		maxPerAlbum = 1
 	}
 	return maxPerArtist, maxPerAlbum

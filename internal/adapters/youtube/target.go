@@ -322,7 +322,7 @@ func (t *Target) search(ctx context.Context, accessToken, query string, maxResul
 	return videos, nil
 }
 
-func (t *Target) SearchCatalog(ctx context.Context, query string, userID int64, allowLive, allowStatic bool) ([]adapters.MatchResult, error) {
+func (t *Target) SearchCatalog(ctx context.Context, query string, userID int64) ([]adapters.MatchResult, error) {
 	accessToken, err := t.getValidAccessToken(userID)
 	if err != nil {
 		return nil, err
@@ -507,6 +507,9 @@ func (t *Target) CreatePlaylist(ctx context.Context, name string, matches []adap
 	addedCount := 0
 	attempted := 0
 	for _, m := range matches {
+		if err := ctx.Err(); err != nil {
+			return created.ID, name, addedCount, err
+		}
 		if !m.Matched || m.Skipped || m.TargetTrackID == "" {
 			continue
 		}
@@ -539,6 +542,9 @@ func (t *Target) CreatePlaylist(ctx context.Context, name string, matches []adap
 
 		switch {
 		case err != nil:
+			if ctx.Err() != nil {
+				return created.ID, name, addedCount, ctx.Err()
+			}
 			slog.Warn("failed to add track to YouTube playlist", "videoId", m.TargetTrackID, "playlistId", created.ID, "error", err)
 		case status == http.StatusUnauthorized || status == http.StatusForbidden:
 			return created.ID, name, addedCount, fmt.Errorf("YouTube rejected adding tracks (HTTP %d): check quota or re-authorize YouTube", status)

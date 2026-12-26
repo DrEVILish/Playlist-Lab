@@ -8,7 +8,7 @@ import (
 type fakeOAuthTarget struct{ id string }
 
 func (f fakeOAuthTarget) Meta() ServiceMeta { return ServiceMeta{ID: f.id} }
-func (f fakeOAuthTarget) SearchCatalog(ctx context.Context, query string, userID int64, allowLive, allowStatic bool) ([]MatchResult, error) {
+func (f fakeOAuthTarget) SearchCatalog(ctx context.Context, query string, userID int64) ([]MatchResult, error) {
 	return nil, nil
 }
 func (f fakeOAuthTarget) MatchTracks(ctx context.Context, tracks []TrackInfo, userID int64, progress func(current, total int), isCancelled func() bool) ([]MatchResult, error) {
@@ -32,7 +32,7 @@ func (f fakeOAuthTarget) RevokeConnection(ctx context.Context, userID int64) err
 type fakePlainTarget struct{ id string }
 
 func (f fakePlainTarget) Meta() ServiceMeta { return ServiceMeta{ID: f.id} }
-func (f fakePlainTarget) SearchCatalog(ctx context.Context, query string, userID int64, allowLive, allowStatic bool) ([]MatchResult, error) {
+func (f fakePlainTarget) SearchCatalog(ctx context.Context, query string, userID int64) ([]MatchResult, error) {
 	return nil, nil
 }
 func (f fakePlainTarget) MatchTracks(ctx context.Context, tracks []TrackInfo, userID int64, progress func(current, total int), isCancelled func() bool) ([]MatchResult, error) {

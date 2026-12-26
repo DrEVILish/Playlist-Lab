@@ -26,7 +26,6 @@ type MatchResult struct {
 	TargetArtist     string
 	TargetAlbum      string
 	TargetResolution string
-	IsStaticImage    bool
 	Confidence       float64
 	Matched          bool
 	Skipped          bool
@@ -53,7 +52,7 @@ type PlaylistLister interface {
 // TargetAdapter is a platform a playlist can be exported/matched to.
 type TargetAdapter interface {
 	Meta() ServiceMeta
-	SearchCatalog(ctx context.Context, query string, userID int64, allowLive, allowStatic bool) ([]MatchResult, error)
+	SearchCatalog(ctx context.Context, query string, userID int64) ([]MatchResult, error)
 	MatchTracks(ctx context.Context, tracks []TrackInfo, userID int64, progress func(current, total int), isCancelled func() bool) ([]MatchResult, error)
 	CreatePlaylist(ctx context.Context, name string, matches []MatchResult, userID int64) (playlistID, playlistName string, trackCount int, err error)
 }

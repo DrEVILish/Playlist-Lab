@@ -34,7 +34,6 @@
         {{$conf := printf "%.0f" $r.Confidence}}
         <span class="badge{{if ge $r.Confidence 80.0}} badge-success{{else if ge $r.Confidence 50.0}} badge-warning{{else}} badge-danger{{end}}">{{$conf}}%</span>
         {{if $r.TargetResolution}}<span class="text-muted">{{$r.TargetResolution}}</span>{{end}}
-        {{if $r.IsStaticImage}}<span class="text-muted">Static</span>{{end}}
         {{end}}
       </td>
       <td>
