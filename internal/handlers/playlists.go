@@ -423,7 +423,7 @@ func (q queryState) WithOnly(key, val string, drop ...string) string {
 // SortHref is sortHref's old toggle-direction logic, now filter-preserving.
 func (q queryState) SortHref(key string) string {
 	dir := "asc"
-	if url.Values(q).Get("sort") == key && url.Values(q).Get("dir") == "asc" {
+	if url.Values(q).Get("sort") == key && url.Values(q).Get("dir") != "desc" {
 		dir = "desc"
 	}
 	v := maps.Clone(url.Values(q))
@@ -559,7 +559,7 @@ func parseDateFilter(raw string) (time.Time, bool) {
 	if raw == "" {
 		return time.Time{}, false
 	}
-	t, err := time.Parse("2006-01-02", raw)
+	t, err := time.ParseInLocation("2006-01-02", raw, time.Local)
 	return t, err == nil
 }
 

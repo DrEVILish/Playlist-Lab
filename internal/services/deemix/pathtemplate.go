@@ -38,11 +38,25 @@ func sanitizeName(name, replacement string) string {
 			b.WriteRune(r)
 		}
 	}
-	out := strings.TrimSpace(b.String())
+	out := truncateUTF8Bytes(strings.TrimSpace(b.String()), 240)
 	if out == "." || out == ".." {
 		return replacement
 	}
 	return out
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	n := 0
+	for i := range s {
+		if i > maxBytes {
+			break
+		}
+		n = i
+	}
+	return strings.TrimSpace(s[:n])
 }
 
 // withinDir reports whether target resolves inside baseDir without escaping it.

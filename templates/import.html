@@ -40,7 +40,6 @@
 
     <!-- Billboard "browse a chart week" picker. -->
     <form class="field stack stack-sm" data-show-for="billboard">
-      <input type="hidden" id="import-identifier" name="identifier" value="">
       <input type="hidden" name="source" value="billboard">
       <label class="label" for="billboard-year-select">Chart week</label>
       <div class="row is-wrap is-items-center">
@@ -48,7 +47,7 @@
           <option value="">Year&hellip;</option>
           {{range .BillboardYears}}<option value="{{.}}">{{.}}</option>{{end}}
         </select>
-        <select id="billboard-week-select" class="select input-sm is-auto" disabled aria-label="Week">
+        <select id="billboard-week-select" name="identifier" class="select input-sm is-auto" disabled aria-label="Week">
           <option value="">Pick a year first</option>
         </select>
         <button type="submit" class="btn btn-primary btn-sm" hx-post="/import/preview" hx-target="#modal-root" hx-swap="beforeend" hx-disable="this">Review matches</button>

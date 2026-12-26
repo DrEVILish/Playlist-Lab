@@ -21,29 +21,31 @@
 
 <div class="stack stack-sm form-measure">
   <h3 class="field-group-title">Lidarr Plugin &amp; Import Webhook</h3>
-  <p class="text-muted">Use one API key for both the <strong>Lidarr.Plugin.PlaylistLab</strong> indexer/download client and Lidarr's built-in <strong>Connect &gt; Webhook</strong> (On Release Import) so finished imports auto-match into Plex immediately.</p>
-  <div class="field">
-    <label class="label" for="lidarr-plugin-base-url">Playlist Lab URL (for Lidarr Plugin)</label>
-    <input id="lidarr-plugin-base-url" type="text" class="input mono" value="{{.APIBaseURL}}" readonly>
-  </div>
-  <div class="field">
-    <label class="label" for="lidarr-webhook-url">Import Webhook URL (Lidarr &gt; Settings &gt; Connect &gt; Webhook)</label>
-    <input id="lidarr-webhook-url" type="text" class="input mono" value="{{.WebhookURL}}" readonly>
-    <span class="help-text">Authenticate with header <code>X-Api-Key</code> or put the key in the Webhook <code>Password</code> field.</span>
+  <p class="field-hint">Use one API key for both the <strong>Lidarr.Plugin.PlaylistLab</strong> indexer/download client and Lidarr's built-in <strong>Connect &gt; Webhook</strong> (On Release Import) so finished imports auto-match into Plex immediately.</p>
+  <div class="stack">
+    <div class="field">
+      <label class="label" for="lidarr-plugin-base-url">Playlist Lab URL (for Lidarr Plugin)</label>
+      <input id="lidarr-plugin-base-url" type="text" class="input mono" value="{{.APIBaseURL}}" readonly>
+    </div>
+    <div class="field">
+      <label class="label" for="lidarr-webhook-url">Import Webhook URL (Lidarr &gt; Settings &gt; Connect &gt; Webhook)</label>
+      <input id="lidarr-webhook-url" type="text" class="input mono" value="{{.WebhookURL}}" readonly>
+      <p class="field-hint">Authenticate with header <span class="mono">X-Api-Key</span> or put the key in the Webhook <span class="mono">Password</span> field.</p>
+    </div>
   </div>
   {{if .GeneratedIntegrationKey}}
-  <div class="alert alert-success stack stack-xs">
-    <div><strong>Copy this API key now</strong> — it will not be shown again after you leave this tab.</div>
+  <div class="alert alert-success stack stack-sm">
+    <div><strong>Copy this API key now</strong> &mdash; it will not be shown again after you leave this tab.</div>
     <input type="text" class="input mono" value="{{.GeneratedIntegrationKey}}" readonly aria-label="Generated Lidarr integration API key">
   </div>
   {{else if .IntegrationKeyConfigured}}
   <div class="alert alert-success">Integration API key is active.</div>
   {{else}}
-  <div class="alert">No integration API key generated yet.</div>
+  <div class="alert alert-warning">No integration API key generated yet.</div>
   {{end}}
   <div class="cluster">
-    <button type="button" class="btn btn-secondary btn-sm" hx-post="/admin/lidarr/integration-key" hx-target="#settings-panel-admin-lidarr" hx-swap="innerHTML"{{if .IntegrationKeyConfigured}} hx-confirm="Rotate the key? Existing Lidarr plugin and webhook settings will need the new key."{{end}}>{{if .IntegrationKeyConfigured}}Rotate API Key{{else}}Generate API Key{{end}}</button>
-    {{if .IntegrationKeyConfigured}}<button type="button" class="btn btn-tertiary btn-sm" hx-post="/admin/lidarr/integration-key" hx-vals='{"clear":"1"}' hx-target="#settings-panel-admin-lidarr" hx-swap="innerHTML" hx-confirm="Revoke the Lidarr integration API key?">Revoke Key</button>{{end}}
+    <button type="button" class="btn {{if .IntegrationKeyConfigured}}btn-secondary{{else}}btn-primary{{end}} btn-sm" hx-post="/admin/lidarr/integration-key" hx-target="#settings-panel-admin-lidarr" hx-swap="innerHTML"{{if .IntegrationKeyConfigured}} hx-confirm="Rotate the key? Existing Lidarr plugin and webhook settings will need the new key."{{end}}>{{if .IntegrationKeyConfigured}}Rotate API Key{{else}}Generate API Key{{end}}</button>
+    {{if .IntegrationKeyConfigured}}<button type="button" class="btn btn-danger btn-sm" hx-post="/admin/lidarr/integration-key" hx-vals='{"clear":"1"}' hx-target="#settings-panel-admin-lidarr" hx-swap="innerHTML" hx-confirm="Revoke the Lidarr integration API key?">Revoke Key</button>{{end}}
   </div>
 </div>
 {{end}}

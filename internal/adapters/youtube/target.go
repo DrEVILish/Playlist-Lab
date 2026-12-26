@@ -214,7 +214,7 @@ func similarity(a, b string) float64 {
 	matchedWords := 0
 	for _, w := range shorterWords {
 		for _, lw := range longerWords {
-			if strings.Contains(lw, w) || strings.Contains(w, lw) {
+			if lw == w || (len(w) >= 4 && len(lw) >= 4 && (strings.Contains(lw, w) || strings.Contains(w, lw))) {
 				matchedWords++
 				break
 			}
@@ -242,8 +242,12 @@ func similarity(a, b string) float64 {
 
 func round(f float64) float64 { return float64(int(f + 0.5)) }
 
-var officialPattern = regexp.MustCompile(`(?i)official`)
-var lyricsPattern = regexp.MustCompile(`(?i)\blyrics?\b`)
+var (
+	officialPattern = regexp.MustCompile(`(?i)\bofficial\b`)
+	livePattern     = regexp.MustCompile(`(?i)\blive\b`)
+	lyricsPattern   = regexp.MustCompile(`(?i)\blyrics?\b`)
+	acousticPattern = regexp.MustCompile(`(?i)\bacoustic\b`)
+)
 
 // applyBoostsAndPenalties applies the +15 "official" boost and -20
 // live/lyrics/acoustic penalties both searchCatalog and matchTracks apply
@@ -252,14 +256,13 @@ func applyBoostsAndPenalties(score float64, title string) float64 {
 	if officialPattern.MatchString(title) {
 		score = min(100, score+15)
 	}
-	lower := strings.ToLower(title)
-	if strings.Contains(lower, "live") {
+	if livePattern.MatchString(title) {
 		score = max(0, score-20)
 	}
 	if lyricsPattern.MatchString(title) {
 		score = max(0, score-20)
 	}
-	if strings.Contains(lower, "acoustic") {
+	if acousticPattern.MatchString(title) {
 		score = max(0, score-20)
 	}
 	return score

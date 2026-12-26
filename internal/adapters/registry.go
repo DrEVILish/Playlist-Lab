@@ -2,6 +2,7 @@ package adapters
 
 import (
 	"context"
+	"sort"
 
 	"github.com/drevilish/playlist-lab/internal/services/limiter"
 )
@@ -65,6 +66,7 @@ func (r *Registry) ListTargets() []TargetAdapter {
 	for _, a := range r.targets {
 		out = append(out, a)
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Meta().ID < out[j].Meta().ID })
 	return out
 }
 

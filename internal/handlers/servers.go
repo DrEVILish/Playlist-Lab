@@ -163,6 +163,7 @@ func (h *ServersHandler) selectServer(w http.ResponseWriter, r *http.Request) {
 type serverView struct {
 	db.UserServer
 	CollectionCount int
+	DynamicCount    int
 	ScheduleCount   int
 }
 
@@ -175,8 +176,8 @@ func (h *ServersHandler) renderServerList(w http.ResponseWriter, r *http.Request
 	}
 	views := make([]serverView, len(servers))
 	for i, s := range servers {
-		collections, schedules, _ := db.CascadeCountsForServer(h.DB, s.ID)
-		views[i] = serverView{UserServer: s, CollectionCount: collections, ScheduleCount: schedules}
+		collections, dynamicSets, schedules, _ := db.CascadeCountsForServer(h.DB, s.ID)
+		views[i] = serverView{UserServer: s, CollectionCount: collections, DynamicCount: dynamicSets, ScheduleCount: schedules}
 	}
 	h.Tmpl.RenderPartial(w, "partials/settings_servers.html", map[string]any{"Servers": views})
 }

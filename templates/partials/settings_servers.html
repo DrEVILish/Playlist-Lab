@@ -41,7 +41,7 @@
             </button>
             <button type="button" class="btn btn-ghost btn-icon btn-sm" title="Remove this server" aria-label="Remove {{.ServerName}}"
               hx-delete="/settings/servers/{{.ID}}" hx-target="#settings-panel-servers" hx-swap="outerHTML"
-              hx-confirm="{{if or .CollectionCount .ScheduleCount}}Remove {{.ServerName}}? {{.CollectionCount}} collection(s) and {{.ScheduleCount}} schedule(s) that use it will stop being tracked here (the collections themselves are not deleted from Plex).{{else}}Remove {{.ServerName}}?{{end}}">
+              hx-confirm="{{if or .CollectionCount .DynamicCount .ScheduleCount}}Remove {{.ServerName}}? {{.CollectionCount}} collection(s), {{.DynamicCount}} dynamic set(s), and {{.ScheduleCount}} schedule(s) that use it will stop being tracked here (the collections themselves are not deleted from Plex).{{else}}Remove {{.ServerName}}?{{end}}">
               <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
             </button>
           </div>

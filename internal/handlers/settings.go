@@ -42,6 +42,7 @@ type SettingsHandler struct {
 	Tmpl          *Templates
 	Store         *session.Store
 	Notifications *notifications.Store
+	Secure        bool
 }
 
 func RegisterSettings(r chi.Router, mw *auth.Middleware, h *SettingsHandler) {
@@ -188,6 +189,9 @@ func (h *SettingsHandler) resetMatching(w http.ResponseWriter, r *http.Request) 
 	raw, _ := json.Marshal(matching.DefaultSettings())
 	err := db.SaveMatchingSettingsJSON(h.DB, user.ID, string(raw))
 	h.notifySettingsSave(user.ID, "Reset matching settings", err)
+	if err == nil {
+		w.Header().Set("HX-Refresh", "true")
+	}
 	h.renderAlert(w, "Matching settings reset to defaults", err)
 }
 
@@ -227,6 +231,9 @@ func (h *SettingsHandler) resetMixes(w http.ResponseWriter, r *http.Request) {
 	raw, _ := json.Marshal(mixes.DefaultsFromJSON(""))
 	err := db.SaveMixSettingsJSON(h.DB, user.ID, string(raw))
 	h.notifySettingsSave(user.ID, "Reset mix settings", err)
+	if err == nil {
+		w.Header().Set("HX-Refresh", "true")
+	}
 	h.renderAlert(w, "Mix defaults reset", err)
 }
 

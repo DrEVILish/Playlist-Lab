@@ -126,8 +126,8 @@ func (h *ImportHandler) plexHomeCopyPlaylist(w http.ResponseWriter, r *http.Requ
 
 	sourceToken, err := h.PlexAuth.SwitchToManagedUser(user.PlexToken, sourceHomeUserID)
 	if err != nil {
-		httpError(w, r, err, "Failed to access source user", http.StatusBadGateway)
-		return
+		logging.Check(err)
+		sourceToken = plex.ResolveToken(user.PlexToken, userServer.AccessToken.String)
 	}
 	sourceClient := plex.NewClient(userServer.ServerURL, sourceToken, h.PlexAuth.ClientID, "Playlist Lab")
 

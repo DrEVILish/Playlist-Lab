@@ -30,7 +30,7 @@
   <!-- Unified filter bar: stacks cleanly on mobile (<= 600px), single row on desktop. -->
   <div class="filter-bar">
     <form method="get" action="/" role="search" class="filter-bar-search">
-      {{range $k, $v := .Query}}{{if and (ne $k "q") (ne $k "sort")}}<input type="hidden" name="{{$k}}" value="{{index $v 0}}">{{end}}{{end}}
+      {{range $k, $v := .Query}}{{if ne $k "q"}}<input type="hidden" name="{{$k}}" value="{{index $v 0}}">{{end}}{{end}}
       <input type="search" name="q" value="{{.Filter.Search}}" placeholder="Search playlists&hellip;" aria-label="Search playlists" class="input input-sm">
     </form>
     <div class="filter-bar-facets">

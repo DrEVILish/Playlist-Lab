@@ -926,6 +926,10 @@ func providerLabel(provider string) string {
 	}
 }
 
+func isHTTPURL(s string) bool {
+	return strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "http://")
+}
+
 // sourceLinkFor builds the actual external page a collection's list/chart
 // was pulled from, so the Builder badge can link straight to it. libraryType
 // is Plex's own "movie" | "show", used to pick movie vs tv chart URLs for
@@ -935,22 +939,38 @@ func sourceLinkFor(src db.ExternalListSource, libraryType string) string {
 	if libraryType == "show" {
 		mediaPath = "tv"
 	}
+	id := strings.TrimSpace(src.ListID)
 	switch src.Provider {
 	case "imdb":
 		if src.Mode == "top250" {
 			return "https://www.imdb.com/chart/top/"
 		}
-		return "https://www.imdb.com/list/" + src.ListID + "/"
+		if isHTTPURL(id) {
+			return id
+		}
+		if id == "" {
+			return ""
+		}
+		return "https://www.imdb.com/list/" + id + "/"
 	case "tvdb":
-		return "https://thetvdb.com/lists/" + src.ListID
+		if isHTTPURL(id) {
+			return id
+		}
+		if id == "" {
+			return ""
+		}
+		return "https://thetvdb.com/lists/" + id
 	case "letterboxd":
-		return "https://letterboxd.com/" + src.ListID + "/"
+		if isHTTPURL(id) {
+			return id
+		}
+		if id == "" {
+			return ""
+		}
+		return "https://letterboxd.com/" + id + "/"
 	case "trakt":
-		// ListID is already the full trakt.tv list URL the user pasted in
-		// (same convention GetListItems parses username/list back out of) -
-		// nothing to reconstruct, unlike the id-only providers above.
-		if strings.HasPrefix(src.ListID, "http") {
-			return src.ListID
+		if isHTTPURL(id) {
+			return id
 		}
 		return ""
 	default: // "tmdb"
@@ -959,10 +979,26 @@ func sourceLinkFor(src db.ExternalListSource, libraryType string) string {
 			return "https://www.themoviedb.org/" + mediaPath + "/popular"
 		case "top_rated":
 			return "https://www.themoviedb.org/" + mediaPath + "/top-rated"
+		case "trending_daily":
+			return "https://www.themoviedb.org/trending/" + mediaPath + "/day"
+		case "trending_weekly":
+			return "https://www.themoviedb.org/trending/" + mediaPath + "/week"
 		case "collection":
-			return "https://www.themoviedb.org/collection/" + src.ListID
+			if isHTTPURL(id) {
+				return id
+			}
+			if id == "" {
+				return ""
+			}
+			return "https://www.themoviedb.org/collection/" + id
 		default:
-			return "https://www.themoviedb.org/list/" + src.ListID
+			if isHTTPURL(id) {
+				return id
+			}
+			if id == "" {
+				return ""
+			}
+			return "https://www.themoviedb.org/list/" + id
 		}
 	}
 }

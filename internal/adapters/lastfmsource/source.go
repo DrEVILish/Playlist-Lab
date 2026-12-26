@@ -53,15 +53,16 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 		if len(artists) > 20 {
 			artists = artists[:20]
 		}
-		var lastErr error
 		for _, a := range artists {
 			if err := ctx.Err(); err != nil {
 				return adapters.PlaylistInfo{}, nil, err
 			}
 			top, aerr := lastfm.GetArtistTopTracksErr(ctx, a.Name, 5)
 			if aerr != nil {
-				lastErr = aerr
-				continue
+				if isLastFMNotFound(aerr) {
+					continue
+				}
+				return adapters.PlaylistInfo{}, nil, aerr
 			}
 			if len(top) > 3 {
 				top = top[:3]
@@ -69,9 +70,6 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 			for _, t := range top {
 				tracks = append(tracks, lastfm.Track{Title: t.Title, Artist: a.Name})
 			}
-		}
-		if len(tracks) == 0 && lastErr != nil {
-			return adapters.PlaylistInfo{}, nil, lastErr
 		}
 
 	case strings.Contains(playlistURLOrID, "top-tags"):
@@ -81,20 +79,18 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 		if err != nil {
 			return adapters.PlaylistInfo{}, nil, err
 		}
-		var lastErr error
 		for _, tag := range tags {
 			if err := ctx.Err(); err != nil {
 				return adapters.PlaylistInfo{}, nil, err
 			}
 			top, terr := lastfm.GetTagTopTracksErr(ctx, tag, 10)
 			if terr != nil {
-				lastErr = terr
-				continue
+				if isLastFMNotFound(terr) {
+					continue
+				}
+				return adapters.PlaylistInfo{}, nil, terr
 			}
 			tracks = append(tracks, top...)
-		}
-		if len(tracks) == 0 && lastErr != nil {
-			return adapters.PlaylistInfo{}, nil, lastErr
 		}
 
 	case strings.Contains(playlistURLOrID, "/tag/"):
@@ -127,6 +123,11 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 		out[i] = adapters.TrackInfo{Title: t.Title, Artist: t.Artist}
 	}
 	return adapters.PlaylistInfo{ID: "lastfm-chart", Name: name, TrackCount: len(out)}, out, nil
+}
+
+func isLastFMNotFound(err error) bool {
+	var apiErr *lastfm.APIError
+	return errors.As(err, &apiErr) && apiErr.Code == 6
 }
 
 // extractTagName pulls the tag from a /tag/(name) URL, falling back to

@@ -60,7 +60,8 @@
   </table>
   </div>
 
-  <form class="field" hx-post="/cross-import/execute/{{$sid}}" hx-target="#notifications" hx-swap="innerHTML">
+  <form class="field" hx-post="/cross-import/execute/{{$sid}}" hx-target="#notifications" hx-swap="innerHTML" hx-disable="find button[type='submit']"
+    hx-on::after:request="if(event.detail.ctx.response.status < 400) document.getElementById('cross-import-match-status').innerHTML='<p class=&quot;text-muted&quot; role=&quot;status&quot;>Export started. Follow its progress in notifications.</p><div><a class=&quot;btn btn-secondary btn-sm&quot; href=&quot;/cross-import&quot;>Choose another playlist</a></div>'">
     <label class="label" for="ci-playlist-name">Playlist name</label>
     <div class="input-group">
       <input class="input input-sm" type="text" id="ci-playlist-name" name="playlistName" value="{{.PlaylistName}}" required>

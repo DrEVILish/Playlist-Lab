@@ -310,7 +310,7 @@ func main() {
 	// from AdminHandler's own routes above (same hx-trigger="revealed"
 	// pattern the rest of this file already uses), so SettingsHandler
 	// itself needs no Deemix/Lidarr/YouTube handles of its own.
-	handlers.RegisterSettings(r, mw, &handlers.SettingsHandler{DB: sqlDB, PlexAuth: plexClient, Tmpl: tmpl, Store: store, Notifications: notificationStore})
+	handlers.RegisterSettings(r, mw, &handlers.SettingsHandler{DB: sqlDB, PlexAuth: plexClient, Tmpl: tmpl, Store: store, Notifications: notificationStore, Secure: secure})
 
 	// Scheduling: playlist-refresh + mix-generation schedules, run by the
 	// schedule-checker job registered below.
@@ -388,13 +388,14 @@ func main() {
 	// its "enabled"/"next run" view can never drift from what actually got
 	// registered below - jobs.Scheduler itself exposes no status API to
 	// read this back from (see BackgroundJob's doc).
+	jobsActive := cfg.IsProduction() || cfg.EnableJobs
 	backgroundJobs := make([]handlers.BackgroundJob, len(jobConfigs))
 	for i, jc := range jobConfigs {
 		scheduler.Register(jc)
-		backgroundJobs[i] = handlers.BackgroundJob{Name: jc.Name, Spec: jc.Spec, Enabled: jc.Enabled}
+		backgroundJobs[i] = handlers.BackgroundJob{Name: jc.Name, Spec: jc.Spec, Enabled: jobsActive && jc.Enabled}
 	}
 	handlers.RegisterAdminSchedules(r, mw, &handlers.AdminSchedulesHandler{DB: sqlDB, Tmpl: tmpl, Jobs: backgroundJobs})
-	if cfg.IsProduction() || cfg.EnableJobs {
+	if jobsActive {
 		scheduler.Start()
 		slog.Info("background jobs started")
 	} else {

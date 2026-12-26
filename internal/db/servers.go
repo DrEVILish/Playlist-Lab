@@ -163,22 +163,22 @@ func RemoveUserServer(sqlDB *sql.DB, userID, serverID int64) error {
 	return tx.Commit()
 }
 
-// CascadeCountsForServer counts how many collections (and, transitively,
-// their schedules) reference a server - both have ON DELETE CASCADE FKs to
-// user_servers/collections, so removing a server silently removes these
-// too. Callers must surface this before deleting - the
-// Plex-side collection itself is untouched, only Playlist Lab's tracking
-// of it disappears, but that's not something to do silently.
-func CascadeCountsForServer(sqlDB *sql.DB, serverID int64) (collections, schedules int, err error) {
+// CascadeCountsForServer counts how many collections, dynamic collection sets,
+// and collection schedules reference a server - all have ON DELETE CASCADE FKs
+// to user_servers/collections, so removing a server silently removes these too.
+func CascadeCountsForServer(sqlDB *sql.DB, serverID int64) (collections, dynamicSets, schedules int, err error) {
 	if err = sqlDB.QueryRow("SELECT COUNT(*) FROM collections WHERE server_id = ?", serverID).Scan(&collections); err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
+	}
+	if err = sqlDB.QueryRow("SELECT COUNT(*) FROM dynamic_collections WHERE server_id = ?", serverID).Scan(&dynamicSets); err != nil {
+		return 0, 0, 0, err
 	}
 	if err = sqlDB.QueryRow(
 		"SELECT COUNT(*) FROM schedules WHERE collection_id IN (SELECT id FROM collections WHERE server_id = ?)", serverID,
 	).Scan(&schedules); err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
-	return collections, schedules, nil
+	return collections, dynamicSets, schedules, nil
 }
 
 // UpdateServerConnection keeps the Plex discovery address and credentials together.

@@ -3,7 +3,9 @@ package deemix
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestSanitizeNameBlocksDotTraversal(t *testing.T) {
@@ -67,5 +69,17 @@ func TestPermissionsAndMkdirAllWithMode(t *testing.T) {
 	}
 	if got := info.Mode().Perm(); got != 0o775 {
 		t.Fatalf("nested perm = %04o, want 0775", got)
+	}
+}
+
+func TestSanitizeNameClampsUTF8LengthTo240Bytes(t *testing.T) {
+	// 100 CJK runes = 300 UTF-8 bytes; must truncate cleanly on a rune boundary <= 240 bytes.
+	longCJK := strings.Repeat("音", 100)
+	got := sanitizeName(longCJK, "_")
+	if len(got) > 240 || len(got) == 0 {
+		t.Fatalf("len(got) = %d, want 1..240", len(got))
+	}
+	if !utf8.ValidString(got) {
+		t.Fatalf("truncated string is not valid UTF-8: %q", got)
 	}
 }

@@ -56,6 +56,15 @@ func GetFirstUser(sqlDB *sql.DB) (*User, error) {
 	))
 }
 
+func GetFirstAdmin(sqlDB *sql.DB) (*User, error) {
+	return scanUser(sqlDB.QueryRow(
+		`SELECT u.id, u.plex_user_id, u.plex_username, u.plex_token, u.plex_thumb, u.is_enabled, u.access_managed
+		 FROM users u
+		 JOIN admin_users a ON a.user_id = u.id
+		 ORDER BY u.id ASC LIMIT 1`,
+	))
+}
+
 func scanUser(row *sql.Row) (*User, error) {
 	var u User
 	err := row.Scan(&u.ID, &u.PlexUserID, &u.PlexUsername, &u.PlexToken, &u.PlexThumb, &u.IsEnabled, &u.AccessManaged)

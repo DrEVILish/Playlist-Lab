@@ -30,12 +30,16 @@
   {{template "partials/ci_step_indicator" 3}}
   {{if eq $p.Phase "error"}}
   <div class="alert alert-danger">Matching failed: {{$p.Message}}</div>
+  <div><a class="btn btn-secondary btn-sm" href="/cross-import">Choose another playlist</a></div>
   {{else if eq $p.Phase "cancelled"}}
   <p class="text-muted" role="status">Matching canceled. Choose a playlist to start again.</p>
+  <div><a class="btn btn-secondary btn-sm" href="/cross-import">Choose another playlist</a></div>
   {{else if eq $p.Phase "executing"}}
   <p class="text-muted" role="status">Creating your YouTube playlist. Follow its progress in notifications.</p>
+  <div><a class="btn btn-secondary btn-sm" href="/cross-import">Choose another playlist</a></div>
   {{else if eq $p.Phase "done"}}
   <p class="text-muted" role="status">Check notifications for the export result.</p>
+  <div><a class="btn btn-secondary btn-sm" href="/cross-import">Choose another playlist</a></div>
   {{else}}
   <div class="stack">
     <div>

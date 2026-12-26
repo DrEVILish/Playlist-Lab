@@ -18,7 +18,7 @@ function updateDynamicCollectionTitlePreview() {
   var facetType = typeSelect ? typeSelect.value : (input.dataset.facetType || '');
   var example = dynamicCollectionExampleWords[facetType] || 'Action';
   preview.textContent = input.value.includes('<<key_name>>')
-    ? input.value.replace('<<key_name>>', example)
+    ? input.value.replaceAll('<<key_name>>', example)
     : (input.value || '—');
 }
 

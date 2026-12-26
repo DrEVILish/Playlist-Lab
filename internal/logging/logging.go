@@ -198,7 +198,7 @@ func redactAttr(_ []string, a slog.Attr) slog.Attr {
 	if src, ok := a.Value.Any().(*slog.Source); ok && a.Key == slog.SourceKey {
 		return slog.String("caller", fmt.Sprintf("%s/%s:%d", filepath.Base(filepath.Dir(src.File)), filepath.Base(src.File), src.Line))
 	}
-	if isSensitiveKey(a.Key) {
+	if a.Value.Kind() != slog.KindBool && isSensitiveKey(a.Key) {
 		return slog.String(a.Key, "[REDACTED]")
 	}
 	if a.Value.Kind() == slog.KindString {

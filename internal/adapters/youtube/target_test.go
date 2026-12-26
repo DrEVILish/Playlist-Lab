@@ -117,6 +117,20 @@ func TestGetValidAccessToken_ValidTokenIsReusedWithoutRefresh(t *testing.T) {
 	}
 }
 
+func TestYouTubeMatcherScoringEdgeCases(t *testing.T) {
+	// "Alive" must not trigger the -20 "live" penalty.
+	if got := applyBoostsAndPenalties(80, "Pearl Jam - Alive"); got != 80 {
+		t.Fatalf("applyBoostsAndPenalties(Alive) = %v, want 80", got)
+	}
+	if got := applyBoostsAndPenalties(80, "Pearl Jam - Alive (Live)"); got != 60 {
+		t.Fatalf("applyBoostsAndPenalties(Live) = %v, want 60", got)
+	}
+	// Short 1-2 letter titles must not match unrelated words via substring.
+	if got := similarity("U", "Music Video"); got >= 80 {
+		t.Fatalf("similarity(\"U\", \"Music Video\") = %v, want < 80", got)
+	}
+}
+
 func TestGetValidAccessToken_ExpiringSoonTriggersRefresh(t *testing.T) {
 	sqlDB := dbtest.New(t)
 	userID := newTestUser(t, sqlDB)

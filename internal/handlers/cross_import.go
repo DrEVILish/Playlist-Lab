@@ -84,20 +84,22 @@ func (h *CrossImportHandler) page(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userServer := logging.Value(db.GetUserMusicServer(h.DB, user.ID))
-	jobs := logging.Value(db.GetCrossImportJobs(h.DB, user.ID))
 	var plexPlaylists []adapters.PlaylistInfo
 	if userServer != nil && h.Registry != nil {
 		if src, ok := h.Registry.GetSource("plex"); ok {
 			if lister, ok := src.(adapters.PlaylistLister); ok {
 				plexPlaylists = logging.Value(lister.ListPlaylists(r.Context(), user.ID))
+				for i := range plexPlaylists {
+					plexPlaylists[i].CoverURL = ImageProxyURL(plexPlaylists[i].CoverURL)
+				}
 			}
 		}
 	}
 
 	h.Tmpl.RenderPage(w, r, "cross_import", map[string]any{
 		"User": user, "HasServer": userServer != nil,
-		"TargetConnected": connected, "Jobs": jobs,
-		"PlexPlaylists": plexPlaylists,
+		"TargetConnected": connected,
+		"PlexPlaylists":   plexPlaylists,
 	})
 }
 

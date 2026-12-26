@@ -103,5 +103,11 @@ func (h *SettingsHandler) revokeSession(w http.ResponseWriter, r *http.Request) 
 		httpError(w, r, err, "internal error", http.StatusInternalServerError)
 		return
 	}
+	if id == session.DisplayIDFor(auth.SessionID(r)) {
+		session.ClearCookie(w, h.Secure)
+		w.Header().Set("HX-Redirect", "/login")
+		w.WriteHeader(http.StatusOK)
+		return
+	}
 	h.sessionsSection(w, r)
 }

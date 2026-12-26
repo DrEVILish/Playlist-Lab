@@ -266,7 +266,10 @@
       onDrop(dragged);
       dragged = null;
     });
-    container.addEventListener('dragend', () => { dragged = null; });
+    container.addEventListener('dragend', () => {
+      if (dragged) dragged.draggable = false;
+      dragged = null;
+    });
   }
 
   // --- Row reordering: drag via the dedicated handle column, plus

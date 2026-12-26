@@ -225,7 +225,7 @@ func (h *AuthHandler) handleLogin(userInfo *auth.PlexUser, token string) (*db.Us
 
 	isAdmin := logging.Value(db.IsAdmin(h.DB, user.ID))
 	if !isAdmin && !user.AccessManaged {
-		admin, err := db.GetFirstUser(h.DB)
+		admin, err := db.GetFirstAdmin(h.DB)
 		if err != nil {
 			return nil, false, err
 		}

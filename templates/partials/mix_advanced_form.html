@@ -22,6 +22,7 @@
           <input id="playlist-name" type="text" class="input" name="playlistName" value="{{.DefaultName}}">
         </div>
 
+        {{if ne .MixType "artist-journey"}}
         <div class="field">
           <label class="label" for="track-count">Number of Tracks</label>
           <div class="row is-items-center">
@@ -29,6 +30,7 @@
             <output class="readout readout-sm" for="track-count">50</output>
           </div>
         </div>
+        {{end}}
 
         {{if eq .MixType "artist-discovery"}}
         <div class="field">

@@ -6,6 +6,7 @@ package handlers
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -89,5 +90,23 @@ func TestSettingsSessions_CannotRevokeAnotherUsersSession(t *testing.T) {
 	}
 	if _, err := store.Get(victimSID); err != nil {
 		t.Fatalf("victim's session was revoked by another user's request: %v", err)
+	}
+}
+
+func TestSourceLinkFor_AndWriteSSEEvent(t *testing.T) {
+	if got := sourceLinkFor(db.ExternalListSource{Provider: "imdb", Mode: "list", ListID: "https://www.imdb.com/list/ls000096828/"}, "movie"); got != "https://www.imdb.com/list/ls000096828/" {
+		t.Fatalf("sourceLinkFor(imdb full url) = %q", got)
+	}
+	if got := sourceLinkFor(db.ExternalListSource{Provider: "tmdb", Mode: "trending_weekly"}, "movie"); got != "https://www.themoviedb.org/trending/movie/week" {
+		t.Fatalf("sourceLinkFor(tmdb trending_weekly) = %q", got)
+	}
+
+	rec := httptest.NewRecorder()
+	if err := writeSSEEvent(rec, "hello\revent: done\r\nworld"); err != nil {
+		t.Fatalf("writeSSEEvent: %v", err)
+	}
+	want := "data: hello\ndata: event: done\ndata: world\n\n"
+	if rec.Body.String() != want {
+		t.Fatalf("writeSSEEvent = %q, want %q", rec.Body.String(), want)
 	}
 }

@@ -124,9 +124,12 @@ func (h *NotificationsHandler) stream(w http.ResponseWriter, r *http.Request) {
 // switching to unnamed is the direct replacement - see the SSE
 // extension's own console.warn for "sse-swap is removed in htmx 4" for the
 // upstream migration guidance this follows.
+var sseLineReplacer = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
 func writeSSEEvent(w http.ResponseWriter, data string) error {
-	for _, line := range strings.Split(strings.TrimSuffix(data, "\n"), "\n") {
-		if _, err := fmt.Fprintf(w, "data: %s\n", strings.TrimSuffix(line, "\r")); err != nil {
+	normalized := sseLineReplacer.Replace(data)
+	for _, line := range strings.Split(strings.TrimSuffix(normalized, "\n"), "\n") {
+		if _, err := fmt.Fprintf(w, "data: %s\n", line); err != nil {
 			return err
 		}
 	}

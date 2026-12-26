@@ -202,7 +202,7 @@ func (h *ImportHandler) reviewTrackSearch(w http.ResponseWriter, r *http.Request
 		tracks = tracks[:20]
 	}
 	h.Tmpl.RenderPartial(w, "partials/import_review_candidates.html", map[string]any{
-		"SessionID": sess.ID, "Index": idx, "Results": toTrackRows(tracks),
+		"SessionID": sess.ID, "Index": idx, "Query": q, "Results": toTrackRows(tracks),
 	})
 }
 
