@@ -7,11 +7,13 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
@@ -19,15 +21,19 @@ import (
 	"github.com/drevilish/playlist-lab/internal/session"
 )
 
-// clientIP strips the port off r.RemoteAddr for Settings > Sessions'
-// device list. Not proxy-header parsing of its own -
-// cmd/server/main.go already installs chi's middleware.RealIP ahead of
-// every handler when TrustProxy is set, which rewrites RemoteAddr itself,
-// so this only ever needs to trust what's already there.
+// clientIP reads the client IP extracted by chi's ClientIPFrom* middleware
+// (falling back to the direct TCP peer in r.RemoteAddr when middleware wasn't
+// installed or XFF was absent).
 func clientIP(r *http.Request) string {
+	if ip := middleware.GetClientIP(r.Context()); ip != "" {
+		return ip
+	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return addr.Unmap().String()
 	}
 	return host
 }

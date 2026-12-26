@@ -14,10 +14,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/go-chi/chi/v5"
 
@@ -625,23 +628,54 @@ func (h *CrossImportHandler) oauthRevoke(w http.ResponseWriter, r *http.Request)
 	h.oauthServices(w, r)
 }
 
-var trustProxyHeaders bool
+var trustedProxies atomic.Pointer[[]netip.Prefix]
 
-// SetTrustProxy controls whether forwarded proxy headers (such as
-// X-Forwarded-Proto) are trusted when constructing callback URLs.
-func SetTrustProxy(v bool) {
-	trustProxyHeaders = v
+// SetTrustedProxies configures which reverse-proxy peer prefixes may supply
+// forwarded headers such as X-Forwarded-Proto. Passing nil disables proxy
+// header trust.
+func SetTrustedProxies(prefixes []netip.Prefix) {
+	if len(prefixes) == 0 {
+		trustedProxies.Store(nil)
+		return
+	}
+	cp := append([]netip.Prefix(nil), prefixes...)
+	trustedProxies.Store(&cp)
+}
+
+func isTrustedProxyPeer(r *http.Request) bool {
+	p := trustedProxies.Load()
+	if p == nil || len(*p) == 0 {
+		return false
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap().WithZone("")
+	for _, prefix := range *p {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }
 
 // schemeOf reports the scheme the client actually used, even when this
 // process itself only ever speaks plain HTTP behind a TLS-terminating
-// reverse proxy (this app's real deployment) - r.TLS is nil in that case,
-// so a trusted proxy is expected to forward what it saw via X-Forwarded-Proto.
+// reverse proxy - r.TLS is nil in that case, so a trusted proxy is expected
+// to forward what it saw via X-Forwarded-Proto.
 func schemeOf(r *http.Request) string {
-	if trustProxyHeaders {
-		if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
-			first, _, _ := strings.Cut(proto, ",")
-			switch strings.ToLower(strings.TrimSpace(first)) {
+	if isTrustedProxyPeer(r) {
+		if vals := r.Header.Values("X-Forwarded-Proto"); len(vals) > 0 {
+			raw := vals[len(vals)-1]
+			if i := strings.LastIndexByte(raw, ','); i >= 0 {
+				raw = raw[i+1:]
+			}
+			switch strings.ToLower(strings.TrimSpace(raw)) {
 			case "https":
 				return "https"
 			case "http":

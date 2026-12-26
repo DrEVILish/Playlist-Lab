@@ -5,6 +5,7 @@ package config
 
 import (
 	"log/slog"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -25,9 +26,9 @@ type Config struct {
 	LogLevel     string
 	LogDir       string
 
-	SessionSecret string
-	TrustProxy    bool
-	CookieSecure  bool
+	SessionSecret  string
+	TrustedProxies []netip.Prefix
+	CookieSecure   bool
 
 	PlexClientID string
 
@@ -82,9 +83,9 @@ func Load() Config {
 		// values (OAuth tokens, API keys) already encrypted in existing
 		// databases - a different default here would make every such value
 		// permanently undecryptable.
-		SessionSecret: getEnv("SESSION_SECRET", defaultSessionSecret),
-		TrustProxy:    getBool("TRUST_PROXY", false),
-		CookieSecure:  getBool("COOKIE_SECURE", nodeEnv == "production"),
+		SessionSecret:  getEnv("SESSION_SECRET", defaultSessionSecret),
+		TrustedProxies: parseTrustedProxies(os.Getenv("TRUST_PROXY")),
+		CookieSecure:   getBool("COOKIE_SECURE", nodeEnv == "production"),
 
 		PlexClientID: getEnv("PLEX_CLIENT_ID", "playlist-lab-server"),
 
@@ -147,4 +148,55 @@ func getBool(key string, fallback bool) bool {
 		return fallback
 	}
 	return b
+}
+
+// TrustedProxyCIDRs returns TrustedProxies as canonical CIDR strings for chi's
+// middleware.ClientIPFromXFF.
+func (c Config) TrustedProxyCIDRs() []string {
+	if len(c.TrustedProxies) == 0 {
+		return nil
+	}
+	out := make([]string, len(c.TrustedProxies))
+	for i, p := range c.TrustedProxies {
+		out[i] = p.String()
+	}
+	return out
+}
+
+// parseTrustedProxies parses TRUST_PROXY: empty/"false"/"0" disables proxy
+// trust; comma-separated IPs or CIDRs trust only those peers; legacy
+// "true"/"1" trusts only loopback and logs a warning to pin the proxy IP.
+func parseTrustedProxies(raw string) []netip.Prefix {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	switch strings.ToLower(trimmed) {
+	case "false", "0", "no", "off":
+		return nil
+	case "true", "1":
+		slog.Warn("TRUST_PROXY=true only trusts loopback; set TRUST_PROXY to your reverse proxy IP or CIDR (e.g. 192.168.10.120)")
+		return []netip.Prefix{
+			netip.MustParsePrefix("127.0.0.1/32"),
+			netip.MustParsePrefix("::1/128"),
+		}
+	}
+	var out []netip.Prefix
+	for _, part := range strings.Split(trimmed, ",") {
+		entry := strings.TrimSpace(part)
+		if entry == "" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(entry); err == nil {
+			out = append(out, p.Masked())
+			continue
+		}
+		if addr, err := netip.ParseAddr(entry); err == nil {
+			addr = addr.Unmap()
+			out = append(out, netip.PrefixFrom(addr, addr.BitLen()))
+			continue
+		}
+		slog.Warn("ignoring invalid TRUST_PROXY entry", "value", entry)
+	}
+	return out
 }

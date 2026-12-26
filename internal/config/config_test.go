@@ -93,3 +93,25 @@ func TestCookieSecureDefaultsToProduction(t *testing.T) {
 		t.Fatalf("CookieSecure in development with COOKIE_SECURE unset = true, want false")
 	}
 }
+
+func TestParseTrustedProxies(t *testing.T) {
+	if got := parseTrustedProxies(""); len(got) != 0 {
+		t.Fatalf("empty = %v, want nil", got)
+	}
+	if got := parseTrustedProxies("false"); len(got) != 0 {
+		t.Fatalf("false = %v, want nil", got)
+	}
+	if got := parseTrustedProxies("true"); len(got) != 2 || got[0].String() != "127.0.0.1/32" || got[1].String() != "::1/128" {
+		t.Fatalf("true = %v, want loopback prefixes", got)
+	}
+	got := parseTrustedProxies("192.168.10.120, 10.0.0.0/24, ::1, not-an-ip")
+	want := []string{"192.168.10.120/32", "10.0.0.0/24", "::1/128"}
+	if len(got) != len(want) {
+		t.Fatalf("len = %d (%v), want %v", len(got), got, want)
+	}
+	for i := range want {
+		if got[i].String() != want[i] {
+			t.Errorf("got[%d] = %q, want %q", i, got[i].String(), want[i])
+		}
+	}
+}

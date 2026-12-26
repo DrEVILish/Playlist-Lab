@@ -134,9 +134,11 @@ func main() {
 	// behavior, but answers with the themed error page
 	// instead of chi's plain "500 Internal Server Error" text body.
 	r.Use(handlers.Recoverer(tmpl))
-	handlers.SetTrustProxy(cfg.TrustProxy)
-	if cfg.TrustProxy {
-		r.Use(middleware.RealIP)
+	handlers.SetTrustedProxies(cfg.TrustedProxies)
+	if cidrs := cfg.TrustedProxyCIDRs(); len(cidrs) > 0 {
+		r.Use(middleware.ClientIPFromXFF(cidrs...))
+	} else {
+		r.Use(middleware.ClientIPFromRemoteAddr)
 	}
 	r.Use(mw.WithSession)
 	r.Use(mw.OptionalAuth)
