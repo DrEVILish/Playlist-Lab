@@ -4,7 +4,7 @@
   {{if .Expired}}<p class="alert alert-warning">Your Plex sign-in has expired, so Playlist Lab can't reach your servers. Sign in again; your playlists, servers and settings are kept.</p>
   {{else}}<p>Sign in with your Plex account to continue</p>{{end}}
   <div class="stack">
-    <div><button type="button" class="btn btn-primary" hx-post="/auth/start" hx-target="#auth-status" hx-swap="innerHTML" hx-disabled-elt="this">Sign in with Plex</button></div>
+    <div><button type="button" class="btn btn-primary" hx-post="/auth/start" hx-target="#auth-status" hx-swap="innerHTML" hx-disable="this">Sign in with Plex</button></div>
     <div id="auth-status"></div>
   </div>
 </section>

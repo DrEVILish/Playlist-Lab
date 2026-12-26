@@ -7,7 +7,7 @@
   <h1 class="visually-hidden">Browse</h1>
   <div class="toolbar is-plain">
     <div class="cluster cluster-sm push">
-      <button type="button" class="btn btn-secondary btn-sm" hx-get="/import/file/form" hx-target="#modal-root" hx-swap="beforeend" hx-disabled-elt="this">Import file&hellip;</button>
+      <button type="button" class="btn btn-secondary btn-sm" hx-get="/import/file/form" hx-target="#modal-root" hx-swap="beforeend" hx-disable="this">Import file&hellip;</button>
       <a class="btn btn-secondary btn-sm" href="/downloads">Search / paste link</a>
     </div>
   </div>
@@ -51,8 +51,8 @@
         <select id="billboard-week-select" class="select input-sm is-auto" disabled aria-label="Week">
           <option value="">Pick a year first</option>
         </select>
-        <button type="submit" class="btn btn-primary btn-sm" hx-post="/import/preview" hx-target="#modal-root" hx-swap="beforeend" hx-disabled-elt="this">Review matches</button>
-        <button type="submit" class="btn btn-secondary btn-sm" hx-post="/import" hx-target="#notifications" hx-swap="innerHTML" hx-disabled-elt="this">Import</button>
+        <button type="submit" class="btn btn-primary btn-sm" hx-post="/import/preview" hx-target="#modal-root" hx-swap="beforeend" hx-disable="this">Review matches</button>
+        <button type="submit" class="btn btn-secondary btn-sm" hx-post="/import" hx-target="#notifications" hx-swap="innerHTML" hx-disable="this">Import</button>
       </div>
     </form>
     <!-- Paste-a-link import form for sources without a chart/search browser
@@ -62,8 +62,8 @@
       <label class="label" for="browse-url-input">Playlist or chart URL / ID</label>
       <div class="row is-wrap is-items-center">
         <input class="input input-sm flex-grow" type="text" id="browse-url-input" name="identifier" placeholder="Paste a playlist or chart link…" required>
-        <button type="submit" class="btn btn-primary btn-sm" hx-post="/import/preview" hx-target="#modal-root" hx-swap="beforeend" hx-disabled-elt="this">Review matches</button>
-        <button type="submit" class="btn btn-secondary btn-sm" hx-post="/import" hx-target="#notifications" hx-swap="innerHTML" hx-disabled-elt="this">Import</button>
+        <button type="submit" class="btn btn-primary btn-sm" hx-post="/import/preview" hx-target="#modal-root" hx-swap="beforeend" hx-disable="this">Review matches</button>
+        <button type="submit" class="btn btn-secondary btn-sm" hx-post="/import" hx-target="#notifications" hx-swap="innerHTML" hx-disable="this">Import</button>
       </div>
     </form>
 

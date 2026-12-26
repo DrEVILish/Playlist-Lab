@@ -55,6 +55,9 @@ func TestUIContract_TemplatesStaticChecks(t *testing.T) {
 	}
 
 	for path, content := range files {
+		if strings.Contains(content, "hx-disabled-elt") {
+			t.Errorf("%s: htmx 4 ignores hx-disabled-elt, use hx-disable", path)
+		}
 		for _, m := range targetIDRe.FindAllStringSubmatch(content, -1) {
 			if !definedIDs[m[1]] {
 				t.Errorf("%s: hx-target=\"#%s\" does not match any id= in templates/", path, m[1])

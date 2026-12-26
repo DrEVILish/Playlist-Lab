@@ -5,7 +5,7 @@
 {{if .HasFinished}}
 <div class="cluster">
   <button type="button" class="btn btn-secondary btn-sm push"
-    hx-post="/downloads/queue/clear" hx-target="#downloads-queue" hx-swap="innerHTML" hx-disabled-elt="this">Clear completed</button>
+    hx-post="/downloads/queue/clear" hx-target="#downloads-queue" hx-swap="innerHTML" hx-disable="this">Clear completed</button>
 </div>
 {{end}}
 {{if not .Items}}
@@ -29,7 +29,7 @@
         <button type="button" class="btn btn-danger btn-sm"
           hx-post="/downloads/queue/cancel"
           hx-vals='{"uuid":"{{.UUID}}"}'
-          hx-target="#downloads-queue" hx-swap="innerHTML" hx-disabled-elt="this">Cancel</button>
+          hx-target="#downloads-queue" hx-swap="innerHTML" hx-disable="this">Cancel</button>
         {{end}}
       </div>
     </div>

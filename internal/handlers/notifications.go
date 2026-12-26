@@ -166,7 +166,7 @@ func (h *NotificationsHandler) renderFragment(userID int64) string {
 // which is a real behavior change from htmx 2's sse-swap="name" attribute
 // this stream's one consumer (#notifications in layout.html) used to rely
 // on. Since this stream has always carried exactly one kind of message,
-// switching to unnamed is the direct replacement - see the htmx-sse
+// switching to unnamed is the direct replacement - see the SSE
 // extension's own console.warn for "sse-swap is removed in htmx 4" for the
 // upstream migration guidance this follows.
 func writeSSEEvent(w http.ResponseWriter, data string) error {

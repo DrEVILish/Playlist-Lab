@@ -14,13 +14,13 @@
       {{if .IsDeezerMediaURL}}
       <form hx-post="/downloads/queue" hx-target="#downloads-queue" hx-swap="innerHTML">
         <input type="hidden" name="url" value="{{.Query}}">
-        <button type="submit" class="btn btn-primary btn-sm" hx-disabled-elt="this"{{if not .DeemixReady}} disabled{{end}}>Download</button>
+        <button type="submit" class="btn btn-primary btn-sm" hx-disable="this"{{if not .DeemixReady}} disabled{{end}}>Download</button>
       </form>
       {{else}}
       <form class="cluster cluster-sm">
         <input type="hidden" name="identifier" value="{{.Query}}">
-        <button type="submit" class="btn btn-primary btn-sm" hx-post="/import/preview" hx-target="#modal-root" hx-swap="beforeend" hx-disabled-elt="this">Review matches</button>
-        <button type="submit" class="btn btn-secondary btn-sm" hx-post="/import" hx-target="#notifications" hx-swap="innerHTML" hx-disabled-elt="this">Import without review</button>
+        <button type="submit" class="btn btn-primary btn-sm" hx-post="/import/preview" hx-target="#modal-root" hx-swap="beforeend" hx-disable="this">Review matches</button>
+        <button type="submit" class="btn btn-secondary btn-sm" hx-post="/import" hx-target="#notifications" hx-swap="innerHTML" hx-disable="this">Import without review</button>
       </form>
       {{end}}
     </div>
@@ -84,17 +84,17 @@
             <button type="button" class="btn btn-primary btn-sm"
               hx-post="/downloads/queue"
               hx-vals='{"url":"{{.DownloadURL}}"}'
-              hx-target="#downloads-queue" hx-swap="innerHTML" hx-disabled-elt="this"{{if not $.DeemixReady}} disabled{{end}}>Download</button>
+              hx-target="#downloads-queue" hx-swap="innerHTML" hx-disable="this"{{if not $.DeemixReady}} disabled{{end}}>Download</button>
             {{else if .ImportURL}}
             <form class="cluster cluster-sm">
               <input type="hidden" name="identifier" value="{{.ImportURL}}">
-              <button type="submit" class="btn btn-primary btn-sm" hx-post="/import/preview" hx-target="#modal-root" hx-swap="beforeend" hx-disabled-elt="this">Review</button>
-              <button type="submit" class="btn btn-secondary btn-sm" hx-post="/import" hx-target="#notifications" hx-swap="innerHTML" hx-disabled-elt="this">Import</button>
+              <button type="submit" class="btn btn-primary btn-sm" hx-post="/import/preview" hx-target="#modal-root" hx-swap="beforeend" hx-disable="this">Review</button>
+              <button type="submit" class="btn btn-secondary btn-sm" hx-post="/import" hx-target="#notifications" hx-swap="innerHTML" hx-disable="this">Import</button>
             </form>
             {{else if .ArtistID}}
             <button type="button" class="btn btn-secondary btn-sm"
               hx-get="/downloads/artist/{{.ArtistID}}?name={{.Title | urlquery}}"
-              hx-target="#downloads-results" hx-swap="innerHTML" hx-disabled-elt="this">Show releases</button>
+              hx-target="#downloads-results" hx-swap="innerHTML" hx-disable="this">Show releases</button>
             {{end}}
           </div>
         </td>

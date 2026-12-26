@@ -204,8 +204,7 @@
       :root:not([data-text-size]) { font-size: calc(var(--root-font-size, 100%) * 1.125); }
     }
   </style>
-  <script src="/static/js/htmx.min.js?v={{appVersion}}"></script>
-  <script src="/static/js/htmx-sse.min.js?v={{appVersion}}"></script>
+  <script src="/static/js/htmax.min.js?v={{appVersion}}"></script>
   <script>
     // htmx 4 swaps every response body into its target by default, even a
     // 4xx/5xx one - only 204/304 are skipped out of the box. Every error
@@ -218,6 +217,8 @@
     // preference - it is not something any individual handler should have
     // to opt into.
     htmx.config.noSwap = [204, 304, '4xx', '5xx'];
+    // htmax's history cache would show stale lists on Back and keep form values in sessionStorage.
+    htmx.config.historyCache.disable = true;
 
     // Browser-side failures go to the server log too (POST /client-errors),
     // so something a user only saw as a toast can still be fixed later.
@@ -355,7 +356,7 @@
         <span id="notification-bell-spinner" class="spinner" hidden></span>
       </button>
       <div class="popover notifications" popover id="notification-panel">
-        <div id="notifications" class="notifications" hx-ext="sse" hx-sse:connect="/notifications/stream" hx-swap="innerHTML" hx-trigger="load"></div>
+        <div id="notifications" class="notifications" hx-sse:connect="/notifications/stream" hx-swap="innerHTML" hx-trigger="load"></div>
       </div>
 
       <!-- Account menu: everything about you and this instance, rather than

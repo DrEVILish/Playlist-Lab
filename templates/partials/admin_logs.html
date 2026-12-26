@@ -102,7 +102,7 @@
   {{end}}
 
   {{/* Always mount the SSE stream so live-tail works even right after clearing logs or when 0 entries match initially. */}}
-  <div class="log" role="log" aria-live="polite" id="admin-logs-stream" hx-ext="sse" hx-sse:connect="/admin/logs/stream?filter={{.Filter}}&q={{urlquery .Query}}" hx-swap="afterbegin" hx-trigger="load">
+  <div class="log" role="log" aria-live="polite" id="admin-logs-stream" hx-sse:connect="/admin/logs/stream?filter={{.Filter}}&q={{urlquery .Query}}" hx-swap="afterbegin" hx-trigger="load">
     {{range .Entries}}{{template "adminLogEntry" .}}{{end}}
   </div>
 

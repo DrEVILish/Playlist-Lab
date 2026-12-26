@@ -15,7 +15,7 @@
   <div class="alert alert-warning" role="alert">{{.ParseWarning}}</div>
   {{end}}
 
-  <form id="smart-builder-form" class="stack" hx-post="{{if .EditPlexID}}/playlists/{{.EditPlexID}}/smart{{else}}/playlists/smart{{end}}" hx-swap="none" hx-disabled-elt="#smart-save-btn">
+  <form id="smart-builder-form" class="stack" hx-post="{{if .EditPlexID}}/playlists/{{.EditPlexID}}/smart{{else}}/playlists/smart{{end}}" hx-swap="none" hx-disable="#smart-save-btn">
     <input type="hidden" id="smart-spec-json" name="specJSON" value="">
 
     <!-- Top Plex-style custom filter + save bar -->
