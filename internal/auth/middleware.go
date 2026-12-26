@@ -195,8 +195,8 @@ func (m *Middleware) OptionalAuth(next http.Handler) http.Handler {
 			return
 		}
 		data := m.currentSessionData(r)
-		r = r.WithContext(context.WithValue(r.Context(), sessionCheckedContextKey, true))
 		if data == nil || data.UserID == 0 {
+			r = r.WithContext(context.WithValue(r.Context(), sessionCheckedContextKey, true))
 			next.ServeHTTP(w, r)
 			return
 		}

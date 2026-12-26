@@ -128,23 +128,75 @@ func runMigrations(sqlDB *sql.DB) error {
 	`); err != nil {
 		return fmt.Errorf("creating playlist_sources unique index: %w", err)
 	}
-	// Backfill manual_matches.norm_key and deduplicate before enforcing
-	// uniqueness on (user_id, norm_key) so RecordManualMatches can upsert.
-	if _, err := sqlDB.Exec(`
-		UPDATE manual_matches
-		SET norm_key = LOWER(TRIM(title)) || char(0) || LOWER(TRIM(artist)) || char(0) || LOWER(TRIM(COALESCE(album, '')))
-		WHERE norm_key = ''
-	`); err != nil {
-		return fmt.Errorf("backfilling manual_matches.norm_key: %w", err)
+	// Backfill/normalize manual_matches.norm_key in Go (Unicode-aware, matching
+	// RecordManualMatches) and deduplicate before enforcing uniqueness.
+	if err := migrateManualMatchNormKeys(sqlDB); err != nil {
+		return err
 	}
-	if _, err := sqlDB.Exec(`
-		DELETE FROM manual_matches
-		WHERE id NOT IN (
-			SELECT MAX(id) FROM manual_matches GROUP BY user_id, norm_key
-		)
-	`); err != nil {
-		return fmt.Errorf("deduplicating manual_matches: %w", err)
+	return nil
+}
+
+func migrateManualMatchNormKeys(sqlDB *sql.DB) error {
+	rows, err := sqlDB.Query(`SELECT id, title, artist, COALESCE(album, ''), norm_key FROM manual_matches`)
+	if err != nil {
+		return fmt.Errorf("scanning manual_matches for norm_key migration: %w", err)
 	}
+	type normUpdate struct {
+		id  int64
+		key string
+	}
+	var updates []normUpdate
+	for rows.Next() {
+		var id int64
+		var title, artist, album, curKey string
+		if err := rows.Scan(&id, &title, &artist, &album, &curKey); err != nil {
+			rows.Close()
+			return fmt.Errorf("scanning manual_matches row: %w", err)
+		}
+		want := manualMatchNormKey(title, artist, album)
+		if curKey != want {
+			updates = append(updates, normUpdate{id: id, key: want})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("reading manual_matches rows: %w", err)
+	}
+	rows.Close()
+
+	if len(updates) > 0 {
+		tx, err := sqlDB.Begin()
+		if err != nil {
+			return fmt.Errorf("starting manual_matches migration tx: %w", err)
+		}
+		defer tx.Rollback()
+		if _, err := tx.Exec(`DROP INDEX IF EXISTS idx_manual_matches_user_norm_key`); err != nil {
+			return fmt.Errorf("dropping manual_matches unique index: %w", err)
+		}
+		stmt, err := tx.Prepare(`UPDATE manual_matches SET norm_key = ? WHERE id = ?`)
+		if err != nil {
+			return fmt.Errorf("preparing manual_matches norm_key update: %w", err)
+		}
+		for _, u := range updates {
+			if _, err := stmt.Exec(u.key, u.id); err != nil {
+				stmt.Close()
+				return fmt.Errorf("updating manual_matches norm_key: %w", err)
+			}
+		}
+		stmt.Close()
+		if _, err := tx.Exec(`
+			DELETE FROM manual_matches
+			WHERE id NOT IN (
+				SELECT MAX(id) FROM manual_matches GROUP BY user_id, norm_key
+			)
+		`); err != nil {
+			return fmt.Errorf("deduplicating manual_matches: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("committing manual_matches migration: %w", err)
+		}
+	}
+
 	if _, err := sqlDB.Exec(`
 		CREATE UNIQUE INDEX IF NOT EXISTS idx_manual_matches_user_norm_key
 		ON manual_matches(user_id, norm_key)

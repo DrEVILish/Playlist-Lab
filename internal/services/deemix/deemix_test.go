@@ -94,10 +94,9 @@ func TestClearCompletedQueueSkipsLidarrItemsAndRegisterCancelHonorsRemoved(t *te
 	svc.queueMu.Lock()
 	svc.removed = map[string]bool{"pre-removed": true}
 	svc.queueMu.Unlock()
-	ctx, done := svc.registerCancel("pre-removed")
-	defer done()
-	if ctx.Err() == nil {
-		t.Fatal("expected registerCancel to return already-canceled context for pre-removed uuid")
+	svc.runAlbumDownload("pre-removed", []gwTrack{{ALB_TITLE: "A", ART_NAME: "B"}}, BitrateFLAC)
+	if item, _ := svc.GetQueueItem("pre-removed"); item != nil {
+		t.Fatalf("expected pre-removed runAlbumDownload not to re-insert zombie queue item, got %+v", item)
 	}
 }
 

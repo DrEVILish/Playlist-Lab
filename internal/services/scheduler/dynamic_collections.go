@@ -148,6 +148,7 @@ func GenerateDynamicCollections(sqlDB *sql.DB, client *plex.Client, dyn *db.Dyna
 	}
 	defer runningTasks.Delete(lockKey)
 	targetsByLower := map[string][]string{}
+	failedKeys := map[string]bool{}
 	var keys []string
 
 	// Plex stores music genre/mood/style on artists and albums rather than
@@ -170,6 +171,7 @@ func GenerateDynamicCollections(sqlDB *sql.DB, client *plex.Client, dyn *db.Dyna
 			}
 			matched, err := client.SearchLibraryItems(dyn.LibrarySectionID, 10, opts)
 			if err != nil {
+				failedKeys[strings.ToLower(k)] = true
 				errs = append(errs, fmt.Errorf("%s: %w", k, err))
 				continue
 			}
@@ -259,7 +261,7 @@ func GenerateDynamicCollections(sqlDB *sql.DB, client *plex.Client, dyn *db.Dyna
 
 	if dyn.SyncMode == "sync" {
 		for key, row := range existingByKey {
-			if seen[key] {
+			if seen[key] || failedKeys[key] {
 				continue
 			}
 			if deleteStaleFromPlex && row.PlexCollectionID.Valid {

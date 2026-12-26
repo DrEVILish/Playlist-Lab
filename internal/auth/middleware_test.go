@@ -323,3 +323,30 @@ func TestRequireAuth_TransientDBErrorDoesNotDestroySession(t *testing.T) {
 		t.Fatalf("session was unexpectedly destroyed on transient DB error: %v", err)
 	}
 }
+
+func TestOptionalAuthThenRequireAuthPreservesDisabledUser403(t *testing.T) {
+	m, _ := newTestMiddleware(t)
+	u, err := db.CreateUser(m.DB, "plex-disabled", "disabled-user", "tok", "")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	if _, err := m.DB.Exec(`UPDATE users SET is_enabled = 0 WHERE id = ?`, u.ID); err != nil {
+		t.Fatalf("disable user: %v", err)
+	}
+	const sid = "sid-disabled-test"
+	if err := m.Store.Save(sid, &session.Data{UserID: u.ID, PlexUserID: u.PlexUserID}); err != nil {
+		t.Fatalf("Save session: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/test", nil)
+	req.AddCookie(&http.Cookie{Name: session.CookieName, Value: sid})
+	rec := httptest.NewRecorder()
+
+	h := m.WithSession(m.OptionalAuth(m.RequireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))))
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("OptionalAuth -> RequireAuth for disabled user = %d, want 403", rec.Code)
+	}
+}

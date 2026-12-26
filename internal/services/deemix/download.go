@@ -502,6 +502,9 @@ func runPostDownloadCommand(command, path string) {
 func (s *Service) runTrackDownload(uuid string, track gwTrack, bitrate string) {
 	ctx, cleanup := s.registerCancel(uuid)
 	defer cleanup()
+	if ctx.Err() != nil {
+		return
+	}
 	title, artist := track.SNG_TITLE, track.ART_NAME
 	var path string
 	report := func(status string, progress int, errMsg string) {
@@ -555,6 +558,9 @@ func (s *Service) runTrackDownload(uuid string, track gwTrack, bitrate string) {
 func (s *Service) runAlbumDownload(uuid string, tracks []gwTrack, bitrate string) {
 	ctx, cleanup := s.registerCancel(uuid)
 	defer cleanup()
+	if ctx.Err() != nil {
+		return
+	}
 	if len(tracks) == 0 {
 		s.setQueueItem(uuid, QueueItem{Status: "failed", Progress: 100, Errors: []queueError{{Message: "album has no tracks"}}})
 		return

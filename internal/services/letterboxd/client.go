@@ -204,13 +204,24 @@ func GetListItems(ctx context.Context, listURL string, limit int) ([]medialist.I
 	}
 
 	out := make([]medialist.Item, 0, len(slugs))
+	var firstErr error
+	var firstErrSlug string
 	for i, r := range results {
 		if r.err != nil {
-			return nil, fmt.Errorf("Letterboxd film %q failed to load: %w", slugs[i], r.err)
+			if !errors.Is(r.err, context.Canceled) {
+				return nil, fmt.Errorf("Letterboxd film %q failed to load: %w", slugs[i], r.err)
+			}
+			if firstErr == nil {
+				firstErr, firstErrSlug = r.err, slugs[i]
+			}
+			continue
 		}
 		if r.ok {
 			out = append(out, r.item)
 		}
+	}
+	if firstErr != nil {
+		return nil, fmt.Errorf("Letterboxd film %q failed to load: %w", firstErrSlug, firstErr)
 	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("Letterboxd list %s yielded no TMDb matches", path)

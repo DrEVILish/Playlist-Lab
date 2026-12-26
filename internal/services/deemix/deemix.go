@@ -456,10 +456,13 @@ func (s *Service) registerCancel(uuid string) (context.Context, func()) {
 		s.cancels = map[string]context.CancelFunc{}
 	}
 	if s.removed[uuid] {
-		delete(s.removed, uuid)
 		s.queueMu.Unlock()
 		cancel()
-		return ctx, func() {}
+		return ctx, func() {
+			s.queueMu.Lock()
+			delete(s.removed, uuid)
+			s.queueMu.Unlock()
+		}
 	}
 	if cur, ok := s.queue[uuid]; ok && cur.Status == "cancelled" {
 		s.queueMu.Unlock()
