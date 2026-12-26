@@ -146,6 +146,14 @@ type Deps struct {
 	Registry *adapters.Registry
 	Mixes    *mixes.Service
 	ClientID string // auth.PlexClient.ClientID, for building plex.Client instances
+	Ctx      context.Context
+}
+
+func (d Deps) ctx() context.Context {
+	if d.Ctx != nil {
+		return d.Ctx
+	}
+	return context.Background()
 }
 
 // RunDue is the cron-driven entry point:
@@ -160,6 +168,10 @@ func RunDue(d Deps) {
 	now := time.Now()
 	var executed, failed int
 	for _, s := range all {
+		if d.ctx().Err() != nil {
+			slog.Info("schedule checker: stopping early on shutdown", "executed", executed, "failed", failed)
+			return
+		}
 		if !IsDue(s, now) {
 			continue
 		}
@@ -376,7 +388,7 @@ func executePlaylistRefresh(d Deps, s db.Schedule) error {
 	}
 	client := buildClient(d, user, server)
 	accumulate := s.ParsedConfig().UpdateMode == "accumulate" || keepsHandAdded
-	ctx, cancel := context.WithTimeout(context.Background(), playlistRefreshTimeout)
+	ctx, cancel := context.WithTimeout(d.ctx(), playlistRefreshTimeout)
 	defer cancel()
 
 	var result *importsvc.Result

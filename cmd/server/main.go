@@ -312,9 +312,13 @@ func main() {
 	// itself needs no Deemix/Lidarr/YouTube handles of its own.
 	handlers.RegisterSettings(r, mw, &handlers.SettingsHandler{DB: sqlDB, PlexAuth: plexClient, Tmpl: tmpl, Store: store, Notifications: notificationStore, Secure: secure})
 
+	shutdownSignal, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+	defer browser.Close()
+
 	// Scheduling: playlist-refresh + mix-generation schedules, run by the
 	// schedule-checker job registered below.
-	schedulerDeps := schedulerjob.Deps{DB: sqlDB, Registry: registry, Mixes: mixService, ClientID: cfg.PlexClientID}
+	schedulerDeps := schedulerjob.Deps{DB: sqlDB, Registry: registry, Mixes: mixService, ClientID: cfg.PlexClientID, Ctx: shutdownSignal}
 	handlers.RegisterSchedules(r, mw, &handlers.SchedulesHandler{
 		DB: sqlDB, Tmpl: tmpl, Deps: schedulerDeps, Notifications: notificationStore,
 	})
@@ -401,10 +405,6 @@ func main() {
 	} else {
 		slog.Info("background jobs disabled in development mode")
 	}
-
-	shutdownSignal, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stopSignals()
-	defer browser.Close()
 
 	server := &http.Server{
 		Addr:              cfg.Host + ":" + cfg.Port,

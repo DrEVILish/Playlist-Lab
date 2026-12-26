@@ -39,6 +39,7 @@ func TestExtractUserList(t *testing.T) {
 	}{
 		{"https://trakt.tv/users/pjcob/lists/1970-2021-oscars-best-picture-winners?sort=rank,asc", "pjcob", "1970-2021-oscars-best-picture-winners", false},
 		{"https://trakt.tv/users/pjcob/lists/2020-oscars", "pjcob", "2020-oscars", false},
+		{"https://app.trakt.tv/users/pjcob/lists/2020-oscars", "pjcob", "2020-oscars", false},
 		{"trakt.tv/users/pjcob/lists/2020-oscars", "pjcob", "2020-oscars", false},
 		{"https://trakt.tv/users/pjcob/lists/?sort=rank", "", "", true},
 		{"https://trakt.tv/users//lists/oscars", "", "", true},

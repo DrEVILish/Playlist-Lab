@@ -33,6 +33,10 @@ func getJSON(rawURL string, out any) error {
 			return readErr
 		}
 		if resp.StatusCode != http.StatusOK {
+			if (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500) && attempt == 0 {
+				time.Sleep(time.Second)
+				continue
+			}
 			return fmt.Errorf("unexpected status %d from %s", resp.StatusCode, rawURL)
 		}
 		if strings.Contains(rawURL, "api.deezer.com") {
@@ -100,12 +104,8 @@ type deezerPlaylistEntry struct {
 	} `json:"user"`
 }
 
-// DeezerPopularPlaylists fetches charts + a
-// country search + a handful of genre searches, deduped by playlist ID.
-// The three request groups run sequentially - simpler code, and this only
-// ever runs on a slow daily/
-// on-demand path, not a user-facing hot loop, so the latency difference
-// doesn't matter enough to bring in a goroutine/errgroup fan-out for it.
+// DeezerPopularPlaylists fetches charts, a country search, and a handful
+// of genre searches, deduped by playlist ID.
 func DeezerPopularPlaylists(country string) []PopularPlaylist {
 	name := popularCountryNames[country]
 	if name == "" {
@@ -140,17 +140,22 @@ func DeezerPopularPlaylists(country string) []PopularPlaylist {
 		queries = append(queries, "https://api.deezer.com/search/playlist?q="+url.QueryEscape(genre+" hits")+"&limit=2")
 	}
 	pages := make([][]deezerPlaylistEntry, len(queries))
+	sem := make(chan struct{}, 3)
 	var wg sync.WaitGroup
 	for i, q := range queries {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
 			var res struct {
 				Data []deezerPlaylistEntry `json:"data"`
 			}
-			if getJSON(q, &res) == nil {
-				pages[i] = res.Data
+			if err := getJSON(q, &res); err != nil {
+				slog.Warn("[Deezer] popular playlist query failed", "url", q, "error", err)
+				return
 			}
+			pages[i] = res.Data
 		}()
 	}
 	wg.Wait()
@@ -196,6 +201,7 @@ func SpotifyPopularPlaylists(country, token string) []PopularPlaylist {
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
+			slog.Warn("[Spotify] popular playlist query failed", "url", rawURL, "status", resp.StatusCode)
 			return nil
 		}
 		var out struct {

@@ -201,6 +201,7 @@ type Service struct {
 	cancels         map[string]context.CancelFunc
 	removed         map[string]bool
 	downloadsIdle   chan struct{}
+	downloadWG      sync.WaitGroup
 
 	// QueueChanged fires on every change to queue.
 	QueueChanged pulse.Signal
@@ -210,9 +211,6 @@ type Service struct {
 	downloadSemMu  sync.Mutex
 	downloadSemCap int
 	downloadSem    chan struct{}
-
-	scanMu       sync.Mutex
-	pendingScans map[[2]string]bool
 
 	lastArlMu    sync.Mutex
 	lastArlCheck *ArlCheckResult
@@ -256,7 +254,6 @@ func New(cfg Config, sqlDB *sql.DB, notifStore *notifications.Store) *Service {
 		cancels:         map[string]context.CancelFunc{},
 		removed:         map[string]bool{},
 		reconcileSlots:  limiter.New(reconcileMaxConcurrent),
-		pendingScans:    map[[2]string]bool{},
 	}
 }
 
@@ -793,16 +790,25 @@ func (s *Service) queueTrack(key string, candidate *QueueItem) QueuedTrack {
 	return QueuedTrack{UUID: id, Title: candidate.Title, Artist: candidate.Artist}
 }
 
-// WaitDownloads gives active download workers time to publish their files.
+// WaitDownloads gives active download workers time to publish or clean up their files.
 func (s *Service) WaitDownloads(ctx context.Context) error {
 	s.queueMu.Lock()
 	idle := s.downloadsIdle
 	s.queueMu.Unlock()
-	if idle == nil {
-		return nil
+	if idle != nil {
+		select {
+		case <-idle:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
+	done := make(chan struct{})
+	go func() {
+		s.downloadWG.Wait()
+		close(done)
+	}()
 	select {
-	case <-idle:
+	case <-done:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
@@ -857,7 +863,11 @@ func (s *Service) QueueDownload(trackURL, fallbackURL string) (QueuedTrack, erro
 			Status: "inQueue", Title: track.SNG_TITLE, Artist: track.ART_NAME, Size: 1,
 		})
 		if !queued.AlreadyQueued {
-			go s.runTrackDownload(queued.UUID, *track, bitrate)
+			s.downloadWG.Add(1)
+			go func() {
+				defer s.downloadWG.Done()
+				s.runTrackDownload(queued.UUID, *track, bitrate)
+			}()
 		}
 		return queued, nil
 
@@ -879,7 +889,11 @@ func (s *Service) QueueDownload(trackURL, fallbackURL string) (QueuedTrack, erro
 			Status: "inQueue", Title: title, Artist: artist, Size: len(tracks),
 		})
 		if !queued.AlreadyQueued {
-			go s.runAlbumDownload(queued.UUID, tracks, bitrate)
+			s.downloadWG.Add(1)
+			go func() {
+				defer s.downloadWG.Done()
+				s.runAlbumDownload(queued.UUID, tracks, bitrate)
+			}()
 		}
 		return queued, nil
 	}
@@ -1155,7 +1169,11 @@ func (s *Service) QueueAlbumForLidarr(albumURLOrID, requestedBitrate string) (Qu
 		Size:     len(tracks),
 	})
 	if !queued.AlreadyQueued {
-		go s.runAlbumDownload(queued.UUID, tracks, bitrate)
+		s.downloadWG.Add(1)
+		go func() {
+			defer s.downloadWG.Done()
+			s.runAlbumDownload(queued.UUID, tracks, bitrate)
+		}()
 	}
 	return queued, bitrate, nil
 }
@@ -1408,28 +1426,7 @@ func (s *Service) queuePlexScan(reconcile matching.ReconcileTarget) {
 	if reconcile.LibraryID == "" {
 		return
 	}
-	key := [2]string{reconcile.ServerURL, reconcile.LibraryID}
-	s.scanMu.Lock()
-	if s.pendingScans[key] {
-		s.scanMu.Unlock()
-		return
-	}
-	s.pendingScans[key] = true
-	s.scanMu.Unlock()
-
-	time.AfterFunc(scanDebounce, func() {
-		s.scanMu.Lock()
-		delete(s.pendingScans, key)
-		s.scanMu.Unlock()
-		client := plex.NewClient(reconcile.ServerURL, reconcile.PlexToken, "", "Playlist Lab")
-		if err := client.ScanLibrary(reconcile.LibraryID, ""); err != nil {
-			slog.Warn("[Deemix] Could not trigger a Plex library scan, retrying once", "error", err)
-			time.Sleep(5 * time.Second)
-			if err2 := client.ScanLibrary(reconcile.LibraryID, ""); err2 != nil {
-				slog.Warn("[Deemix] Plex library scan retry failed", "error", err2)
-			}
-		}
-	})
+	plex.ScheduleLibraryScan(reconcile.ServerURL, reconcile.PlexToken, reconcile.LibraryID, scanDebounce, nil)
 }
 
 // sweepOrphanedPartFiles removes temp files a crash or SIGKILL left behind:

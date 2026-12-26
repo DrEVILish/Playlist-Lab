@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -40,9 +41,6 @@ type Service struct {
 	waitersMu sync.Mutex
 	waiters   map[int64]chan []string
 
-	scanMu       sync.Mutex
-	pendingScans map[[2]string]bool
-
 	pendingWG sync.WaitGroup
 
 	// Overridable timings for unit tests.
@@ -61,7 +59,6 @@ func New(cfg Config, sqlDB *sql.DB, notifStore *notifications.Store) *Service {
 		notifications:      notifStore,
 		http:               &http.Client{Timeout: 15 * time.Second},
 		waiters:            map[int64]chan []string{},
-		pendingScans:       map[[2]string]bool{},
 		scanDebounce:       3 * time.Second,
 		webhookPollWait:    10 * time.Second,
 		webhookMaxAttempts: 6,
@@ -135,8 +132,9 @@ func (s *Service) do(method, path string, query url.Values, body any, out any) e
 		return fmt.Errorf("Lidarr request failed: status %d", resp.StatusCode)
 	}
 	if out != nil {
-		return json.NewDecoder(resp.Body).Decode(out)
+		return json.NewDecoder(io.LimitReader(resp.Body, 10<<20)).Decode(out)
 	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	return nil
 }
 
@@ -324,6 +322,13 @@ type WebhookPayload struct {
 // an initial fast Plex reconcile window before handing off to the webhook +
 // 24-hour periodic fallback sweep. Meant to be run in its own goroutine.
 func (s *Service) TrackSearch(req TrackRequest) {
+	s.pendingWG.Add(1)
+	defer s.pendingWG.Done()
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("[Lidarr] Panic in TrackSearch", "panic", r, "stack", string(debug.Stack()))
+		}
+	}()
 	if s.db != nil && req.Reconcile.MissingTrackID != 0 {
 		if err := db.UpsertLidarrRequest(s.db, db.LidarrRequest{
 			UserID:         req.UserID,
@@ -609,33 +614,11 @@ func (s *Service) queuePlexScan(target matching.ReconcileTarget) {
 	if target.ServerURL == "" || target.LibraryID == "" {
 		return
 	}
-	key := [2]string{target.ServerURL, target.LibraryID}
-	s.scanMu.Lock()
-	if s.pendingScans == nil {
-		s.pendingScans = map[[2]string]bool{}
-	}
-	if s.pendingScans[key] {
-		s.scanMu.Unlock()
-		return
-	}
-	s.pendingScans[key] = true
-	s.scanMu.Unlock()
-
 	delay := s.scanDebounce
 	if delay <= 0 {
 		delay = 3 * time.Second
 	}
-	s.pendingWG.Add(1)
-	time.AfterFunc(delay, func() {
-		defer s.pendingWG.Done()
-		s.scanMu.Lock()
-		delete(s.pendingScans, key)
-		s.scanMu.Unlock()
-		client := plex.NewClient(target.ServerURL, target.PlexToken, "", "Playlist Lab")
-		if err := client.ScanLibrary(target.LibraryID, ""); err != nil {
-			slog.Warn("[Lidarr] Could not trigger a Plex library scan", "error", err)
-		}
-	})
+	plex.ScheduleLibraryScan(target.ServerURL, target.PlexToken, target.LibraryID, delay, &s.pendingWG)
 }
 
 func (s *Service) resolveReconcileTarget(req db.LidarrRequest) (matching.ReconcileTarget, bool) {

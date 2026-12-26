@@ -159,6 +159,8 @@ func GenerateDynamicCollections(sqlDB *sql.DB, client *plex.Client, dyn *db.Dyna
 		if err != nil {
 			return 0, 0, 0, []error{err}
 		}
+		seenKey := map[string]bool{}
+		seenItemForKey := map[string]map[string]bool{}
 		for _, k := range filterKeys(allKeys, dyn) {
 			var opts plex.LibraryFilterOptions
 			switch dyn.FacetType {
@@ -179,9 +181,16 @@ func GenerateDynamicCollections(sqlDB *sql.DB, client *plex.Client, dyn *db.Dyna
 				continue
 			}
 			lower := strings.ToLower(k)
-			keys = append(keys, k)
+			if !seenKey[lower] {
+				seenKey[lower] = true
+				seenItemForKey[lower] = map[string]bool{}
+				keys = append(keys, k)
+			}
 			for _, it := range matched {
-				targetsByLower[lower] = append(targetsByLower[lower], it.RatingKey)
+				if !seenItemForKey[lower][it.RatingKey] {
+					seenItemForKey[lower][it.RatingKey] = true
+					targetsByLower[lower] = append(targetsByLower[lower], it.RatingKey)
+				}
 			}
 		}
 	} else {

@@ -485,15 +485,18 @@ func (h *MissingHandler) deemixDownload(w http.ResponseWriter, r *http.Request) 
 	userServer := logging.Value(db.GetUserMusicServer(h.DB, user.ID))
 	settings := h.matchingSettings(user.ID)
 
-	result, err := h.queueDeemixForTrack(user.ID, user, userServer, track, settings)
-	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to queue deemix download: %s", err), http.StatusInternalServerError)
-		return
-	}
-	if result == nil {
-		http.Error(w, fmt.Sprintf("No deemix match found for %q - %q", track.Artist, track.Title), http.StatusNotFound)
-		return
-	}
+	h.Queue.Enqueue(user.ID, "Deemix: "+track.Title, notifications.TypeDeemix, func(notificationID string) error {
+		result, err := h.queueDeemixForTrack(user.ID, user, userServer, track, settings)
+		if err != nil {
+			return fmt.Errorf("failed to queue deemix download: %w", err)
+		}
+		if result == nil {
+			return fmt.Errorf("no deemix match found for %q - %q", track.Artist, track.Title)
+		}
+		detail := fmt.Sprintf("Queued %s · %d%% match", result.Artist, int(result.Score+0.5))
+		h.Notifications.Update(user.ID, notificationID, notifications.Patch{Detail: &detail})
+		return nil
+	})
 	renderNotifications(w, h.Tmpl, h.Notifications, user.ID, http.StatusOK)
 }
 
@@ -738,68 +741,66 @@ func (h *MissingHandler) lidarrDownload(w http.ResponseWriter, r *http.Request) 
 	}
 
 	userServer := logging.Value(db.GetUserMusicServer(h.DB, user.ID))
-
 	firstArtist := firstArtistName(track.Artist)
-	artistLookup, err := h.Lidarr.FindArtist(firstArtist)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	}
-	if artistLookup == nil {
-		http.Error(w, fmt.Sprintf("No Lidarr match found for artist %q", firstArtist), http.StatusNotFound)
-		return
-	}
 
-	artistID, err := h.Lidarr.AddAndMonitorArtist(*artistLookup)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	}
-	album := logging.Value(h.Lidarr.FindAlbumForArtist(artistID, track.Album.String))
-	var albumID int
-	if album != nil {
-		albumID = album.ID
-	}
-	commandID, err := h.Lidarr.TriggerSearch(artistID, albumID)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	}
-
-	detail := artistLookup.ArtistName + " · full discography"
-	if album != nil {
-		detail = artistLookup.ArtistName + " · " + album.Title
-	}
-	notification := h.Notifications.Add(user.ID, notifications.TypeLidarr, track.Title, detail, notifications.StatusInProgress, nil)
-
-	if userServer != nil {
-		albumTitle := track.Album.String
-		if album != nil && album.Title != "" {
-			albumTitle = album.Title
+	h.Queue.Enqueue(user.ID, "Lidarr: "+track.Title, notifications.TypeLidarr, func(notificationID string) error {
+		artistLookup, err := h.Lidarr.FindArtist(firstArtist)
+		if err != nil {
+			return err
 		}
-		goRecover("Lidarr.TrackSearch", func() {
-			h.Lidarr.TrackSearch(lidarrsvc.TrackRequest{
-				UserID:         user.ID,
-				NotificationID: notification.ID,
-				CommandID:      commandID,
-				ArtistID:       artistID,
-				AlbumID:        albumID,
-				ArtistName:     artistLookup.ArtistName,
-				AlbumTitle:     albumTitle,
-				TrackTitle:     track.Title,
-				Reconcile: matching.ReconcileTarget{
-					MissingTrackID: trackID, ServerURL: userServer.ServerURL,
-					PlexToken: plex.ResolveToken(user.PlexToken, userServer.AccessToken.String),
-					LibraryID: userServer.LibraryID.String, ServerClientID: userServer.ServerClientID,
-				},
-			})
-		})
-	} else {
-		status, errDetail := notifications.StatusError, "No Plex server configured to reconcile against"
-		h.Notifications.Update(user.ID, notification.ID, notifications.Patch{Status: &status, Detail: &errDetail})
-	}
+		if artistLookup == nil {
+			return fmt.Errorf("no Lidarr match found for artist %q", firstArtist)
+		}
+		artistID, err := h.Lidarr.AddAndMonitorArtist(*artistLookup)
+		if err != nil {
+			return err
+		}
+		album := logging.Value(h.Lidarr.FindAlbumForArtist(artistID, track.Album.String))
+		var albumID int
+		if album != nil {
+			albumID = album.ID
+		}
+		commandID, err := h.Lidarr.TriggerSearch(artistID, albumID)
+		if err != nil {
+			return err
+		}
 
-	slog.Info("Triggered Lidarr search for missing track", "userId", user.ID, "trackId", trackID, "artistId", artistID, "commandId", commandID)
+		detail := artistLookup.ArtistName + " · full discography"
+		if album != nil {
+			detail = artistLookup.ArtistName + " · " + album.Title
+		}
+		searchNotif := h.Notifications.Add(user.ID, notifications.TypeLidarr, track.Title, detail, notifications.StatusInProgress, nil)
+
+		if userServer != nil {
+			albumTitle := track.Album.String
+			if album != nil && album.Title != "" {
+				albumTitle = album.Title
+			}
+			goRecover("Lidarr.TrackSearch", func() {
+				h.Lidarr.TrackSearch(lidarrsvc.TrackRequest{
+					UserID:         user.ID,
+					NotificationID: searchNotif.ID,
+					CommandID:      commandID,
+					ArtistID:       artistID,
+					AlbumID:        albumID,
+					ArtistName:     artistLookup.ArtistName,
+					AlbumTitle:     albumTitle,
+					TrackTitle:     track.Title,
+					Reconcile: matching.ReconcileTarget{
+						MissingTrackID: trackID, ServerURL: userServer.ServerURL,
+						PlexToken: plex.ResolveToken(user.PlexToken, userServer.AccessToken.String),
+						LibraryID: userServer.LibraryID.String, ServerClientID: userServer.ServerClientID,
+					},
+				})
+			})
+		} else {
+			status, errDetail := notifications.StatusError, "No Plex server configured to reconcile against"
+			h.Notifications.Update(user.ID, searchNotif.ID, notifications.Patch{Status: &status, Detail: &errDetail})
+		}
+		slog.Info("Triggered Lidarr search for missing track", "userId", user.ID, "trackId", trackID, "artistId", artistID, "commandId", commandID)
+		h.Notifications.Update(user.ID, notificationID, notifications.Patch{Detail: &detail})
+		return nil
+	})
 	renderNotifications(w, h.Tmpl, h.Notifications, user.ID, http.StatusOK)
 }
 

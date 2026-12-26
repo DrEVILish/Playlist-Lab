@@ -7,11 +7,13 @@
 package plex
 
 import (
+	"log/slog"
 	"math/rand"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/drevilish/playlist-lab/internal/logging"
@@ -711,4 +713,81 @@ func (c *Client) GetLibraryFacet(libraryID, kind string) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// GetPopularArtistKeys pages through all artists in a music library in bulk
+// (~1-5 requests) and returns the set of artist ratingKeys with Last.fm
+// popularity data (RatingCount > 0).
+func (c *Client) GetPopularArtistKeys(libraryID string) (map[string]bool, error) {
+	const pageSize = 2000
+	popular := make(map[string]bool)
+	basePath := "/library/sections/" + url.PathEscape(libraryID) + "/all?type=8"
+	for start := 0; ; start += pageSize {
+		mc, err := c.getWithHeaders(basePath, map[string]string{
+			"X-Plex-Container-Start": strconv.Itoa(start),
+			"X-Plex-Container-Size":  strconv.Itoa(pageSize),
+		})
+		if err != nil {
+			return nil, err
+		}
+		artists, err := DecodeTracks(mc.MediaContainer.Metadata)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range artists {
+			if a.RatingKey != "" && a.RatingCount > 0 {
+				popular[a.RatingKey] = true
+			}
+		}
+		if len(artists) < pageSize || (mc.MediaContainer.TotalSize > 0 && start+len(artists) >= mc.MediaContainer.TotalSize) {
+			break
+		}
+	}
+	return popular, nil
+}
+
+var (
+	scanDebounceMu sync.Mutex
+	pendingScans   = map[[2]string]bool{}
+)
+
+// ScheduleLibraryScan coalesces repeated Plex library scan triggers for the
+// same (serverURL, libraryID) across Deemix and Lidarr into a single debounced
+// scan, retrying once after 5s on transient failure. If wg is non-nil, it is
+// incremented until the scheduled scan finishes.
+func ScheduleLibraryScan(serverURL, plexToken, libraryID string, delay time.Duration, wg *sync.WaitGroup) {
+	if serverURL == "" || plexToken == "" || libraryID == "" {
+		return
+	}
+	if delay <= 0 {
+		delay = 3 * time.Second
+	}
+	key := [2]string{serverURL, libraryID}
+	scanDebounceMu.Lock()
+	if pendingScans[key] {
+		scanDebounceMu.Unlock()
+		return
+	}
+	pendingScans[key] = true
+	scanDebounceMu.Unlock()
+
+	if wg != nil {
+		wg.Add(1)
+	}
+	time.AfterFunc(delay, func() {
+		if wg != nil {
+			defer wg.Done()
+		}
+		scanDebounceMu.Lock()
+		delete(pendingScans, key)
+		scanDebounceMu.Unlock()
+		client := NewClient(serverURL, plexToken, "", "Playlist Lab")
+		if err := client.ScanLibrary(libraryID, ""); err != nil {
+			slog.Warn("[Plex] Could not trigger library scan, retrying once", "libraryId", libraryID, "error", err)
+			time.Sleep(5 * time.Second)
+			if err2 := client.ScanLibrary(libraryID, ""); err2 != nil {
+				slog.Warn("[Plex] Library scan retry failed", "libraryId", libraryID, "error", err2)
+			}
+		}
+	})
 }

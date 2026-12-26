@@ -173,6 +173,7 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 	var data struct {
 		Title       string `json:"title"`
 		Description string `json:"description"`
+		NbTracks    int    `json:"nb_tracks"`
 		PictureXL   string `json:"picture_xl"`
 		PictureBig  string `json:"picture_big"`
 		PictureMed  string `json:"picture_medium"`
@@ -195,6 +196,12 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 
 	tracks := toTrackInfos(data.Tracks.Data)
 	nextURL := data.Tracks.Next
+	// Deezer's /playlist/{id} caps embedded tracks.data at 400 and omits
+	// tracks.next; fall back to /playlist/{id}/tracks?index=... when nb_tracks
+	// indicates more tracks remain.
+	if nextURL == "" && data.NbTracks > len(tracks) && len(tracks) > 0 {
+		nextURL = fmt.Sprintf("https://api.deezer.com/playlist/%s/tracks?index=%d&limit=100", url.PathEscape(playlistID), len(tracks))
+	}
 	const maxExtraPages = 200 // safety ceiling; cycle-guarded via seenURLs
 	seenURLs := map[string]bool{}
 	for page := 0; page < maxExtraPages && strings.HasPrefix(nextURL, "https://api.deezer.com/") && !seenURLs[nextURL]; page++ {
@@ -214,6 +221,9 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 		}
 		tracks = append(tracks, toTrackInfos(pageData.Data)...)
 		nextURL = pageData.Next
+		if nextURL == "" && data.NbTracks > len(tracks) {
+			nextURL = fmt.Sprintf("https://api.deezer.com/playlist/%s/tracks?index=%d&limit=100", url.PathEscape(playlistID), len(tracks))
+		}
 	}
 
 	cover := firstNonEmpty(data.PictureXL, data.PictureBig, data.PictureMed, data.Picture)

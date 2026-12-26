@@ -653,8 +653,12 @@ func (s *Service) GenerateCustomMix(serverURL, plexToken, libraryID string, sett
 	default:
 		emit(progress, "fetching_tracks", "Fetching tracks from library...", 30)
 		opts := toAdvancedFilterOptions(settings)
-		if len(settings.YearRanges) > 0 || settings.PopularArtistsOnly || settings.MaxTracksPerArtist > 0 || settings.MaxTracksPerAlbum > 0 {
+		if len(settings.YearRanges) > 0 || settings.PopularArtistsOnly {
 			opts.Limit = 0
+		} else if settings.MaxTracksPerArtist > 0 || settings.MaxTracksPerAlbum > 0 {
+			// Bound the candidate pool instead of buffering the entire library
+			// while still giving ample headroom for per-artist/album caps.
+			opts.Limit = max(settings.TrackCount*10, 500)
 		}
 		if len(settings.YearRanges) > 0 {
 			var minYear, maxYear int
@@ -707,35 +711,9 @@ func (s *Service) GenerateCustomMix(serverURL, plexToken, libraryID string, sett
 
 	if settings.PopularArtistsOnly && !settings.PopularTracksOnly {
 		emit(progress, "filtering_artists", "Filtering by popular artists (Last.fm data)...", 75)
-		artistKeys := map[string]bool{}
-		for _, t := range tracks {
-			if t.GrandparentRatingKey != "" {
-				artistKeys[t.GrandparentRatingKey] = true
-			}
-		}
-		keys := make([]string, 0, len(artistKeys))
-		for artistKey := range artistKeys {
-			keys = append(keys, artistKey)
-		}
-		popularArtists := map[string]bool{}
-		checked := 0
-		for i := 0; i < len(keys); i += plexLookupBatchSize {
-			end := i + plexLookupBatchSize
-			if end > len(keys) {
-				end = len(keys)
-			}
-			batch := keys[i:end]
-			results := mapBatched(batch, plexLookupBatchSize, func(artistKey string) bool {
-				details, err := p.GetArtistDetails(artistKey)
-				return err == nil && details != nil && details.RatingCount > 0
-			})
-			for j, ok := range results {
-				if ok {
-					popularArtists[batch[j]] = true
-				}
-			}
-			checked += len(batch)
-			emit(progress, "filtering_artists", fmt.Sprintf("Checked %d/%d artists for Last.fm data...", checked, len(keys)), 75+int(float64(checked)/float64(len(keys))*10))
+		popularArtists, err := p.GetPopularArtistKeys(libraryID)
+		if err != nil {
+			return MixResult{}, err
 		}
 		tracks = filterTracks(tracks, func(t plex.Track) bool {
 			return t.GrandparentRatingKey != "" && popularArtists[t.GrandparentRatingKey]

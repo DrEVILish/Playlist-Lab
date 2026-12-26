@@ -48,7 +48,6 @@ func RegisterCrossImport(r chi.Router, mw *auth.Middleware, h *CrossImportHandle
 	r.Group(func(r chi.Router) {
 		r.Use(mw.RequireAuth)
 		r.Get("/cross-import", h.page)
-		r.Get("/cross-import/playlists", h.playlists)
 		r.Post("/cross-import/match", h.startMatch)
 		r.Get("/cross-import/match/{sessionId}/status", h.matchStatus)
 		r.Get("/cross-import/match/{sessionId}/stream", h.matchStream)
@@ -101,29 +100,6 @@ func (h *CrossImportHandler) page(w http.ResponseWriter, r *http.Request) {
 		"TargetConnected": connected,
 		"PlexPlaylists":   plexPlaylists,
 	})
-}
-
-func (h *CrossImportHandler) playlists(w http.ResponseWriter, r *http.Request) {
-	user := auth.CurrentUser(r)
-	source, ok := h.Registry.GetSource("plex")
-	if !ok {
-		http.Error(w, "source adapter not available", http.StatusInternalServerError)
-		return
-	}
-	lister, ok := source.(adapters.PlaylistLister)
-	if !ok {
-		http.Error(w, "source does not support listing playlists", http.StatusBadRequest)
-		return
-	}
-	playlists, err := lister.ListPlaylists(r.Context(), user.ID)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	for i := range playlists {
-		playlists[i].CoverURL = ImageProxyURL(playlists[i].CoverURL)
-	}
-	h.Tmpl.RenderPartial(w, "partials/cross_import_playlists.html", map[string]any{"Playlists": playlists})
 }
 
 // startMatch enqueues fetch+match as a background action-queue job (same

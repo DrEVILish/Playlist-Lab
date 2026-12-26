@@ -1,6 +1,8 @@
 package plex
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"log/slog"
 	"net/url"
 	"sort"
@@ -153,8 +155,13 @@ func (c *Client) SuggestSmartValues(libraryID, field, query string, limit int) (
 	return results, nil
 }
 
+func tokenScope(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:8])
+}
+
 func (c *Client) cachedFacetValues(libraryID, kind string) ([]suggestItem, error) {
-	key := c.ServerURL + "|facet|" + libraryID + "|" + kind
+	key := c.ServerURL + "|" + tokenScope(c.Token) + "|facet|" + libraryID + "|" + kind
 	return loadSuggestCached(key, func() ([]suggestItem, bool, error) {
 		vals, err := c.GetLibraryFacet(libraryID, kind)
 		if err != nil {
@@ -165,7 +172,7 @@ func (c *Client) cachedFacetValues(libraryID, kind string) ([]suggestItem, error
 }
 
 func (c *Client) cachedSectionTitles(libraryID, itemType string) ([]suggestItem, error) {
-	key := c.ServerURL + "|titles|" + libraryID + "|" + itemType
+	key := c.ServerURL + "|" + tokenScope(c.Token) + "|titles|" + libraryID + "|" + itemType
 	return loadSuggestCached(key, func() ([]suggestItem, bool, error) {
 		const (
 			pageSize = 2500
@@ -287,6 +294,8 @@ func getSuggestCache(key string) ([]suggestItem, bool) {
 	return nil, false
 }
 
+const maxSuggestCacheEntries = 20
+
 func setSuggestCache(key string, items []suggestItem) {
 	now := time.Now()
 	suggestCacheMu.Lock()
@@ -294,6 +303,17 @@ func setSuggestCache(key string, items []suggestItem) {
 		if now.After(e.expires) {
 			delete(suggestCache, k)
 		}
+	}
+	for len(suggestCache) >= maxSuggestCacheEntries {
+		var oldestKey string
+		var oldestExp time.Time
+		for k, e := range suggestCache {
+			if oldestKey == "" || e.expires.Before(oldestExp) {
+				oldestKey = k
+				oldestExp = e.expires
+			}
+		}
+		delete(suggestCache, oldestKey)
 	}
 	suggestCache[key] = suggestCacheEntry{items: items, expires: now.Add(suggestCacheTTL)}
 	suggestCacheMu.Unlock()

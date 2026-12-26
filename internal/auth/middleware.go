@@ -61,7 +61,7 @@ func (m *Middleware) WithSession(next http.Handler) http.Handler {
 	})
 }
 
-func (m *Middleware) currentSessionData(w http.ResponseWriter, r *http.Request) *session.Data {
+func (m *Middleware) currentSessionData(r *http.Request) *session.Data {
 	sid := SessionID(r)
 	if sid == "" {
 		return nil
@@ -73,15 +73,23 @@ func (m *Middleware) currentSessionData(w http.ResponseWriter, r *http.Request) 
 		}
 		return nil
 	}
-	if data.UserID != 0 {
-		// Throttled internally (session.touchLastSeenInterval) - safe to
-		// call on every request. Re-sends the cookie whenever DB expiry slides
-		// forward so browser and server stay aligned.
-		if m.Store.TouchLastSeen(sid, data) {
-			session.SetCookie(w, sid, m.Secure)
-		}
-	}
 	return data
+}
+
+func (m *Middleware) touchSession(w http.ResponseWriter, r *http.Request, data *session.Data) {
+	if data == nil || data.UserID == 0 {
+		return
+	}
+	sid := SessionID(r)
+	if sid == "" {
+		return
+	}
+	// Throttled internally (session.touchLastSeenInterval) - safe to
+	// call on every request. Re-sends the cookie whenever DB expiry slides
+	// forward so browser and server stay aligned.
+	if m.Store.TouchLastSeen(sid, data) {
+		session.SetCookie(w, sid, m.Secure)
+	}
 }
 
 // RequireAuth rejects unauthenticated requests (with a dev-only auto-login
@@ -94,7 +102,7 @@ func (m *Middleware) RequireAuth(next http.Handler) http.Handler {
 		}
 		var data *session.Data
 		if checked, _ := r.Context().Value(sessionCheckedContextKey).(bool); !checked {
-			data = m.currentSessionData(w, r)
+			data = m.currentSessionData(r)
 		}
 
 		if (data == nil || data.UserID == 0) && m.DevAuto && m.DevMode {
@@ -128,6 +136,7 @@ func (m *Middleware) RequireAuth(next http.Handler) http.Handler {
 			return
 		}
 
+		m.touchSession(w, r, data)
 		ctx := context.WithValue(r.Context(), userContextKey, user)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
@@ -196,13 +205,14 @@ func (m *Middleware) OptionalAuth(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		data := m.currentSessionData(w, r)
+		data := m.currentSessionData(r)
 		if data == nil || data.UserID == 0 {
 			r = r.WithContext(context.WithValue(r.Context(), sessionCheckedContextKey, true))
 			next.ServeHTTP(w, r)
 			return
 		}
 		if user, err := db.GetUserByID(m.DB, data.UserID); err == nil && m.canAccess(user) {
+			m.touchSession(w, r, data)
 			r = r.WithContext(context.WithValue(r.Context(), userContextKey, user))
 		}
 		next.ServeHTTP(w, r)

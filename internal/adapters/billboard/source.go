@@ -93,6 +93,9 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 			tracks = append(tracks, adapters.TrackInfo{Title: e.Song, Artist: e.Artist})
 		}
 	}
+	if len(tracks) == 0 {
+		return adapters.PlaylistInfo{}, nil, fmt.Errorf("Billboard data source returned no tracks")
+	}
 
 	playlist := adapters.PlaylistInfo{
 		ID:         "billboard-hot-100-" + chart.Date,

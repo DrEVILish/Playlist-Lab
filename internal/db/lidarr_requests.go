@@ -95,15 +95,41 @@ func FindMatchingLidarrRequests(sqlDB *sql.DB, artistID, albumID int, artistName
 // PopExpiredLidarrRequests deletes and returns requests older than maxAge.
 func PopExpiredLidarrRequests(sqlDB *sql.DB, maxAge time.Duration) ([]LidarrRequest, error) {
 	cutoff := time.Now().Add(-maxAge).UnixMilli()
-	expired, err := queryLidarrRequests(sqlDB,
+	tx, err := sqlDB.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	rows, err := tx.Query(
 		`SELECT id, user_id, missing_track_id, artist_id, album_id, artist_name, album_title, track_title, created_at
 		 FROM lidarr_requests WHERE created_at < ? ORDER BY created_at ASC`,
 		cutoff,
 	)
-	if err != nil || len(expired) == 0 {
-		return expired, err
+	if err != nil {
+		return nil, err
 	}
-	if _, err := sqlDB.Exec("DELETE FROM lidarr_requests WHERE created_at < ?", cutoff); err != nil {
+	var expired []LidarrRequest
+	for rows.Next() {
+		var r LidarrRequest
+		if err := rows.Scan(&r.ID, &r.UserID, &r.MissingTrackID, &r.ArtistID, &r.AlbumID, &r.ArtistName, &r.AlbumTitle, &r.TrackTitle, &r.CreatedAt); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		expired = append(expired, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	if len(expired) == 0 {
+		return nil, nil
+	}
+	if _, err := tx.Exec("DELETE FROM lidarr_requests WHERE created_at < ?", cutoff); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return expired, nil

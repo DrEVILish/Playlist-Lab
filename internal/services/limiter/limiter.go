@@ -33,5 +33,5 @@ func Run[T any](s Semaphore, fn func() (T, error)) (T, error) {
 var (
 	Plex     = New(4)
 	External = New(4)
-	Matching = New(1)
+	Matching = New(4)
 )

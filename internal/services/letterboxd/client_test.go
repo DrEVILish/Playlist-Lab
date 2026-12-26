@@ -12,8 +12,10 @@ import (
 
 func TestExtractListPath(t *testing.T) {
 	cases := map[string]string{
-		"https://letterboxd.com/alexanderh/list/letterboxd-one-million-watched-club/": "alexanderh/list/letterboxd-one-million-watched-club",
-		"letterboxd.com/alexanderh/list/letterboxd-one-million-watched-club":          "alexanderh/list/letterboxd-one-million-watched-club",
+		"https://letterboxd.com/alexanderh/list/letterboxd-one-million-watched-club/":        "alexanderh/list/letterboxd-one-million-watched-club",
+		"https://letterboxd.com/alexanderh/list/letterboxd-one-million-watched-club/page/2/": "alexanderh/list/letterboxd-one-million-watched-club",
+		"https://letterboxd.com/alexanderh/list/letterboxd-one-million-watched-club/detail/": "alexanderh/list/letterboxd-one-million-watched-club",
+		"letterboxd.com/alexanderh/list/letterboxd-one-million-watched-club":                 "alexanderh/list/letterboxd-one-million-watched-club",
 		"alexanderh/list/letterboxd-one-million-watched-club/":                        "alexanderh/list/letterboxd-one-million-watched-club",
 		"not-a-list-url": "",
 	}

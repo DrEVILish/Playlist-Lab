@@ -335,15 +335,15 @@ func (h *DynamicCollectionsHandler) delete(w http.ResponseWriter, r *http.Reques
 		httpError(w, r, err, "Set not found", http.StatusNotFound)
 		return
 	}
+	var plexServer *db.UserServer
+	var plexIDs []string
 	if r.FormValue("deleteInPlex") == "true" {
 		if server, err := db.GetUserServerByID(h.DB, dyn.ServerID); err == nil && server != nil {
+			plexServer = server
 			if generated, err := db.GetGeneratedCollections(h.DB, dyn.ID); err == nil {
-				client := plexClient(h.PlexAuth.ClientID, user, server)
 				for _, c := range generated {
-					if c.PlexCollectionID.Valid {
-						if err := client.DeleteCollection(c.PlexCollectionID.String); err != nil {
-							slog.Error("failed to delete generated collection from Plex", "error", err, "setId", id, "plexId", c.PlexCollectionID.String)
-						}
+					if c.PlexCollectionID.Valid && c.PlexCollectionID.String != "" {
+						plexIDs = append(plexIDs, c.PlexCollectionID.String)
 					}
 				}
 			}
@@ -351,14 +351,48 @@ func (h *DynamicCollectionsHandler) delete(w http.ResponseWriter, r *http.Reques
 	}
 	// ON DELETE CASCADE (schema.sql) removes every generated collections
 	// row for this set automatically - only the optional Plex-side sweep
-	// above needs doing by hand.
+	// below needs doing by hand.
 	if err := db.DeleteDynamicCollection(h.DB, id); err != nil {
 		slog.Error("failed to delete dynamic collection set", "error", err, "setId", id)
 		h.Notifications.Add(user.ID, notifications.TypeAction, "Delete dynamic collection set", err.Error(), notifications.StatusError, nil)
 		http.Error(w, "Failed to delete set", http.StatusInternalServerError)
 		return
 	}
-	h.Notifications.Add(user.ID, notifications.TypeAction, "Delete dynamic collection set", dyn.Name, notifications.StatusSuccess, nil)
+	if len(plexIDs) > 0 && plexServer != nil {
+		setName := dyn.Name
+		client := plexClient(h.PlexAuth.ClientID, user, plexServer)
+		deleteAll := func() (deleted, failed int) {
+			for _, plexID := range plexIDs {
+				if err := client.DeleteCollection(plexID); err != nil {
+					slog.Error("failed to delete generated collection from Plex", "error", err, "setId", id, "plexId", plexID)
+					failed++
+				} else {
+					deleted++
+				}
+			}
+			return deleted, failed
+		}
+		if h.Queue != nil && len(plexIDs) > 10 {
+			h.Queue.Enqueue(user.ID, "Deleting "+setName+" from Plex", notifications.TypeAction, func(notificationID string) error {
+				deleted, failed := deleteAll()
+				if failed > 0 {
+					return fmt.Errorf("deleted %d/%d Plex collections (%d failed)", deleted, len(plexIDs), failed)
+				}
+				detail := fmt.Sprintf("Deleted %d Plex collection(s)", deleted)
+				h.Notifications.Update(user.ID, notificationID, notifications.Patch{Detail: &detail})
+				return nil
+			})
+		} else {
+			deleted, failed := deleteAll()
+			if failed > 0 {
+				h.Notifications.Add(user.ID, notifications.TypeAction, "Delete dynamic collection set", fmt.Sprintf("%s (deleted %d/%d Plex collections)", setName, deleted, len(plexIDs)), notifications.StatusError, nil)
+			} else {
+				h.Notifications.Add(user.ID, notifications.TypeAction, "Delete dynamic collection set", setName, notifications.StatusSuccess, nil)
+			}
+		}
+	} else {
+		h.Notifications.Add(user.ID, notifications.TypeAction, "Delete dynamic collection set", dyn.Name, notifications.StatusSuccess, nil)
+	}
 	h.listFragment(w, r)
 }
 

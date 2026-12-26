@@ -255,6 +255,7 @@ func extractUserList(v string) (username, list string, err error) {
 	v = strings.TrimPrefix(v, "https://")
 	v = strings.TrimPrefix(v, "http://")
 	v = strings.TrimPrefix(v, "www.")
+	v = strings.TrimPrefix(v, "app.")
 	v = strings.TrimPrefix(v, "trakt.tv/")
 	parts := strings.Split(v, "/")
 	if len(parts) < 4 || parts[0] != "users" || parts[2] != "lists" {

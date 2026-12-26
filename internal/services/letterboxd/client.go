@@ -258,8 +258,9 @@ func extractListPath(v string) string {
 		v = v[:i]
 	}
 	v = strings.Trim(v, "/")
-	if !strings.Contains(v, "/list/") {
+	parts := strings.Split(v, "/")
+	if len(parts) < 3 || parts[0] == "" || parts[1] != "list" || parts[2] == "" {
 		return ""
 	}
-	return v
+	return parts[0] + "/list/" + parts[2]
 }

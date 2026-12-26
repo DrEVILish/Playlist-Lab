@@ -607,8 +607,13 @@ func (h *CollectionsHandler) unmanagedCollectionViews(user *db.User, dbRowsByPle
 		logging.Check(err)
 		return nil, nil
 	}
+	type libJob struct {
+		server db.UserServer
+		client *plex.Client
+		lib    plex.Library
+	}
 	var owned []db.UserServer
-	var views []CollectionView
+	var jobs []libJob
 	for _, server := range servers {
 		if !server.IsOwner {
 			continue
@@ -624,18 +629,37 @@ func (h *CollectionsHandler) unmanagedCollectionViews(user *db.User, dbRowsByPle
 			}
 		}
 		for _, lib := range libs {
-			plexColls, err := client.GetCollections(lib.ID)
+			jobs = append(jobs, libJob{server: server, client: client, lib: lib})
+		}
+	}
+	perJob := make([][]CollectionView, len(jobs))
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for i, job := range jobs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			plexColls, err := job.client.GetCollections(job.lib.ID)
 			if err != nil {
 				logging.Check(err)
-				continue
+				return
 			}
+			var out []CollectionView
 			for _, pc := range plexColls {
-				if dbRowsByPlexID[plexCollectionKey{serverID: server.ID, plexID: pc.RatingKey}] {
+				if dbRowsByPlexID[plexCollectionKey{serverID: job.server.ID, plexID: pc.RatingKey}] {
 					continue
 				}
-				views = append(views, unmanagedCollectionView(server, lib, pc))
+				out = append(out, unmanagedCollectionView(job.server, job.lib, pc))
 			}
-		}
+			perJob[i] = out
+		}()
+	}
+	wg.Wait()
+	var views []CollectionView
+	for _, chunk := range perJob {
+		views = append(views, chunk...)
 	}
 	return views, owned
 }
