@@ -17,3 +17,18 @@ func TestExtractListID(t *testing.T) {
 		}
 	}
 }
+
+func TestParseItemList(t *testing.T) {
+	items, err := parseItemList("IMDb list ls1", `{"itemListElement":[{"item":{"url":"https://www.imdb.com/title/tt0111161/","name":"The Shawshank Redemption"}},{"item":{"url":"https://www.imdb.com/name/nm0000001/","name":"Not a title"}}]}`)
+	if err != nil {
+		t.Fatalf("parseItemList valid: %v", err)
+	}
+	if len(items) != 1 || items[0].GuidKey != "imdb://tt0111161" || items[0].Title != "The Shawshank Redemption" {
+		t.Fatalf("items = %+v, want 1 movie", items)
+	}
+
+	// Non-ItemList JSON-LD (e.g. private/deleted page site metadata) must error, not return empty success.
+	if _, err := parseItemList("IMDb list ls2", `{"@type":"WebSite","name":"IMDb"}`); err == nil {
+		t.Fatal("expected error for JSON-LD without itemListElement")
+	}
+}

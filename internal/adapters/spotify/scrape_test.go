@@ -26,9 +26,12 @@ func TestParseSpotifyEmbedHTML(t *testing.T) {
 		}}}}}
 	}</script></body></html>`
 
-	info, tracks, err := parseSpotifyEmbedHTML(html, "2pif5pGXaH6s5brgn3lTAZ")
+	info, tracks, rawCount, err := parseSpotifyEmbedHTML(html, "2pif5pGXaH6s5brgn3lTAZ")
 	if err != nil {
 		t.Fatalf("parseSpotifyEmbedHTML failed: %v", err)
+	}
+	if rawCount != 4 {
+		t.Fatalf("rawCount = %d, want 4", rawCount)
 	}
 	if info.ID != "spotify-2pif5pGXaH6s5brgn3lTAZ" || info.Name != "Singalone" {
 		t.Fatalf("unexpected playlist info: %+v", info)
@@ -46,11 +49,11 @@ func TestParseSpotifyEmbedHTML(t *testing.T) {
 		t.Fatalf("unexpected second track: %+v", tracks[1])
 	}
 
-	if _, _, err := parseSpotifyEmbedHTML("<html>no data</html>", "abc"); err == nil || !strings.Contains(err.Error(), "__NEXT_DATA__") {
+	if _, _, _, err := parseSpotifyEmbedHTML("<html>no data</html>", "abc"); err == nil || !strings.Contains(err.Error(), "__NEXT_DATA__") {
 		t.Fatalf("expected missing __NEXT_DATA__ error, got %v", err)
 	}
 	emptyHTML := `<script id="__NEXT_DATA__">{"props":{"pageProps":{"state":{"data":{"entity":{"name":"Empty","trackList":[]}}}}}}</script>`
-	if _, _, err := parseSpotifyEmbedHTML(emptyHTML, "abc"); err == nil {
+	if _, _, _, err := parseSpotifyEmbedHTML(emptyHTML, "abc"); err == nil {
 		t.Fatal("expected error for empty trackList")
 	}
 }
@@ -156,5 +159,24 @@ func TestFetchTracksByScraping_EscalatesToBrowserAt100(t *testing.T) {
 	}
 	if _, tracks, err = fetchTracksByScraping(context.Background(), "5jTkE0z8RM5ijInIHTOixF"); err == nil {
 		t.Fatalf("browser failure returned %d tracks as if complete", len(tracks))
+	}
+
+	// Case 3: 100 raw embed entries with one blank track (99 parsed) must still
+	// escalate to the browser so tracks after #100 are not silently dropped.
+	trackList[50] = map[string]string{"title": "", "subtitle": "Removed"}
+	rawJSON2, _ := json.Marshal(payload)
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`<script id="__NEXT_DATA__" type="application/json">` + string(rawJSON2) + `</script>`))
+	}))
+	defer srv2.Close()
+	embedBaseURL = srv2.URL + "/"
+	escalated := false
+	browserScrapeFn = func(ctx context.Context, playlistID string) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
+		escalated = true
+		return adapters.PlaylistInfo{ID: "spotify-" + playlistID, Name: "137 Tracks", TrackCount: len(fullTracks)}, fullTracks, nil
+	}
+	_, tracks, err = fetchTracksByScraping(context.Background(), "5jTkE0z8RM5ijInIHTOixF")
+	if err != nil || !escalated || len(tracks) != 137 {
+		t.Fatalf("escalated=%v len=%d err=%v, want browser escalation with 137 tracks", escalated, len(tracks), err)
 	}
 }

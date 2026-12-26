@@ -2,6 +2,8 @@ package tmdb
 
 import (
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -70,5 +72,38 @@ func TestClient_ScrubsAPIKeyFromURLError(t *testing.T) {
 		t.Fatal("expected error from failing transport")
 	} else if strings.Contains(err.Error(), secretKey) || strings.Contains(err.Error(), "api_key=") {
 		t.Fatalf("ValidateKey leaked secret URL query in error: %q", err.Error())
+	}
+}
+
+func TestClient_PaginatesListAndChartsUpTo200(t *testing.T) {
+	c := NewClient("k")
+	c.http = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		page := r.URL.Query().Get("page")
+		if strings.HasPrefix(r.URL.Path, "/3/list/") {
+			body := `{"items":[{"id":1,"title":"Movie 1"}],"total_pages":2}`
+			if page == "2" {
+				body = `{"items":[{"id":2,"title":"Movie 2"}],"total_pages":2}`
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+		}
+		var b strings.Builder
+		b.WriteString(`{"total_pages":10,"results":[`)
+		for i := 0; i < 20; i++ {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			fmt.Fprintf(&b, `{"id":%s%02d,"title":"M"}`, page, i)
+		}
+		b.WriteString(`]}`)
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(b.String()))}, nil
+	})}
+
+	listItems, err := c.GetListItems("42")
+	if err != nil || len(listItems) != 2 || listItems[1].GuidKey != "tmdb://2" {
+		t.Fatalf("GetListItems = (%+v, %v), want 2 paginated items", listItems, err)
+	}
+	chartItems, err := c.GetChart("movie", "popular", 140)
+	if err != nil || len(chartItems) != 140 {
+		t.Fatalf("GetChart(140) = (%d, %v), want 140 items across 7 pages", len(chartItems), err)
 	}
 }

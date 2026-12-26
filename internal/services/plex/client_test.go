@@ -156,12 +156,11 @@ func TestGetTracksWithAdvancedFilters_RandomSortAndPagedClientFilters(t *testing
 		starts = append(starts, start)
 		switch start {
 		case "", "0":
-			// First page has 1 match ("rk-1") plus duplicate "rk-1". It has no
-			// genre of its own: Plex matched it on the artist or album.
-			_, _ = w.Write([]byte(`{"MediaContainer":{"totalSize":2000,"Metadata":[{"ratingKey":"rk-1"},{"ratingKey":"rk-1"},{"ratingKey":"rk-skip","Genre":[{"tag":"Jazz"}]}]}}`))
+			// First page has 1 matching label ("rk-1") plus duplicate "rk-1" and 1 non-matching label.
+			_, _ = w.Write([]byte(`{"MediaContainer":{"totalSize":2000,"Metadata":[{"ratingKey":"rk-1","parentStudio":"Sub Pop"},{"ratingKey":"rk-1","parentStudio":"Sub Pop"},{"ratingKey":"rk-skip","parentStudio":"Other Label"}]}}`))
 		case "3":
 			// Second page adds two more matches; limit=2 should stop at 2!
-			_, _ = w.Write([]byte(`{"MediaContainer":{"totalSize":2000,"Metadata":[{"ratingKey":"rk-2","Genre":[{"tag":"Rock"}]},{"ratingKey":"rk-3","Genre":[{"tag":"Rock"}]}]}}`))
+			_, _ = w.Write([]byte(`{"MediaContainer":{"totalSize":2000,"Metadata":[{"ratingKey":"rk-2","parentStudio":"Sub Pop"},{"ratingKey":"rk-3","parentStudio":"Sub Pop"}]}}`))
 		default:
 			t.Fatalf("unexpected paging offset %q", start)
 		}
@@ -170,10 +169,10 @@ func TestGetTracksWithAdvancedFilters_RandomSortAndPagedClientFilters(t *testing
 
 	client := NewClient(srv.URL, "token", "client-id", "Playlist Lab")
 	got, err := client.GetTracksWithAdvancedFilters("1", AdvancedFilterOptions{
-		Genres:        []string{"Rock"},
-		ExcludeGenres: []string{"Jazz"},
-		SortBy:        "random",
-		Limit:         2,
+		Genres: []string{"Rock"},
+		Labels: []string{"Sub Pop"},
+		SortBy: "random",
+		Limit:  2,
 	})
 	if err != nil {
 		t.Fatalf("GetTracksWithAdvancedFilters: %v", err)
@@ -186,6 +185,40 @@ func TestGetTracksWithAdvancedFilters_RandomSortAndPagedClientFilters(t *testing
 	}
 	if len(got) != 2 {
 		t.Fatalf("got %d tracks, want 2 deduplicated matches (%+v)", len(got), got)
+	}
+}
+
+func TestGetTracksWithAdvancedFilters_SendsStylesExcludesAndRequiredGenresServerSide(t *testing.T) {
+	var seenQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenQuery = r.URL.RawQuery
+		_, _ = w.Write([]byte(`{"MediaContainer":{"totalSize":1,"Metadata":[{"ratingKey":"rk-1"}]}}`))
+	}))
+	defer srv.Close()
+
+	client := NewClient(srv.URL, "token", "client-id", "Playlist Lab")
+	got, err := client.GetTracksWithAdvancedFilters("1", AdvancedFilterOptions{
+		Styles:         []string{"Shoegaze"},
+		RequiredGenres: []string{"Rock", "Indie"},
+		ExcludeGenres:  []string{"Country"},
+		ExcludeStyles:  []string{"Disco"},
+		ExcludeMoods:   []string{"Angry"},
+		Limit:          10,
+	})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("GetTracksWithAdvancedFilters = (%+v, %v), want 1 track", got, err)
+	}
+	for _, want := range []string{
+		"artist.style=Shoegaze", "album.style=Shoegaze",
+		"artist.genre=Rock", "album.genre=Rock",
+		"artist.genre=Indie", "album.genre=Indie",
+		"artist.genre!=Country", "album.genre!=Country",
+		"artist.style!=Disco", "album.style!=Disco",
+		"track.mood!=Angry", "album.mood!=Angry",
+	} {
+		if !strings.Contains(seenQuery, want) {
+			t.Errorf("query %q missing expected server-side filter %q", seenQuery, want)
+		}
 	}
 }
 

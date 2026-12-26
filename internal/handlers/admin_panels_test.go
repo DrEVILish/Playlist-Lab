@@ -117,6 +117,12 @@ func TestAdminUserActions(t *testing.T) {
 	if !isAdmin() {
 		t.Fatal("promote did not make the user an admin")
 	}
+	if body := post(other.ID, "disable"); !strings.Contains(body, "Revoke admin access") {
+		t.Fatalf("disabling another admin should be rejected, body=%s", body)
+	}
+	if u, _ := db.GetUserByID(sqlDB, other.ID); u == nil || !u.IsEnabled {
+		t.Fatalf("admin should remain enabled after rejected disable: %+v", u)
+	}
 	post(other.ID, "demote")
 	if isAdmin() {
 		t.Fatal("demote did not remove admin")
@@ -125,6 +131,12 @@ func TestAdminUserActions(t *testing.T) {
 	if u, _ := db.GetUserByID(sqlDB, other.ID); u == nil || u.IsEnabled {
 		t.Fatalf("disable: user = %+v", u)
 	}
+	// Promoting a disabled user enables them so UI state stays consistent with auth.
+	post(other.ID, "promote")
+	if u, _ := db.GetUserByID(sqlDB, other.ID); u == nil || !u.IsEnabled || !isAdmin() {
+		t.Fatalf("promote disabled user: user=%+v isAdmin=%v, want enabled admin", u, isAdmin())
+	}
+	post(other.ID, "demote")
 	post(other.ID, "enable")
 	if u, _ := db.GetUserByID(sqlDB, other.ID); u == nil || !u.IsEnabled {
 		t.Fatalf("enable: user = %+v", u)

@@ -43,7 +43,7 @@ type freqCount struct {
 
 // formatDurationHM formats total
 // playlist duration in ms as "Nd Nh" (days omitted once under 24h).
-func formatDurationHM(ms int) string {
+func formatDurationHM(ms int64) string {
 	totalHours := ms / 3600000
 	days := totalHours / 24
 	hours := totalHours % 24
@@ -88,11 +88,16 @@ func (h *StatusHandler) page(w http.ResponseWriter, r *http.Request) {
 		sourceByPlexID[p.PlexPlaylistID] = p.Source
 	}
 
-	var totalTracks, totalDuration, smartCount int
+	var totalPlaylists, totalTracks, smartCount int
+	var totalDuration int64
 	bySource := map[string]int{}
 	for _, p := range plexPlaylists {
+		if p.PlaylistType != "audio" {
+			continue
+		}
+		totalPlaylists++
 		totalTracks += p.LeafCount
-		totalDuration += int(p.Duration)
+		totalDuration += p.Duration
 		if p.Smart {
 			smartCount++
 		}
@@ -145,7 +150,7 @@ func (h *StatusHandler) page(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	data["TotalPlaylists"] = len(plexPlaylists)
+	data["TotalPlaylists"] = totalPlaylists
 	data["TotalTracks"] = totalTracks
 	data["TotalDuration"] = formatDurationHM(totalDuration)
 	data["MissingCount"] = len(missingTracks)

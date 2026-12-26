@@ -24,17 +24,20 @@ func TestScheduler_DisabledAndInvalidSpecsSkippedAndStartIdempotent(t *testing.T
 
 func TestScheduler_PanickingJobIsRecovered(t *testing.T) {
 	s := NewScheduler()
-	var ran atomic.Bool
-	done := make(chan struct{})
+	var runs atomic.Int32
+	secondRun := make(chan struct{})
 
 	s.Register(Config{
 		Name:    "panicker",
 		Spec:    "@every 50ms",
 		Enabled: true,
 		Handler: func() error {
-			if ran.CompareAndSwap(false, true) {
-				defer close(done)
+			n := runs.Add(1)
+			if n == 1 {
 				panic("boom")
+			}
+			if n == 2 {
+				close(secondRun)
 			}
 			return nil
 		},
@@ -42,13 +45,13 @@ func TestScheduler_PanickingJobIsRecovered(t *testing.T) {
 	s.Start()
 
 	select {
-	case <-done:
+	case <-secondRun:
 	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for job to fire")
+		t.Fatalf("timed out waiting for job to fire again after panic (runs=%d)", runs.Load())
 	}
 
 	<-s.Stop().Done()
-	if !ran.Load() {
-		t.Fatal("expected panicking handler to have run and been recovered")
+	if got := runs.Load(); got < 2 {
+		t.Fatalf("runs = %d, want >= 2 (job must keep running after a panic)", got)
 	}
 }

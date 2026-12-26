@@ -37,6 +37,47 @@ func TestSearchTrack_PunctuationOnlyTitleDoesNotMatchEntireCatalog(t *testing.T)
 	}
 }
 
+func TestSearchArtistAndArtistFirstPreferExactMatchOverSubstring(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		raw := r.URL.RawQuery
+		switch {
+		case strings.Contains(raw, "artist.title=="):
+			// Simulate Plex exact lookup returning empty so fallback substring path is exercised too.
+			if strings.Contains(raw, "artist.title==Air") {
+				_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"art-air","title":"Air"}]}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[]}}`))
+		case strings.Contains(raw, "artist.title=Sia"):
+			// Alphabetical substring results put "Asia" before "Sia".
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"art-asia","title":"Asia"},{"ratingKey":"art-sia","title":"Sia"}]}}`))
+		case strings.Contains(r.URL.Path, "/library/metadata/art-sia/allLeaves"):
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"t-chandelier","title":"Chandelier","grandparentTitle":"Sia"}]}}`))
+		case strings.Contains(r.URL.Path, "/library/metadata/art-asia/allLeaves"):
+			t.Errorf("searchByArtistFirst fetched wrong artist Asia instead of Sia")
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[]}}`))
+		default:
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[]}}`))
+		}
+	}))
+	defer srv.Close()
+
+	client := NewClient(srv.URL, "tok", "cid", "Playlist Lab")
+	air, err := client.SearchArtist("1", "Air")
+	if err != nil || air == nil || air.RatingKey != "art-air" {
+		t.Fatalf("SearchArtist(Air) = (%+v, %v), want art-air via exact query", air, err)
+	}
+	sia, err := client.SearchArtist("1", "Sia")
+	if err != nil || sia == nil || sia.RatingKey != "art-sia" {
+		t.Fatalf("SearchArtist(Sia) = (%+v, %v), want art-sia over Asia", sia, err)
+	}
+	tracks, err := client.SearchTrack("", "1", "Sia", "Chandelier")
+	if err != nil || len(tracks) != 1 || tracks[0].RatingKey != "t-chandelier" {
+		t.Fatalf("SearchTrack(Sia, Chandelier) = (%+v, %v), want t-chandelier", tracks, err)
+	}
+}
+
 func TestSearchTrackComplete_StrictTolerates400OnOriginalTitleButFails500(t *testing.T) {
 	t.Run("tolerates 400 on track.originalTitle and falls through to title-only", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

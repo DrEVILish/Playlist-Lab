@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 )
@@ -49,16 +50,18 @@ func TestGenerateWeeklyMix_PicksTopArtistsPopularTracks(t *testing.T) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/library/sections/1/all", func(w http.ResponseWriter, r *http.Request) {
-		switch title := r.URL.Query().Get("title"); title {
-		case "Artist X":
-			writeMediaContainer(w, map[string]any{"Metadata": []map[string]any{{"ratingKey": "artist-x", "title": "Artist X"}}})
-		case "Artist Y":
-			writeMediaContainer(w, map[string]any{"Metadata": []map[string]any{{"ratingKey": "artist-y", "title": "Artist Y"}}})
-		case "":
-			// The recent-tracks query has no title param, only type=10.
+		if r.URL.Query().Get("type") == "10" {
 			writeMediaContainer(w, map[string]any{"Metadata": recent})
+			return
+		}
+		raw := r.URL.RawQuery
+		switch {
+		case strings.Contains(raw, "artist.title==Artist+X"), strings.Contains(raw, "artist.title=Artist+X"):
+			writeMediaContainer(w, map[string]any{"Metadata": []map[string]any{{"ratingKey": "artist-x", "title": "Artist X"}}})
+		case strings.Contains(raw, "artist.title==Artist+Y"), strings.Contains(raw, "artist.title=Artist+Y"):
+			writeMediaContainer(w, map[string]any{"Metadata": []map[string]any{{"ratingKey": "artist-y", "title": "Artist Y"}}})
 		default:
-			t.Errorf("unexpected artist lookup: %q", title)
+			t.Errorf("unexpected artist lookup: %q", raw)
 			writeMediaContainer(w, map[string]any{"Metadata": []map[string]any{}})
 		}
 	})

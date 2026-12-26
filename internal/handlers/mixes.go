@@ -395,14 +395,10 @@ func (h *MixesHandler) run(userID int64, userServer *db.UserServer, mixType stri
 			SortDirection:       get("sortDirection", "desc"),
 		}, progress)
 		defaultName = "Custom Mix"
-	case "sonic":
-		result, err = h.Mixes.GenerateSonicMix(serverURL, token, libraryID, mixes.SonicMixSettings{
-			SeedTrackKey: get("seedTrackKey", ""), TrackCount: getInt("trackCount", 50),
-		})
-		defaultName = "Sonic Mix"
 	case "deep-cuts":
+		maxPlays := getInt("maxPlayCount", 5)
 		result, err = h.Mixes.GenerateDeepCutsMix(serverURL, token, libraryID, mixes.DeepCutsSettings{
-			TrackCount: getInt("trackCount", 50), MaxPlayCount: getInt("maxPlayCount", 5), MinRating: getInt("minRating", 0),
+			TrackCount: getInt("trackCount", 50), MaxPlayCount: &maxPlays, MinRating: getInt("minRating", 0),
 		})
 		defaultName = "Deep Cuts"
 	case "artist-discovery":
@@ -427,10 +423,14 @@ func (h *MixesHandler) run(userID int64, userServer *db.UserServer, mixType stri
 		})
 		defaultName = "Artist Discovery"
 	case "mood":
+		moods := getCSV("moods")
+		if len(moods) == 0 {
+			return fmt.Errorf("select at least one mood")
+		}
 		result, err = h.Mixes.GenerateMoodMix(serverURL, token, libraryID, mixes.MoodMixSettings{
-			Moods: getCSV("moods"), TrackCount: getInt("trackCount", 50), UseSonicAnalysis: get("useSonicAnalysis", "") == "true",
+			Moods: moods, TrackCount: getInt("trackCount", 50), UseSonicAnalysis: get("useSonicAnalysis", "") == "true",
 		})
-		defaultName = strings.Join(getCSV("moods"), " & ") + " Mix"
+		defaultName = strings.Join(moods, " & ") + " Mix"
 	case "era":
 		startYear, endYear := getInt("startYear", 0), getInt("endYear", 0)
 		result, err = h.Mixes.GenerateEraMix(serverURL, token, libraryID, mixes.EraMixSettings{
@@ -468,8 +468,15 @@ func (h *MixesHandler) run(userID int64, userServer *db.UserServer, mixType stri
 		defaultName = "Forgotten Favorites"
 	case "genre-blend":
 		genres := getCSV("genres")
+		if len(genres) < 2 {
+			return fmt.Errorf("select at least two genres")
+		}
+		requireAll := get("requireAllGenres", "") == "true"
+		if !requireAll && get("minGenres", "") != "" {
+			requireAll = getInt("minGenres", 1) > 1
+		}
 		result, err = h.Mixes.GenerateGenreBlendMix(serverURL, token, libraryID, mixes.GenreBlendSettings{
-			Genres: genres, TrackCount: getInt("trackCount", 50), RequireAllGenres: getInt("minGenres", 2) > 1,
+			Genres: genres, TrackCount: getInt("trackCount", 50), RequireAllGenres: requireAll,
 		})
 		defaultName = strings.Join(genres, " + ") + " Blend"
 	default:

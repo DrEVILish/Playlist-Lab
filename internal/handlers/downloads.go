@@ -54,21 +54,9 @@ func (h *DownloadsHandler) deemixReady() bool {
 func (h *DownloadsHandler) page(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	isAdmin := logging.Value(db.IsAdmin(h.DB, user.ID))
-	var bitrateLabel string
-	if h.Deemix != nil {
-		switch h.Deemix.Settings().MaxBitrate {
-		case deemix.BitrateFLAC:
-			bitrateLabel = "FLAC"
-		case deemix.BitrateMP3_128:
-			bitrateLabel = "MP3 128"
-		default:
-			bitrateLabel = "MP3 320"
-		}
-	}
 	h.Tmpl.RenderPage(w, r, "downloads", map[string]any{
 		"DeemixReady":  h.deemixReady(),
 		"IsAdmin":      isAdmin,
-		"BitrateLabel": bitrateLabel,
 		"InitialQuery": strings.TrimSpace(r.URL.Query().Get("q")),
 	})
 }

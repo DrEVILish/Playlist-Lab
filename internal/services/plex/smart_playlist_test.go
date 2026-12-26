@@ -429,3 +429,32 @@ func TestCachedSectionTitles_DoesNotCachePartialPages(t *testing.T) {
 		t.Fatalf("page2Hits=%d len=%d, want 2 and 2 (partial page must not be cached)", page2Hits, len(items2))
 	}
 }
+
+func TestCachedSectionTitles_ShortPagesContinueAndCoalesce(t *testing.T) {
+	var page0Hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("X-Plex-Container-Start") {
+		case "0":
+			page0Hits++
+			// Server caps page size at 2 even though client asked for 2500.
+			_, _ = w.Write([]byte(`{"MediaContainer":{"totalSize":3,"Metadata":[{"title":"Alpha"},{"title":"Beta"}]}}`))
+		case "2":
+			_, _ = w.Write([]byte(`{"MediaContainer":{"totalSize":3,"Metadata":[{"title":"Gamma"}]}}`))
+		default:
+			t.Errorf("unexpected container start %q", r.Header.Get("X-Plex-Container-Start"))
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL, "tok", "cid", "Playlist Lab")
+	items, err := c.cachedSectionTitles("7", "8")
+	if err != nil {
+		t.Fatalf("cachedSectionTitles: %v", err)
+	}
+	if len(items) != 3 {
+		t.Fatalf("len(items) = %d, want 3 across short pages", len(items))
+	}
+	if page0Hits != 1 {
+		t.Fatalf("page0Hits = %d, want 1", page0Hits)
+	}
+}

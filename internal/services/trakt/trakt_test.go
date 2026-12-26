@@ -1,6 +1,15 @@
 package trakt
 
-import "testing"
+import (
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestDecodeSearchListsResponse(t *testing.T) {
 	raw := []byte(`[
@@ -80,5 +89,23 @@ func TestDecodeListResponse(t *testing.T) {
 	}
 	if len(shows) != 1 || shows[0].GuidKey != "tmdb://1396" {
 		t.Errorf("unexpected show result: %+v", shows)
+	}
+}
+
+func TestGetListItemsPaginates(t *testing.T) {
+	c := NewClient("client-id")
+	c.http = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		hdr := make(http.Header)
+		hdr.Set("X-Pagination-Page-Count", "2")
+		body := `[{"type":"movie","movie":{"title":"Movie 1","year":2001,"ids":{"tmdb":101}}}]`
+		if r.URL.Query().Get("page") == "2" {
+			body = `[{"type":"movie","movie":{"title":"Movie 2","year":2002,"ids":{"tmdb":102}}}]`
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: hdr, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+
+	items, err := c.GetListItems("https://trakt.tv/users/pjcob/lists/oscars", "movie")
+	if err != nil || len(items) != 2 || items[0].GuidKey != "tmdb://101" || items[1].GuidKey != "tmdb://102" {
+		t.Fatalf("GetListItems = (%+v, %v), want 2 paginated items", items, err)
 	}
 }

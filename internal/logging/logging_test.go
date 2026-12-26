@@ -1,6 +1,8 @@
 package logging
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/url"
@@ -105,4 +107,34 @@ func TestRedactAttr_AndBroadcasterUnsubscribe(t *testing.T) {
 	_, unsub := Subscribe()
 	unsub()
 	unsub()
+}
+
+func TestClearClosesLiveWritersAndAvoidsNulPadding(t *testing.T) {
+	dir := t.TempDir()
+	closeLogs, err := Setup(dir, "info")
+	if err != nil {
+		t.Fatalf("Setup: %v", err)
+	}
+	defer closeLogs()
+
+	slog.Info("before clear", "payload", strings.Repeat("x", 4096))
+	if failed := Clear(dir); failed != 0 {
+		t.Fatalf("Clear failed = %d, want 0", failed)
+	}
+	slog.Info("after clear")
+
+	data, err := os.ReadFile(filepath.Join(dir, combinedLog))
+	if err != nil {
+		t.Fatalf("reading combined.log: %v", err)
+	}
+	if bytes.ContainsRune(data, 0) {
+		t.Fatalf("combined.log contains NUL padding after Clear (%d bytes)", len(data))
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(data), &parsed); err != nil {
+		t.Fatalf("combined.log not valid JSON after Clear: %v (raw=%q)", err, string(data))
+	}
+	if parsed["msg"] != "after clear" {
+		t.Fatalf("parsed msg = %v, want 'after clear'", parsed["msg"])
+	}
 }

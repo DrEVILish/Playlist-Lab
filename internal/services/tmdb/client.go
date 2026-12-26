@@ -117,35 +117,42 @@ func (c *Client) GetListItems(listID string) ([]medialist.Item, error) {
 	if id == "" {
 		return nil, fmt.Errorf("invalid TMDb list id %q", listID)
 	}
-	raw, err := c.get("/list/"+url.PathEscape(id), nil)
-	if err != nil {
-		return nil, err
-	}
-	var body struct {
-		Items []struct {
-			ID           int    `json:"id"`
-			MediaType    string `json:"media_type"`
-			Title        string `json:"title"`
-			Name         string `json:"name"` // tv entries use "name" not "title"
-			ReleaseDate  string `json:"release_date"`
-			FirstAirDate string `json:"first_air_date"`
-		} `json:"items"`
-	}
-	if err := json.Unmarshal(raw, &body); err != nil {
-		return nil, err
-	}
-	out := make([]medialist.Item, 0, len(body.Items))
-	for _, it := range body.Items {
-		title, date, mediaType := it.Title, it.ReleaseDate, it.MediaType
-		if mediaType == "" {
-			mediaType = "movie"
+	var out []medialist.Item
+	const maxListPages = 50
+	for page := 1; page <= maxListPages; page++ {
+		raw, err := c.get("/list/"+url.PathEscape(id), url.Values{"page": {strconv.Itoa(page)}})
+		if err != nil {
+			return nil, err
 		}
-		if it.Name != "" {
-			title, date = it.Name, it.FirstAirDate
+		var body struct {
+			Items []struct {
+				ID           int    `json:"id"`
+				MediaType    string `json:"media_type"`
+				Title        string `json:"title"`
+				Name         string `json:"name"` // tv entries use "name" not "title"
+				ReleaseDate  string `json:"release_date"`
+				FirstAirDate string `json:"first_air_date"`
+			} `json:"items"`
+			TotalPages int `json:"total_pages"`
 		}
-		out = append(out, medialist.Item{
-			GuidKey: "tmdb://" + strconv.Itoa(it.ID), MediaType: mediaType, Title: title, Year: yearFromDate(date),
-		})
+		if err := json.Unmarshal(raw, &body); err != nil {
+			return nil, err
+		}
+		for _, it := range body.Items {
+			title, date, mediaType := it.Title, it.ReleaseDate, it.MediaType
+			if mediaType == "" {
+				mediaType = "movie"
+			}
+			if it.Name != "" {
+				title, date = it.Name, it.FirstAirDate
+			}
+			out = append(out, medialist.Item{
+				GuidKey: "tmdb://" + strconv.Itoa(it.ID), MediaType: mediaType, Title: title, Year: yearFromDate(date),
+			})
+		}
+		if len(body.Items) == 0 || body.TotalPages <= page {
+			break
+		}
 	}
 	return out, nil
 }
@@ -192,13 +199,13 @@ func (c *Client) GetTrending(mediaType, window string, limit int) ([]medialist.I
 }
 
 // pagedItems reads up to limit (default 20) results from a paged TMDb
-// endpoint, at most 5 pages.
+// endpoint, at most 10 pages (200 items, matching the form's max).
 func (c *Client) pagedItems(path, mediaType string, limit int) ([]medialist.Item, error) {
 	if limit <= 0 {
 		limit = 20
 	}
 	var out []medialist.Item
-	for page := 1; len(out) < limit && page <= 5; page++ {
+	for page := 1; len(out) < limit && page <= 10; page++ {
 		raw, err := c.get(path, url.Values{"page": {strconv.Itoa(page)}})
 		if err != nil {
 			return nil, err

@@ -33,7 +33,7 @@ const extractJS = `(() => {
 			return el.textContent;
 		}
 	}
-	return scripts.length ? scripts[0].textContent : '';
+	return '';
 })()`
 
 // GetListItems fetches a public IMDb list's items. listID accepts either a
@@ -78,7 +78,10 @@ func scrapeItemList(ctx context.Context, label, url string) ([]medialist.Item, e
 	if raw == "" {
 		return nil, fmt.Errorf("%s has no items, or the page structure changed", label)
 	}
+	return parseItemList(label, raw)
+}
 
+func parseItemList(label, raw string) ([]medialist.Item, error) {
 	var body struct {
 		ItemListElement []struct {
 			Item struct {
@@ -98,6 +101,9 @@ func scrapeItemList(ctx context.Context, label, url string) ([]medialist.Item, e
 			continue
 		}
 		out = append(out, medialist.Item{GuidKey: "imdb://" + m[1], Title: el.Item.Name})
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%s yielded no IMDb titles", label)
 	}
 	return out, nil
 }

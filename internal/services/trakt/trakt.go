@@ -42,27 +42,27 @@ func NewClient(apiKey string) *Client {
 	return &Client{APIKey: apiKey, http: &http.Client{Timeout: 20 * time.Second}}
 }
 
-func (c *Client) get(path string) ([]byte, int, error) {
+func (c *Client) get(path string) ([]byte, int, http.Header, error) {
 	if c.APIKey == "" {
-		return nil, 0, fmt.Errorf("no Trakt Client ID configured")
+		return nil, 0, nil, fmt.Errorf("no Trakt Client ID configured")
 	}
 	req, err := http.NewRequest(http.MethodGet, baseURL+path, nil)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("trakt-api-version", "2")
 	req.Header.Set("trakt-api-key", c.APIKey)
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, 0, fmt.Errorf("Trakt request failed: %w", err)
+		return nil, 0, nil, fmt.Errorf("Trakt request failed: %w", err)
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
 	if err != nil {
-		return nil, resp.StatusCode, err
+		return nil, resp.StatusCode, resp.Header, err
 	}
-	return b, resp.StatusCode, nil
+	return b, resp.StatusCode, resp.Header, nil
 }
 
 // ValidateKey mirrors tmdb.Client.ValidateKey - a cheap, always-public
@@ -70,7 +70,7 @@ func (c *Client) get(path string) ([]byte, int, error) {
 // Client ID is caught at save time (Settings > Administration > Trakt)
 // rather than on the next silent scheduled refresh.
 func (c *Client) ValidateKey() error {
-	_, status, err := c.get("/movies/trending?limit=1")
+	_, status, _, err := c.get("/movies/trending?limit=1")
 	if err != nil {
 		return err
 	}
@@ -101,7 +101,7 @@ type ListSearchResult struct {
 // (collection_presets.go's Awards category uses one curator's lists; this
 // searches every public list on Trakt).
 func (c *Client) SearchLists(query string) ([]ListSearchResult, error) {
-	b, status, err := c.get("/search/list?query=" + url.QueryEscape(query))
+	b, status, _, err := c.get("/search/list?query=" + url.QueryEscape(query))
 	if err != nil {
 		return nil, err
 	}
@@ -158,14 +158,32 @@ func (c *Client) GetListItems(listURL, mediaType string) ([]medialist.Item, erro
 	if err != nil {
 		return nil, err
 	}
-	b, status, err := c.get("/users/" + url.PathEscape(username) + "/lists/" + url.PathEscape(list) + "/items")
-	if err != nil {
-		return nil, err
+	basePath := "/users/" + url.PathEscape(username) + "/lists/" + url.PathEscape(list) + "/items"
+	var out []medialist.Item
+	const (
+		pageLimit = 100
+		maxPages  = 50
+	)
+	for page := 1; page <= maxPages; page++ {
+		path := fmt.Sprintf("%s?page=%d&limit=%d", basePath, page, pageLimit)
+		b, status, hdr, err := c.get(path)
+		if err != nil {
+			return nil, err
+		}
+		if status >= 400 {
+			return nil, fmt.Errorf("Trakt request failed: status %d", status)
+		}
+		items, err := decodeListResponse(b, mediaType)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, items...)
+		pageCount, _ := strconv.Atoi(hdr.Get("X-Pagination-Page-Count"))
+		if pageCount <= page {
+			break
+		}
 	}
-	if status >= 400 {
-		return nil, fmt.Errorf("Trakt request failed: status %d", status)
-	}
-	return decodeListResponse(b, mediaType)
+	return out, nil
 }
 
 // decodeListResponse is split out from GetListItems so a real-key smoke

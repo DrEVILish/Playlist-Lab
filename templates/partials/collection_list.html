@@ -190,10 +190,10 @@
   </thead>
   <tbody>
     {{range .Collections}}
-    {{$rowKey := .PlexCollectionID.String}}{{if .ID}}{{$rowKey = printf "%d" .ID}}{{end}}
+    {{$rowKey := printf "u-%d-%s" .ServerID .PlexCollectionID.String}}{{if .ID}}{{$rowKey = printf "m-%d" .ID}}{{end}}
     <tr id="collection-row-{{$rowKey}}" data-row-menu{{if not .ID}}{{else}} tabindex="0"
-        hx-on:click="if(!isRowActionTarget(event)) toggleRowPreview('{{$rowKey}}', '/collections/' + encodeURIComponent('{{$rowKey}}') + '/items', this)"
-        hx-on:keydown="if(event.key==='Enter'&&!isRowActionTarget(event)) toggleRowPreview('{{$rowKey}}', '/collections/' + encodeURIComponent('{{$rowKey}}') + '/items', this)"{{end}}>
+        hx-on:click="if(!isRowActionTarget(event)) toggleRowPreview('{{$rowKey}}', '/collections/{{.ID}}/items', this)"
+        hx-on:keydown="if(event.key==='Enter'&&!isRowActionTarget(event)) toggleRowPreview('{{$rowKey}}', '/collections/{{.ID}}/items', this)"{{end}}>
       <td class="col-select">
         {{if .ID}}<input type="checkbox" name="id" value="{{.ID}}" class="checkbox row-select" aria-label="Select {{.Name}}">
         {{else}}<input type="checkbox" name="unmanaged" value="{{.ServerID}}|{{.PlexCollectionID.String}}" class="checkbox row-select" aria-label="Select {{.Name}}">{{end}}

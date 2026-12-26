@@ -50,10 +50,53 @@ func prepareSuggestItems(vals []string) []suggestItem {
 	return items
 }
 
+type suggestFlight struct {
+	done  chan struct{}
+	items []suggestItem
+	err   error
+}
+
 var (
-	suggestCacheMu sync.RWMutex
-	suggestCache   = map[string]suggestCacheEntry{}
+	suggestCacheMu  sync.RWMutex
+	suggestCache    = map[string]suggestCacheEntry{}
+	suggestFlightMu sync.Mutex
+	suggestInFlight = map[string]*suggestFlight{}
 )
+
+// loadSuggestCached serves key from cache or deduplicates concurrent cold-cache
+// loads for the same key so rapid typing doesn't trigger parallel section scans.
+func loadSuggestCached(key string, fetch func() ([]suggestItem, bool, error)) ([]suggestItem, error) {
+	if items, ok := getSuggestCache(key); ok {
+		return items, nil
+	}
+	suggestFlightMu.Lock()
+	if f, ok := suggestInFlight[key]; ok {
+		suggestFlightMu.Unlock()
+		<-f.done
+		return f.items, f.err
+	}
+	f := &suggestFlight{done: make(chan struct{})}
+	suggestInFlight[key] = f
+	suggestFlightMu.Unlock()
+
+	defer func() {
+		suggestFlightMu.Lock()
+		delete(suggestInFlight, key)
+		suggestFlightMu.Unlock()
+		close(f.done)
+	}()
+
+	if items, ok := getSuggestCache(key); ok {
+		f.items = items
+		return items, nil
+	}
+	items, cacheable, err := fetch()
+	if err == nil && cacheable && len(items) > 0 {
+		setSuggestCache(key, items)
+	}
+	f.items, f.err = items, err
+	return items, err
+}
 
 const suggestCacheTTL = 5 * time.Minute
 
@@ -112,79 +155,76 @@ func (c *Client) SuggestSmartValues(libraryID, field, query string, limit int) (
 
 func (c *Client) cachedFacetValues(libraryID, kind string) ([]suggestItem, error) {
 	key := c.ServerURL + "|facet|" + libraryID + "|" + kind
-	if items, ok := getSuggestCache(key); ok {
-		return items, nil
-	}
-	vals, err := c.GetLibraryFacet(libraryID, kind)
-	if err != nil {
-		return nil, err
-	}
-	items := prepareSuggestItems(vals)
-	if len(items) > 0 {
-		setSuggestCache(key, items)
-	}
-	return items, nil
+	return loadSuggestCached(key, func() ([]suggestItem, bool, error) {
+		vals, err := c.GetLibraryFacet(libraryID, kind)
+		if err != nil {
+			return nil, false, err
+		}
+		return prepareSuggestItems(vals), true, nil
+	})
 }
 
 func (c *Client) cachedSectionTitles(libraryID, itemType string) ([]suggestItem, error) {
 	key := c.ServerURL + "|titles|" + libraryID + "|" + itemType
-	if items, ok := getSuggestCache(key); ok {
-		return items, nil
-	}
-	const (
-		pageSize = 2500
-		maxItems = 100000
-	)
-	basePath := "/library/sections/" + url.PathEscape(libraryID) + "/all?type=" + itemType
-	seen := make(map[string]bool)
-	var vals []string
-	totalSize := -1
-	partial := false
+	return loadSuggestCached(key, func() ([]suggestItem, bool, error) {
+		const (
+			pageSize = 2500
+			maxItems = 100000
+		)
+		basePath := "/library/sections/" + url.PathEscape(libraryID) + "/all?type=" + itemType
+		seen := make(map[string]bool)
+		var vals []string
+		totalSize := -1
+		partial := false
 
-	for start := 0; start < maxItems; start += pageSize {
-		mc, err := c.getWithHeaders(basePath, map[string]string{
-			"X-Plex-Container-Start": strconv.Itoa(start),
-			"X-Plex-Container-Size":  strconv.Itoa(pageSize),
-		})
-		if err != nil {
-			if start == 0 {
-				return nil, err
+		for start := 0; start < maxItems; {
+			mc, err := c.getWithHeaders(basePath, map[string]string{
+				"X-Plex-Container-Start": strconv.Itoa(start),
+				"X-Plex-Container-Size":  strconv.Itoa(pageSize),
+			})
+			if err != nil {
+				if start == 0 {
+					return nil, false, err
+				}
+				partial = true
+				break
 			}
-			partial = true
-			break
-		}
-		if mc.MediaContainer.TotalSize > 0 {
-			totalSize = mc.MediaContainer.TotalSize
-		}
-		tracks, err := DecodeTracks(mc.MediaContainer.Metadata)
-		if err != nil {
-			if start == 0 {
-				return nil, err
+			if mc.MediaContainer.TotalSize > 0 {
+				totalSize = mc.MediaContainer.TotalSize
 			}
-			partial = true
-			break
-		}
-		for _, t := range tracks {
-			title := strings.TrimSpace(t.Title)
-			if title != "" && !seen[title] {
-				seen[title] = true
-				vals = append(vals, title)
+			tracks, err := DecodeTracks(mc.MediaContainer.Metadata)
+			if err != nil {
+				if start == 0 {
+					return nil, false, err
+				}
+				partial = true
+				break
+			}
+			if len(tracks) == 0 {
+				if totalSize > 0 && start < totalSize {
+					partial = true
+				}
+				break
+			}
+			for _, t := range tracks {
+				title := strings.TrimSpace(t.Title)
+				if title != "" && !seen[title] {
+					seen[title] = true
+					vals = append(vals, title)
+				}
+			}
+			start += len(tracks)
+			if totalSize > 0 && start >= totalSize {
+				break
+			}
+			if totalSize <= 0 && len(tracks) < pageSize {
+				break
 			}
 		}
-		if len(tracks) < pageSize {
-			break
-		}
-		if totalSize > 0 && start+len(tracks) >= totalSize {
-			break
-		}
-	}
-	sort.Strings(vals)
-	slog.Debug("smart suggest section cache loaded", "libraryId", libraryID, "itemType", itemType, "count", len(vals), "totalSize", totalSize)
-	items := prepareSuggestItems(vals)
-	if !partial && len(items) > 0 {
-		setSuggestCache(key, items)
-	}
-	return items, nil
+		sort.Strings(vals)
+		slog.Debug("smart suggest section cache loaded", "libraryId", libraryID, "itemType", itemType, "count", len(vals), "totalSize", totalSize)
+		return prepareSuggestItems(vals), !partial, nil
+	})
 }
 
 func (c *Client) searchSectionTitlesFallback(libraryID, field, query string) ([]string, error) {

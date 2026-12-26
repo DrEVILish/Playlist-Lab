@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"strings"
 
 	"github.com/drevilish/playlist-lab/internal/adapters"
 	"github.com/drevilish/playlist-lab/internal/auth"
@@ -12,9 +11,7 @@ import (
 	plexsvc "github.com/drevilish/playlist-lab/internal/services/plex"
 )
 
-// Source imports FROM the user's own Plex
-// library (or a Plex Home managed user's library, via a
-// "plex-home:{userId}:{playlistId}" compound ID).
+// Source imports playlists from the user's own Plex library.
 type Source struct {
 	DB   *sql.DB
 	Auth *auth.PlexClient
@@ -60,9 +57,7 @@ func (s *Source) ListPlaylists(ctx context.Context, userID int64) ([]adapters.Pl
 	return out, nil
 }
 
-// FetchTracks accepts either a plain playlist ratingKey, or a compound ID
-// "plex-home:{plexHomeUserId}:{playlistId}" to fetch from a Plex Home
-// managed user's library instead of the caller's own.
+// FetchTracks reads the tracks of one Plex playlist by its ratingKey.
 func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID int64) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
 	userServer, err := db.GetUserMusicServer(s.DB, userID)
 	if err != nil {
@@ -78,18 +73,6 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 
 	token := plexsvc.ResolveToken(user.PlexToken, userServer.AccessToken.String)
 	playlistID := playlistURLOrID
-	if strings.HasPrefix(playlistURLOrID, "plex-home:") {
-		parts := strings.SplitN(playlistURLOrID, ":", 3)
-		if len(parts) < 3 {
-			return adapters.PlaylistInfo{}, nil, fmt.Errorf("invalid plex-home source ID format: %s", playlistURLOrID)
-		}
-		plexHomeUserID, playlistPart := parts[1], parts[2]
-		playlistID = playlistPart
-		token, err = s.Auth.SwitchToManagedUser(user.PlexToken, plexHomeUserID)
-		if err != nil {
-			return adapters.PlaylistInfo{}, nil, err
-		}
-	}
 
 	client := plexsvc.NewClient(userServer.ServerURL, token, s.Auth.ClientID, "Playlist Lab")
 

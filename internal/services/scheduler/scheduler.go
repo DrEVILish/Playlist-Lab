@@ -1167,7 +1167,8 @@ func generateMixByType(svc *mixes.Service, saved mixes.AllMixSettings, mixType, 
 	case "newmusic":
 		return svc.GenerateNewMusicMix(serverURL, token, libraryID, saved.NewMusic)
 	case "deep-cuts", "deepcuts":
-		return svc.GenerateDeepCutsMix(serverURL, token, libraryID, mixes.DeepCutsSettings{TrackCount: 50, MaxPlayCount: 5})
+		maxPlays := 5
+		return svc.GenerateDeepCutsMix(serverURL, token, libraryID, mixes.DeepCutsSettings{TrackCount: 50, MaxPlayCount: &maxPlays})
 	case "workout":
 		return svc.GenerateWorkoutMix(serverURL, token, libraryID, mixes.WorkoutMixSettings{TrackCount: 50, WarmupTracks: 5, PeakTracks: 30, CooldownTracks: 5})
 	case "forgotten-favorites", "forgottenfavorites":

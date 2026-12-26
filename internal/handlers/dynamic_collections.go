@@ -142,22 +142,7 @@ func (h *DynamicCollectionsHandler) newForm(w http.ResponseWriter, r *http.Reque
 		httpError(w, r, err, "internal error", http.StatusInternalServerError)
 		return
 	}
-	var groups []serverLibraryGroup
-	for _, server := range servers {
-		if !server.IsOwner {
-			continue
-		}
-		libs, err := plexClient(h.PlexAuth.ClientID, user, &server).GetLibraries()
-		if err != nil {
-			logging.Check(err)
-			continue
-		}
-		options := make([]libraryPickerOption, len(libs))
-		for i, l := range libs {
-			options[i] = libraryPickerOption{Value: encodeLibraryOption(server.ID, l), Name: l.Name + " (" + l.Type + ")"}
-		}
-		groups = append(groups, serverLibraryGroup{ServerName: server.ServerName, Libraries: options})
-	}
+	groups, _ := ownedServerLibraryGroups(h.PlexAuth.ClientID, user, servers, "")
 
 	// A "Browse Presets" pick (collection_presets.go) for a Library
 	// Breakdown category just names a facet type + a friendly default name

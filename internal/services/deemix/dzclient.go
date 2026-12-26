@@ -536,6 +536,7 @@ func (t gwTrack) artistPictureHash() string {
 // fetchPublicAlbumGenre instead, which reads the public album endpoint's
 // own already-resolved genres.data[].name.
 type gwAlbum struct {
+	ART_NAME     string      `json:"ART_NAME"`
 	LABEL_NAME   string      `json:"LABEL_NAME"`
 	COPYRIGHT    string      `json:"COPYRIGHT"`
 	NUMBER_TRACK json.Number `json:"NUMBER_TRACK"`

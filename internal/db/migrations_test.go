@@ -126,3 +126,54 @@ func TestOpenIndexesColumnsAddedByMigrations(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenDeduplicatesLegacySchedulesAndMigratesUserAccess(t *testing.T) {
+	path := t.TempDir() + "/legacy_sched.db"
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`
+		CREATE TABLE users (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			plex_user_id TEXT UNIQUE NOT NULL,
+			plex_username TEXT NOT NULL,
+			plex_token TEXT NOT NULL,
+			plex_thumb TEXT,
+			created_at INTEGER NOT NULL,
+			last_login INTEGER NOT NULL,
+			is_enabled INTEGER DEFAULT 1
+		);
+		INSERT INTO users (plex_user_id, plex_username, plex_token, created_at, last_login, is_enabled)
+		VALUES ('u1', 'disabled-legacy', 'tok', 1, 1, 0), ('u2', 'enabled-legacy', 'tok', 1, 1, 1);
+		CREATE TABLE playlists (
+			id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, plex_playlist_id TEXT NOT NULL,
+			name TEXT NOT NULL, source TEXT NOT NULL, source_url TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+		);
+		INSERT INTO playlists (user_id, plex_playlist_id, name, source, created_at, updated_at) VALUES (2, 'px1', 'List', 'spotify', 1, 1);
+		CREATE TABLE schedules (
+			id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, playlist_id INTEGER,
+			schedule_type TEXT NOT NULL, frequency TEXT NOT NULL, start_date TEXT NOT NULL, last_run INTEGER
+		);
+		INSERT INTO schedules (user_id, playlist_id, schedule_type, frequency, start_date)
+		VALUES (2, 1, 'playlist_refresh', 'daily', '2026-01-01'), (2, 1, 'playlist_refresh', 'weekly', '2026-01-02');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	raw.Close()
+
+	sqlDB, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open legacy db: %v", err)
+	}
+	defer sqlDB.Close()
+
+	disabled, err := GetUserByPlexID(sqlDB, "u1")
+	if err != nil || disabled.IsEnabled || !disabled.AccessManaged {
+		t.Fatalf("legacy disabled user = %+v, %v, want IsEnabled=false AccessManaged=true", disabled, err)
+	}
+	var count int
+	if err := sqlDB.QueryRow("SELECT COUNT(*) FROM schedules WHERE playlist_id = 1").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("deduplicated schedule count = %d (err=%v), want 1", count, err)
+	}
+}

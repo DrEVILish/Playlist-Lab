@@ -84,9 +84,10 @@ func TestGenerateDeepCutsMix_ForwardsServerSideFilters(t *testing.T) {
 	defer srv.Close()
 
 	svc := New()
+	maxPlays := 3
 	res, err := svc.GenerateDeepCutsMix(srv.URL, "tok", "1", DeepCutsSettings{
 		TrackCount:   10,
-		MaxPlayCount: 3,
+		MaxPlayCount: &maxPlays,
 		MinRating:    6,
 	})
 	if err != nil {
@@ -97,6 +98,19 @@ func TestGenerateDeepCutsMix_ForwardsServerSideFilters(t *testing.T) {
 	}
 	if !strings.Contains(seenQuery, "viewCount<=3") || !strings.Contains(seenQuery, "userRating>=6") {
 		t.Fatalf("query %q missing viewCount<=3 or userRating>=6", seenQuery)
+	}
+
+	// MaxPlayCount = 0 must filter to unplayed tracks, not treat 0 as unlimited.
+	zero := 0
+	res0, err := svc.GenerateDeepCutsMix(srv.URL, "tok", "1", DeepCutsSettings{
+		TrackCount:   10,
+		MaxPlayCount: &zero,
+	})
+	if err != nil {
+		t.Fatalf("GenerateDeepCutsMix(0): %v", err)
+	}
+	if !strings.Contains(seenQuery, "viewCount<=0") || len(res0.TrackKeys) != 0 {
+		t.Fatalf("MaxPlayCount=0: query=%q keys=%v, want viewCount<=0 and 0 keys", seenQuery, res0.TrackKeys)
 	}
 }
 
@@ -132,22 +146,79 @@ func TestGenerateCustomMix_YearFilterDoesNotTriggerPopularOptimization(t *testin
 }
 
 func TestGenreBlendRequiresEveryGenreFromPlex(t *testing.T) {
+	var calls int
+	var seenQuery string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rock, jazz := strings.Contains(r.URL.RawQuery, "artist.genre=Rock"), strings.Contains(r.URL.RawQuery, "artist.genre=Jazz")
-		var keys []string
-		if rock {
-			keys = append(keys, `{"ratingKey":"rock"}`)
-		}
-		if jazz {
-			keys = append(keys, `{"ratingKey":"jazz"}`)
-		}
-		keys = append(keys, `{"ratingKey":"both"}`)
-		_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[` + strings.Join(keys, ",") + `]}}`))
+		calls++
+		seenQuery = r.URL.RawQuery
+		_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"both"}]}}`))
 	}))
 	defer srv.Close()
 	res, err := New().GenerateGenreBlendMix(srv.URL, "tok", "1", GenreBlendSettings{Genres: []string{"Rock", "Jazz"}, TrackCount: 10, RequireAllGenres: true})
 	if err != nil || len(res.TrackKeys) != 1 || res.TrackKeys[0] != "both" {
 		t.Fatalf("got %+v, %v, want only the track Plex lists under both genres", res.TrackKeys, err)
+	}
+	if calls != 1 {
+		t.Fatalf("Plex calls = %d, want 1 combined AND query", calls)
+	}
+	if strings.Count(seenQuery, "push=1") != 2 || !strings.Contains(seenQuery, "artist.genre=Rock") || !strings.Contains(seenQuery, "artist.genre=Jazz") {
+		t.Fatalf("query = %q, want two separate push/pop genre clauses", seenQuery)
+	}
+}
+
+func TestDailyWorkoutAndKeepMatchingEdgeCases(t *testing.T) {
+	// Daily Mix with RelatedTracks=0 and RediscoveryTracks=0 must not trigger Plex default limits.
+	var hitSimilar, hitStale bool
+	dSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "/nearest") || strings.Contains(r.URL.Path, "/similar"):
+			hitSimilar = true
+		case strings.Contains(r.URL.RawQuery, "sort=lastViewedAt:asc"):
+			hitStale = true
+		default:
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"r1","lastViewedAt":9999999999}]}}`))
+		}
+	}))
+	defer dSrv.Close()
+	res, err := New().GenerateDailyMix(dSrv.URL, "tok", "1", DailyMixSettings{RecentTracks: 5, RelatedTracks: 0, RediscoveryTracks: 0, RediscoveryDays: 30})
+	if err != nil || len(res.TrackKeys) != 1 || hitSimilar || hitStale {
+		t.Fatalf("DailyMix(0 related/rediscovery): res=%+v err=%v hitSimilar=%v hitStale=%v", res, err, hitSimilar, hitStale)
+	}
+
+	// Negative limits must not panic.
+	if r, err := New().GenerateDailyMix(dSrv.URL, "tok", "1", DailyMixSettings{RecentTracks: -5, RelatedTracks: -2, RediscoveryTracks: -1}); err != nil || r.TrackCount != 0 {
+		t.Fatalf("DailyMix(negative): res=%+v err=%v", r, err)
+	}
+
+	// Workout Mix respects TrackCount even when Warmup+Peak+Cooldown exceeds it.
+	wSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var items []string
+		for i := 0; i < 30; i++ {
+			items = append(items, `{"ratingKey":"w`+string(rune('a'+i%26))+string(rune('0'+i/26))+`","musicAnalysis":{"tempo":`+strings.Repeat("1", 1)+`00}}`)
+		}
+		_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[` + strings.Join(items, ",") + `]}}`))
+	}))
+	defer wSrv.Close()
+	wRes, err := New().GenerateWorkoutMix(wSrv.URL, "tok", "1", WorkoutMixSettings{TrackCount: 10, WarmupTracks: 5, PeakTracks: 20, CooldownTracks: 5})
+	if err != nil || wRes.TrackCount > 10 {
+		t.Fatalf("WorkoutMix(TrackCount=10): count=%d err=%v, want <= 10", wRes.TrackCount, err)
+	}
+
+	// keepMatching evaluates track-level filters in memory with zero Plex calls.
+	plexCalls := 0
+	kmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		plexCalls++
+		_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[]}}`))
+	}))
+	defer kmSrv.Close()
+	p := plex.NewClient(kmSrv.URL, "tok", "cid", "Playlist Lab")
+	cands := []plex.Track{
+		{RatingKey: "old-low", ParentYear: 1995, UserRating: 4},
+		{RatingKey: "new-high", ParentYear: 2022, UserRating: 9},
+	}
+	filtered, err := keepMatching(p, "1", cands, CustomMixSettings{ReleasedAfterYear: 2010, MinRating: 8})
+	if err != nil || plexCalls != 0 || len(filtered) != 1 || filtered[0].RatingKey != "new-high" {
+		t.Fatalf("keepMatching track-level: filtered=%+v err=%v plexCalls=%d, want [new-high] with 0 Plex calls", filtered, err, plexCalls)
 	}
 }
 

@@ -276,3 +276,65 @@ func TestRunAlbumDownloadCancelDoesNotDeadlock(t *testing.T) {
 		t.Fatalf("runAlbumDownload deadlocked after cancellation")
 	}
 }
+
+func TestRunAlbumDownloadUsesAlbumArtistForCompilationFolder(t *testing.T) {
+	svc := New(Config{ARL: "test"}, nil, nil)
+	svc.settings = DefaultSettings()
+	svc.settings.DownloadLocation = t.TempDir()
+	svc.settings.CreateArtistFolder = false
+	svc.settings.CreateAlbumFolder = true
+	svc.settings.AlbumNameTemplate = "%artist% - %album%"
+	svc.settings.Tags = TagSettings{AlbumArtist: true}
+
+	audioServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(bytes.Repeat([]byte{0xFF, 0xFB, 0x90, 0x00}, 16))
+	}))
+	defer audioServer.Close()
+
+	gwServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("method") {
+		case "deezer.getUserData":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error": map[string]any{},
+				"results": map[string]any{
+					"checkForm": "tok",
+					"USER":      map[string]any{"USER_ID": "1", "OPTIONS": map[string]any{"license_token": "lic", "web_hq": true}},
+				},
+			})
+		case "album.getData":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error":   map[string]any{},
+				"results": map[string]any{"ART_NAME": "Various Artists", "NUMBER_TRACK": "2", "NUMBER_DISK": "1"},
+			})
+		default:
+			t.Fatalf("unexpected gw method %q", r.URL.Query().Get("method"))
+		}
+	}))
+	defer gwServer.Close()
+
+	mediaServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{{"media": []map[string]any{{"sources": []map[string]any{{"url": audioServer.URL}}}}}},
+		})
+	}))
+	defer mediaServer.Close()
+
+	svc.dz.gwLightURL = gwServer.URL
+	svc.dz.mediaURL = mediaServer.URL
+
+	tracks := []gwTrack{
+		{SNG_ID: "101", SNG_TITLE: "Hooked on a Feeling", ART_NAME: "Blue Swede", ALB_ID: "55", ALB_TITLE: "Awesome Mix", TRACK_NUMBER: "1", TRACK_TOKEN: "t1"},
+		{SNG_ID: "102", SNG_TITLE: "Go All the Way", ART_NAME: "Raspberries", ALB_ID: "55", ALB_TITLE: "Awesome Mix", TRACK_NUMBER: "2", TRACK_TOKEN: "t2"},
+	}
+	svc.runAlbumDownload("comp_1", tracks, BitrateMP3_320)
+
+	item, _ := svc.GetQueueItem("comp_1")
+	wantDir := filepath.Join(svc.settings.DownloadLocation, "Various Artists - Awesome Mix")
+	if item == nil || item.Status != "completed" || item.OutputPath != wantDir {
+		t.Fatalf("item = %+v, want completed with OutputPath=%q", item, wantDir)
+	}
+	entries, err := os.ReadDir(wantDir)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("ReadDir(%q) = %d entries (err=%v), want 2 tracks in one shared compilation folder", wantDir, len(entries), err)
+	}
+}

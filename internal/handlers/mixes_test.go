@@ -2,12 +2,15 @@ package handlers
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/drevilish/playlist-lab/internal/auth"
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/services/actionqueue"
+	"github.com/drevilish/playlist-lab/internal/services/mixes"
 	"github.com/drevilish/playlist-lab/internal/services/notifications"
 )
 
@@ -62,5 +65,47 @@ func TestQuickSettingsForm_UsesSavedMixDefaults(t *testing.T) {
 	rec := authedRequest(t, sqlDB, router, user, http.MethodGet, "/mixes/quick-settings/weekly", "", "")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `value="17"`) || !strings.Contains(rec.Body.String(), `value="8"`) {
 		t.Fatalf("quickSettingsForm status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestGenerateMix_RejectsEmptyMoodAndUnderTwoGenres(t *testing.T) {
+	sqlDB := newTestDB(t)
+	user := newTestUser(t, sqlDB)
+	srv := newFakePlexServer(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected Plex call on invalid mix submission: %s", r.URL.Path)
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	seedUserServer(t, sqlDB, user.ID, srv.URL)
+
+	store := notifications.NewStore()
+	h := &MixesHandler{
+		DB:            sqlDB,
+		PlexAuth:      auth.NewPlexClient("cid", "Playlist Lab"),
+		Tmpl:          nopTemplates(),
+		Notifications: store,
+		Queue:         actionqueue.New(store),
+		Mixes:         mixes.New(),
+	}
+	router := testRouter(sqlDB, http.MethodPost, "/mixes/generate", h.generate)
+
+	for _, tc := range []struct {
+		name string
+		form url.Values
+		want string
+	}{
+		{"empty mood", url.Values{"mixType": {"mood"}}, "at least one mood"},
+		{"one genre", url.Values{"mixType": {"genre-blend"}, "genres": {"Rock"}}, "at least two genres"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := authedRequest(t, sqlDB, router, user, http.MethodPost, "/mixes/generate", tc.form.Encode(), "application/x-www-form-urlencoded")
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rec.Code)
+			}
+			n := waitForNotification(t, store, user.ID)
+			if n.Status != notifications.StatusError || !strings.Contains(n.Detail, tc.want) {
+				t.Fatalf("notification = %+v, want error containing %q", n, tc.want)
+			}
+			store.Clear(user.ID, false)
+		})
 	}
 }

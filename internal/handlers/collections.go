@@ -138,7 +138,6 @@ type CollectionView struct {
 	SourceLink     string // set only when BuilderType == "external_list" - the actual TMDb/IMDb/TVDb/Letterboxd list/chart URL
 	IsSmart        bool   // Plex's own native smart-collection flag (unmanaged rows only - a managed row's "smart" is this app's own rule builder, tracked via BuilderType instead)
 	MissingCount   int
-	ItemCount      int
 
 	// Schedule fields - mirrors home.html's Playlists
 	// table Schedule/Next Run/Last Run columns (playlists.go's
@@ -715,6 +714,34 @@ func wantedPlexLibraryType(mediaType string) string {
 	}
 }
 
+// ownedServerLibraryGroups builds the server->libraries picker options for
+// every Plex server owned by user, picking the first library matching wantType
+// (when non-empty) as the recommended default.
+func ownedServerLibraryGroups(clientID string, user *db.User, servers []db.UserServer, wantType string) ([]serverLibraryGroup, string) {
+	var groups []serverLibraryGroup
+	var recommended string
+	for _, server := range servers {
+		if !server.IsOwner {
+			continue
+		}
+		libs, err := plexClient(clientID, user, &server).GetLibraries()
+		if err != nil {
+			logging.Check(err)
+			continue
+		}
+		options := make([]libraryPickerOption, len(libs))
+		for i, l := range libs {
+			value := encodeLibraryOption(server.ID, l)
+			options[i] = libraryPickerOption{Value: value, Name: l.Name + " (" + l.Type + ")"}
+			if recommended == "" && wantType != "" && l.Type == wantType {
+				recommended = value
+			}
+		}
+		groups = append(groups, serverLibraryGroup{ServerName: server.ServerName, Libraries: options})
+	}
+	return groups, recommended
+}
+
 func (h *CollectionsHandler) newForm(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	servers, err := db.GetUserServers(h.DB, user.ID)
@@ -728,33 +755,7 @@ func (h *CollectionsHandler) newForm(w http.ResponseWriter, r *http.Request) {
 		wantType = wantedPlexLibraryType(prefill.MediaType)
 	}
 
-	var groups []serverLibraryGroup
-	var recommended string
-	for _, server := range servers {
-		if !server.IsOwner {
-			continue
-		}
-		libs, err := plexClient(h.PlexAuth.ClientID, user, &server).GetLibraries()
-		if err != nil {
-			logging.Check(err)
-			// Unreachable server - skip it rather than failing the whole
-			// form; the other server(s) may still be usable.
-			continue
-		}
-		options := make([]libraryPickerOption, len(libs))
-		for i, l := range libs {
-			value := encodeLibraryOption(server.ID, l)
-			options[i] = libraryPickerOption{Value: value, Name: l.Name + " (" + l.Type + ")"}
-			// First matching library wins - good enough default for the
-			// common case of one movie/one show library; the picker is
-			// still a plain <select> a user can just change if they have
-			// several and want a different one.
-			if recommended == "" && wantType != "" && l.Type == wantType {
-				recommended = value
-			}
-		}
-		groups = append(groups, serverLibraryGroup{ServerName: server.ServerName, Libraries: options})
-	}
+	groups, recommended := ownedServerLibraryGroups(h.PlexAuth.ClientID, user, servers, wantType)
 
 	h.Tmpl.RenderPartial(w, "partials/collection_form.html", map[string]any{
 		"ServerGroups": groups, "Prefill": prefill, "RecommendedLibrary": recommended,
@@ -796,27 +797,7 @@ func (h *CollectionsHandler) presetYearsForm(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	wantType := wantedPlexLibraryType(preset.MediaType)
-	var groups []serverLibraryGroup
-	var recommended string
-	for _, server := range servers {
-		if !server.IsOwner {
-			continue
-		}
-		libs, err := plexClient(h.PlexAuth.ClientID, user, &server).GetLibraries()
-		if err != nil {
-			logging.Check(err)
-			continue
-		}
-		options := make([]libraryPickerOption, len(libs))
-		for i, l := range libs {
-			value := encodeLibraryOption(server.ID, l)
-			options[i] = libraryPickerOption{Value: value, Name: l.Name + " (" + l.Type + ")"}
-			if recommended == "" && wantType != "" && l.Type == wantType {
-				recommended = value
-			}
-		}
-		groups = append(groups, serverLibraryGroup{ServerName: server.ServerName, Libraries: options})
-	}
+	groups, recommended := ownedServerLibraryGroups(h.PlexAuth.ClientID, user, servers, wantType)
 	h.Tmpl.RenderPartial(w, "partials/collection_preset_years_form.html", map[string]any{
 		"Preset": preset, "ServerGroups": groups, "MaxRange": maxPresetYearRange, "RecommendedLibrary": recommended,
 	})

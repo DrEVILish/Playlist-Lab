@@ -149,7 +149,7 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 			continuation = extractPage(nextItems)
 		}
 	}
-	if len(contents) > 0 && len(tracks) == 0 {
+	if len(tracks) == 0 {
 		return adapters.PlaylistInfo{}, nil, fmt.Errorf("could not extract any tracks from YouTube playlist")
 	}
 

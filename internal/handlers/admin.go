@@ -543,11 +543,25 @@ func (h *AdminHandler) enableUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AdminHandler) disableUser(w http.ResponseWriter, r *http.Request) {
-	h.userAction(w, r, "Disable user", "Cannot disable your own account", db.DisableUser)
+	h.userAction(w, r, "Disable user", "Cannot disable your own account", func(sqlDB *sql.DB, userID int64) error {
+		isAdmin, err := db.IsAdmin(sqlDB, userID)
+		if err != nil {
+			return err
+		}
+		if isAdmin {
+			return fmt.Errorf("Revoke admin access before disabling this account")
+		}
+		return db.DisableUser(sqlDB, userID)
+	})
 }
 
 func (h *AdminHandler) promoteUser(w http.ResponseWriter, r *http.Request) {
-	h.userAction(w, r, "Promote to admin", "", db.AddAdmin)
+	h.userAction(w, r, "Promote to admin", "", func(sqlDB *sql.DB, userID int64) error {
+		if err := db.AddAdmin(sqlDB, userID); err != nil {
+			return err
+		}
+		return db.EnableUser(sqlDB, userID)
+	})
 }
 
 func (h *AdminHandler) demoteUser(w http.ResponseWriter, r *http.Request) {

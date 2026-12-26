@@ -53,7 +53,13 @@ func (h *BackupHandler) page(w http.ResponseWriter, r *http.Request) {
 	if userServer != nil && userServer.LibraryID.Valid {
 		client := plexClient(h.PlexAuth.ClientID, user, userServer)
 		if playlists, err := client.GetPlaylists(); err == nil {
-			data["Playlists"] = playlists
+			audio := make([]plex.Playlist, 0, len(playlists))
+			for _, p := range playlists {
+				if p.PlaylistType == "audio" {
+					audio = append(audio, p)
+				}
+			}
+			data["Playlists"] = audio
 		}
 	}
 	if IsModalRequest(r) {
@@ -109,7 +115,9 @@ func (h *BackupHandler) export(w http.ResponseWriter, r *http.Request) {
 	}
 	byID := make(map[string]plex.Playlist, len(plexPlaylists))
 	for _, p := range plexPlaylists {
-		byID[p.RatingKey] = p
+		if p.PlaylistType == "audio" {
+			byID[p.RatingKey] = p
+		}
 	}
 
 	now := time.Now().Format(time.RFC3339)

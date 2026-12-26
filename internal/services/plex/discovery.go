@@ -46,19 +46,53 @@ func (c *Client) GetRecentTracks(libraryID string, days, limit int) ([]Track, er
 	return out, nil
 }
 
-// SearchArtist finds a single artist by exact-ish title match, returning nil
+func pickBestArtist(artists []Track, name string) *Track {
+	if len(artists) == 0 {
+		return nil
+	}
+	for i := range artists {
+		if strings.EqualFold(artists[i].Title, name) {
+			return &artists[i]
+		}
+	}
+	wantLoose := normalizeLoose(name)
+	if wantLoose != "" {
+		for i := range artists {
+			if normalizeLoose(artists[i].Title) == wantLoose {
+				return &artists[i]
+			}
+		}
+	}
+	return &artists[0]
+}
+
+// SearchArtist finds a single artist by title match, returning nil
 // (not an error) if the library has none by that name.
 func (c *Client) SearchArtist(libraryID, name string) (*Track, error) {
-	path := "/library/sections/" + url.PathEscape(libraryID) + "/all?type=8&title=" + url.QueryEscape(name)
-	mc, err := c.getWithHeaders(path, map[string]string{"X-Plex-Container-Size": "1"})
+	base := "/library/sections/" + url.PathEscape(libraryID) + "/all?type=8&artist.title"
+	// Try exact match first (Plex's == operator); fall back to substring
+	// match and pick the closest title so short names like "Sia" or "Rush"
+	// don't lose to "Asia" or "Big Time Rush".
+	mc, err := c.getWithHeaders(base+"=="+url.QueryEscape(name), map[string]string{"X-Plex-Container-Size": "5"})
 	if err != nil {
 		return nil, err
 	}
 	artists, err := DecodeTracks(mc.MediaContainer.Metadata)
+	if err != nil {
+		return nil, err
+	}
+	if len(artists) > 0 {
+		return pickBestArtist(artists, name), nil
+	}
+	mc, err = c.getWithHeaders(base+"="+url.QueryEscape(name), map[string]string{"X-Plex-Container-Size": "20"})
+	if err != nil {
+		return nil, err
+	}
+	artists, err = DecodeTracks(mc.MediaContainer.Metadata)
 	if err != nil || len(artists) == 0 {
 		return nil, err
 	}
-	return &artists[0], nil
+	return pickBestArtist(artists, name), nil
 }
 
 // GetArtistPopularTracks prefers Plex's external-popularity hubs (Last.fm-
@@ -284,12 +318,13 @@ type AdvancedFilterOptions struct {
 	MinSampleRate int
 	LosslessOnly  bool
 
-	Genres        []string
-	ExcludeGenres []string
-	Moods         []string
-	ExcludeMoods  []string
-	Styles        []string
-	ExcludeStyles []string
+	Genres         []string
+	RequiredGenres []string // every genre must match artist.genre or album.genre (AND across genres)
+	ExcludeGenres  []string
+	Moods          []string
+	ExcludeMoods   []string
+	Styles         []string
+	ExcludeStyles  []string
 	Collections   []string
 	Labels        []string
 	ArtistNames   []string
@@ -380,13 +415,28 @@ func (c *Client) GetTracksWithAdvancedFilters(libraryID string, opts AdvancedFil
 	if opts.MinSampleRate > 0 {
 		filters = append(filters, "sampleRate>="+strconv.Itoa(opts.MinSampleRate))
 	}
-	// Positive tag/title filters are Plex's alone: genres sit on the artist or
-	// album, so re-checking the track's own tags would drop real matches.
+	// Positive and negative tag filters are Plex's alone: genres/styles sit
+	// on the artist or album, so checking the track's own tags fails on Plex.
 	if len(opts.Genres) > 0 {
 		filters = appendOrFilter(filters, []string{"artist.genre", "album.genre"}, opts.Genres)
 	}
+	for _, genre := range opts.RequiredGenres {
+		filters = appendOrFilter(filters, []string{"artist.genre", "album.genre"}, []string{genre})
+	}
+	if len(opts.ExcludeGenres) > 0 {
+		filters = appendExcludeFilter(filters, []string{"artist.genre", "album.genre"}, opts.ExcludeGenres)
+	}
 	if len(opts.Moods) > 0 {
 		filters = appendOrFilter(filters, []string{"track.mood", "album.mood"}, opts.Moods)
+	}
+	if len(opts.ExcludeMoods) > 0 {
+		filters = appendExcludeFilter(filters, []string{"track.mood", "album.mood"}, opts.ExcludeMoods)
+	}
+	if len(opts.Styles) > 0 {
+		filters = appendOrFilter(filters, []string{"artist.style", "album.style"}, opts.Styles)
+	}
+	if len(opts.ExcludeStyles) > 0 {
+		filters = appendExcludeFilter(filters, []string{"artist.style", "album.style"}, opts.ExcludeStyles)
 	}
 	if len(opts.Collections) > 0 {
 		filters = appendOrFilter(filters, []string{"album.collection"}, opts.Collections)
@@ -484,17 +534,25 @@ func appendOrFilter(filters, fields, values []string) []string {
 	return append(filters, "pop=1")
 }
 
+func appendExcludeFilter(filters, fields, values []string) []string {
+	for _, v := range values {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		esc := url.QueryEscape(v)
+		for _, f := range fields {
+			filters = append(filters, f+"!="+esc)
+		}
+	}
+	return filters
+}
+
 func hasClientAdvancedFilters(opts AdvancedFilterOptions) bool {
-	return len(opts.ExcludeGenres) > 0 || len(opts.ExcludeMoods) > 0 ||
-		len(opts.Styles) > 0 || len(opts.ExcludeStyles) > 0 ||
-		len(opts.Labels) > 0
+	return len(opts.Labels) > 0
 }
 
 func filterAdvancedTracks(tracks []Track, opts AdvancedFilterOptions) []Track {
-	tracks = filterByTags(tracks, nil, opts.ExcludeGenres, func(t Track) []Tag { return t.Genre })
-	tracks = filterByTags(tracks, nil, opts.ExcludeMoods, func(t Track) []Tag { return t.Mood })
-	tracks = filterByTags(tracks, opts.Styles, opts.ExcludeStyles, func(t Track) []Tag { return t.Style })
-
 	if len(opts.Labels) > 0 {
 		labels := lowerAll(opts.Labels)
 		tracks = filterSlice(tracks, func(t Track) bool {

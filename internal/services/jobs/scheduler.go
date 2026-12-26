@@ -42,7 +42,7 @@ func NewScheduler() *Scheduler {
 	// create the same playlist twice. Recover ensures a panicking job logs
 	// and does not crash the server process.
 	logger := slogCronLogger{}
-	return &Scheduler{cron: cron.New(cron.WithChain(cron.Recover(logger), cron.SkipIfStillRunning(logger)))}
+	return &Scheduler{cron: cron.New(cron.WithChain(cron.SkipIfStillRunning(logger), cron.Recover(logger)))}
 }
 
 // slogCronLogger adapts this app's log/slog use to cron.Logger, so a

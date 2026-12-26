@@ -21,7 +21,7 @@ func TestBackupExportAndRestoreValidation(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/playlists":
-			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"pl-1","title":"Road Trip","playlistType":"audio","leafCount":1}]}}`))
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"pl-1","title":"Road Trip","playlistType":"audio","leafCount":1},{"ratingKey":"vid-1","title":"Movies","playlistType":"video","leafCount":3}]}}`))
 		case "/playlists/pl-1/items":
 			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"tr-1","title":"Paranoid Android","grandparentTitle":"Radiohead","parentTitle":"OK Computer"}]}}`))
 		default:
@@ -37,8 +37,19 @@ func TestBackupExportAndRestoreValidation(t *testing.T) {
 		Notifications: notifications.NewStore(),
 	}
 
-	// Export produces valid backupFile JSON with the selected playlist's track.
+	// Backup page omits non-audio playlists.
+	pageRouter := testRouter(sqlDB, http.MethodGet, "/backup", h.page)
+	pageRec := authedRequest(t, sqlDB, pageRouter, user, http.MethodGet, "/backup", "", "")
+	if pageRec.Code != http.StatusOK || !strings.Contains(pageRec.Body.String(), "Road Trip") || strings.Contains(pageRec.Body.String(), "Movies") {
+		t.Fatalf("backup page should show audio playlists only: status=%d", pageRec.Code)
+	}
+
+	// Export rejects video playlists and succeeds for audio playlists.
 	exportRouter := testRouter(sqlDB, http.MethodGet, "/backup/export", h.export)
+	vidRec := authedRequest(t, sqlDB, exportRouter, user, http.MethodGet, "/backup/export?id=vid-1", "", "")
+	if vidRec.Code != http.StatusNotFound {
+		t.Fatalf("export video playlist status = %d, want 404", vidRec.Code)
+	}
 	rec := authedRequest(t, sqlDB, exportRouter, user, http.MethodGet, "/backup/export?id=pl-1", "", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("export status = %d, want 200; body=%s", rec.Code, rec.Body.String())

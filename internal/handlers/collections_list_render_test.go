@@ -31,6 +31,11 @@ func TestCollectionsList_RendersSortAndFilterColumns(t *testing.T) {
 			w.Write([]byte(`{"MediaContainer":{"Directory":[{"key":"1","title":"Movies","type":"movie"}]}}`))
 			return
 		}
+		if r.URL.Path == "/library/sections/1/collections" {
+			// Unmanaged collection whose Plex ratingKey matches managed coll.ID (1).
+			w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"1","title":"Unmanaged One"}]}}`))
+			return
+		}
 		w.Write([]byte(`{"MediaContainer":{}}`))
 	})
 	server, err := db.AddUserServer(sqlDB, user.ID, "Home", "client-1", srv.URL, "1", "Movies", "", true)
@@ -60,7 +65,8 @@ func TestCollectionsList_RendersSortAndFilterColumns(t *testing.T) {
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
-		"Action Movies", "Last Run", "Next Run", "Last Updated", "Date Added",
+		"Action Movies", "Unmanaged One", "coll-menu-m-1", "coll-menu-u-1-1",
+		"Last Run", "Next Run", "Last Updated", "Date Added",
 		"IMDb", "TMDb", "th-filter-search", "External List/Chart (any source)",
 	} {
 		if !strings.Contains(body, want) {

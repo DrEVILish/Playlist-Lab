@@ -91,7 +91,7 @@ func (c *Client) searchByArtistFirst(libraryID, artist, title string, strict boo
 
 	var tracks []Track
 	if len(artists) > 0 {
-		artistKey := artists[0].RatingKey
+		artistKey := pickBestArtist(artists, artist).RatingKey
 		artistTracksKey := libraryID + "|" + artistKey
 		artistTracks, ok := c.getCache(c.artistTracksCache, artistTracksKey)
 		if !ok {

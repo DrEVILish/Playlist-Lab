@@ -128,6 +128,38 @@ func runMigrations(sqlDB *sql.DB) error {
 	`); err != nil {
 		return fmt.Errorf("creating playlist_sources unique index: %w", err)
 	}
+	// Deduplicate any duplicate playlist/collection schedules before enforcing
+	// at most one schedule per playlist or collection.
+	if _, err := sqlDB.Exec(`
+		DELETE FROM schedules
+		WHERE playlist_id IS NOT NULL
+		  AND id NOT IN (
+			SELECT MAX(id) FROM schedules WHERE playlist_id IS NOT NULL GROUP BY playlist_id
+		)
+	`); err != nil {
+		return fmt.Errorf("deduplicating playlist schedules: %w", err)
+	}
+	if _, err := sqlDB.Exec(`
+		DELETE FROM schedules
+		WHERE collection_id IS NOT NULL
+		  AND id NOT IN (
+			SELECT MAX(id) FROM schedules WHERE collection_id IS NOT NULL GROUP BY collection_id
+		)
+	`); err != nil {
+		return fmt.Errorf("deduplicating collection schedules: %w", err)
+	}
+	if _, err := sqlDB.Exec(`
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_schedules_unique_playlist
+		ON schedules(playlist_id) WHERE playlist_id IS NOT NULL
+	`); err != nil {
+		return fmt.Errorf("creating unique playlist schedule index: %w", err)
+	}
+	if _, err := sqlDB.Exec(`
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_schedules_unique_collection
+		ON schedules(collection_id) WHERE collection_id IS NOT NULL
+	`); err != nil {
+		return fmt.Errorf("creating unique collection schedule index: %w", err)
+	}
 	// Backfill/normalize manual_matches.norm_key in Go (Unicode-aware, matching
 	// RecordManualMatches) and deduplicate before enforcing uniqueness.
 	if err := migrateManualMatchNormKeys(sqlDB); err != nil {

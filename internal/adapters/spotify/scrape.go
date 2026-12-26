@@ -33,8 +33,8 @@ const embedTrackCap = 100
 // tracks aren't truncated. A failed browser read is an error, never the
 // first 100 tracks: a refresh would delete everything after them.
 func fetchTracksByScraping(ctx context.Context, playlistID string) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
-	embedInfo, embedTracks, embedErr := fetchTracksFromEmbed(ctx, playlistID)
-	if embedErr == nil && len(embedTracks) > 0 && len(embedTracks) < embedTrackCap {
+	embedInfo, embedTracks, rawCount, embedErr := fetchTracksFromEmbed(ctx, playlistID)
+	if embedErr == nil && len(embedTracks) > 0 && rawCount < embedTrackCap {
 		return embedInfo, embedTracks, nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -54,31 +54,31 @@ func fetchTracksByScraping(ctx context.Context, playlistID string) (adapters.Pla
 	return adapters.PlaylistInfo{}, nil, fmt.Errorf("could not read the whole Spotify playlist, please try again: %w", browserErr)
 }
 
-func fetchTracksFromEmbed(ctx context.Context, playlistID string) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
+func fetchTracksFromEmbed(ctx context.Context, playlistID string) (adapters.PlaylistInfo, []adapters.TrackInfo, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, embedBaseURL+url.PathEscape(playlistID), nil)
 	if err != nil {
-		return adapters.PlaylistInfo{}, nil, err
+		return adapters.PlaylistInfo{}, nil, 0, err
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
 	resp, err := scrapeHTTPClient.Do(req)
 	if err != nil {
-		return adapters.PlaylistInfo{}, nil, err
+		return adapters.PlaylistInfo{}, nil, 0, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		return adapters.PlaylistInfo{}, nil, fmt.Errorf("spotify embed status %d", resp.StatusCode)
+		return adapters.PlaylistInfo{}, nil, 0, fmt.Errorf("spotify embed status %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return adapters.PlaylistInfo{}, nil, err
+		return adapters.PlaylistInfo{}, nil, 0, err
 	}
 	return parseSpotifyEmbedHTML(string(body), playlistID)
 }
 
-func parseSpotifyEmbedHTML(html, playlistID string) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
+func parseSpotifyEmbedHTML(html, playlistID string) (adapters.PlaylistInfo, []adapters.TrackInfo, int, error) {
 	m := nextDataPattern.FindStringSubmatch(html)
 	if len(m) < 2 {
-		return adapters.PlaylistInfo{}, nil, fmt.Errorf("spotify embed missing __NEXT_DATA__")
+		return adapters.PlaylistInfo{}, nil, 0, fmt.Errorf("spotify embed missing __NEXT_DATA__")
 	}
 	var payload struct {
 		Props struct {
@@ -103,10 +103,11 @@ func parseSpotifyEmbedHTML(html, playlistID string) (adapters.PlaylistInfo, []ad
 		} `json:"props"`
 	}
 	if err := json.Unmarshal([]byte(m[1]), &payload); err != nil {
-		return adapters.PlaylistInfo{}, nil, fmt.Errorf("decoding spotify embed json: %w", err)
+		return adapters.PlaylistInfo{}, nil, 0, fmt.Errorf("decoding spotify embed json: %w", err)
 	}
 	ent := payload.Props.PageProps.State.Data.Entity
-	tracks := make([]adapters.TrackInfo, 0, len(ent.TrackList))
+	rawCount := len(ent.TrackList)
+	tracks := make([]adapters.TrackInfo, 0, rawCount)
 	for _, t := range ent.TrackList {
 		title := strings.TrimSpace(strings.ReplaceAll(t.Title, "\u00a0", " "))
 		artist := strings.TrimSpace(strings.ReplaceAll(t.Subtitle, "\u00a0", " "))
@@ -115,7 +116,7 @@ func parseSpotifyEmbedHTML(html, playlistID string) (adapters.PlaylistInfo, []ad
 		}
 	}
 	if len(tracks) == 0 {
-		return adapters.PlaylistInfo{}, nil, fmt.Errorf("spotify embed returned 0 tracks")
+		return adapters.PlaylistInfo{}, nil, rawCount, fmt.Errorf("spotify embed returned 0 tracks")
 	}
 	name := strings.TrimSpace(ent.Name)
 	if name == "" {
@@ -133,7 +134,7 @@ func parseSpotifyEmbedHTML(html, playlistID string) (adapters.PlaylistInfo, []ad
 		Name:       name,
 		TrackCount: len(tracks),
 		CoverURL:   cover,
-	}, tracks, nil
+	}, tracks, rawCount, nil
 }
 
 // scrapeWithBrowser walks Spotify's virtualized list in one tab.
@@ -214,8 +215,9 @@ const collectTracksJS = `(() => {
       const title = (link.textContent || '').trim();
       const artist = Array.from(row.querySelectorAll('a[href*="/artist/"]'))
         .map(a => (a.textContent || '').trim()).filter(Boolean).join(', ');
-      if (!title || !artist) return;
-      window.__plTracks.set(index, { title, artist, album: '' });
+      if (title && artist) {
+        window.__plTracks.set(index, { title, artist, album: '' });
+      }
     }
     window.__plRows.add(index);
   });

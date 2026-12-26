@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"gopkg.in/natefinch/lumberjack.v2"
 )
@@ -77,6 +78,65 @@ func CurrentLevel() string {
 	}
 }
 
+type clearableWriter struct {
+	mu sync.Mutex
+	l  *lumberjack.Logger
+}
+
+func (w *clearableWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.l.Write(p)
+}
+
+func (w *clearableWriter) Close() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.l.Close()
+}
+
+var (
+	activeWritersMu sync.Mutex
+	activeWriters   []*clearableWriter
+)
+
+// Clear safely empties live and rotated log files under logDir. Holding each
+// active lumberjack writer's lock while closing it ensures the next write
+// reopens at byte 0 instead of writing past a truncated EOF with NUL padding.
+func Clear(logDir string) int {
+	activeWritersMu.Lock()
+	writers := append([]*clearableWriter(nil), activeWriters...)
+	activeWritersMu.Unlock()
+
+	for _, w := range writers {
+		w.mu.Lock()
+		_ = w.l.Close()
+	}
+	defer func() {
+		for _, w := range writers {
+			w.mu.Unlock()
+		}
+	}()
+
+	failed := 0
+	for _, base := range []string{"combined", "error"} {
+		livePath := filepath.Join(logDir, base+".log")
+		matches, _ := filepath.Glob(filepath.Join(logDir, base+"*.log"))
+		for _, path := range matches {
+			if path == livePath {
+				if err := os.Truncate(path, 0); err != nil {
+					failed++
+				}
+				continue
+			}
+			if err := os.Remove(path); err != nil {
+				failed++
+			}
+		}
+	}
+	return failed
+}
+
 // Setup wires slog's default logger to write to stdout (text, for the
 // systemd journal) plus size-rotated combined.log
 // (all levels at or above the configured one) and error.log (errors only)
@@ -88,8 +148,11 @@ func Setup(logDir, level string) (close func() error, err error) {
 	}
 	SetLevel(level) //nolint:errcheck // an unknown LOG_LEVEL keeps the info default, as before
 
-	combined := &lumberjack.Logger{Filename: filepath.Join(logDir, combinedLog), MaxSize: maxSizeMB, MaxBackups: maxBackups}
-	errFile := &lumberjack.Logger{Filename: filepath.Join(logDir, errorLog), MaxSize: maxSizeMB, MaxBackups: maxBackups}
+	combined := &clearableWriter{l: &lumberjack.Logger{Filename: filepath.Join(logDir, combinedLog), MaxSize: maxSizeMB, MaxBackups: maxBackups}}
+	errFile := &clearableWriter{l: &lumberjack.Logger{Filename: filepath.Join(logDir, errorLog), MaxSize: maxSizeMB, MaxBackups: maxBackups}}
+	activeWritersMu.Lock()
+	activeWriters = []*clearableWriter{combined, errFile}
+	activeWritersMu.Unlock()
 
 	handler := slog.NewMultiHandler(
 		slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: levelVar(), AddSource: true, ReplaceAttr: redactAttr}),
@@ -104,6 +167,9 @@ func Setup(logDir, level string) (close func() error, err error) {
 	slog.SetDefault(slog.New(handler))
 
 	return func() error {
+		activeWritersMu.Lock()
+		activeWriters = nil
+		activeWritersMu.Unlock()
 		return errors.Join(combined.Close(), errFile.Close())
 	}, nil
 }

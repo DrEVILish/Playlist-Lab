@@ -350,3 +350,30 @@ func TestOptionalAuthThenRequireAuthPreservesDisabledUser403(t *testing.T) {
 		t.Fatalf("OptionalAuth -> RequireAuth for disabled user = %d, want 403", rec.Code)
 	}
 }
+
+func TestMiddleware_RefreshesCookieWhenSlidingExpiryAdvances(t *testing.T) {
+	m, user := newTestMiddleware(t)
+	m.Secure = true
+	const sid = "sid-sliding-cookie"
+	// LastSeenAt = 0 forces TouchLastSeen to slide DB expiry forward on the first request.
+	if err := m.Store.Save(sid, &session.Data{UserID: user.ID, PlexUserID: user.PlexUserID}); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(&http.Cookie{Name: session.CookieName, Value: sid})
+	rec := httptest.NewRecorder()
+	handlerChain(m).ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	var refreshed *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == session.CookieName {
+			refreshed = c
+		}
+	}
+	if refreshed == nil || refreshed.Value != sid || refreshed.MaxAge <= 0 || !refreshed.Secure {
+		t.Fatalf("expected refreshed session cookie, got %+v", refreshed)
+	}
+}

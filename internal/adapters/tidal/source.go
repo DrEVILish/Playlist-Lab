@@ -2,12 +2,9 @@ package tidal
 
 import (
 	"context"
-	"encoding/json"
 	"regexp"
-	"time"
 
 	"github.com/drevilish/playlist-lab/internal/adapters"
-	"github.com/drevilish/playlist-lab/internal/services/browser"
 )
 
 // Source reads Tidal playlists. Tidal's web player playlist pages have no
@@ -22,14 +19,6 @@ func (s *Source) Meta() adapters.ServiceMeta {
 }
 
 var tidalPlaylistIDPattern = regexp.MustCompile(`playlist/([a-f0-9-]+)`)
-
-type tidalScrapedPlaylist struct {
-	Name   string `json:"name"`
-	Tracks []struct {
-		Title  string `json:"title"`
-		Artist string `json:"artist"`
-	} `json:"tracks"`
-}
 
 // tidalScrapeJS is evaluated against the rendered playlist page.
 const tidalScrapeJS = `(() => {
@@ -76,40 +65,14 @@ const tidalScrapeJS = `(() => {
 })()`
 
 func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID int64) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
-	var raw string
-	err := browser.Scrape(ctx, "Tidal Browser", browser.DefaultTimeout, playlistURLOrID, []string{"tidal.com", "tidalhifi.com"},
-		func(ctx context.Context, p *browser.Page) error {
-			if err := p.WaitSelector(ctx, `[data-test="tracklist-row"], [class*="TrackRow"], a[href*="/track/"]`, 20*time.Second); err != nil {
-				return err
-			}
-			return p.Eval(ctx, tidalScrapeJS, &raw)
-		},
+	return adapters.ScrapePlaylist(
+		ctx,
+		"Tidal Browser",
+		playlistURLOrID,
+		[]string{"tidal.com", "tidalhifi.com"},
+		`[data-test="tracklist-row"], [class*="TrackRow"], a[href*="/track/"]`,
+		tidalScrapeJS,
+		"tidal-",
+		tidalPlaylistIDPattern,
 	)
-	if err != nil {
-		return adapters.PlaylistInfo{}, nil, err
-	}
-
-	var parsed tidalScrapedPlaylist
-	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
-		return adapters.PlaylistInfo{}, nil, err
-	}
-	if err := browser.AssertTracksScraped(len(parsed.Tracks), "[Tidal Browser]"); err != nil {
-		return adapters.PlaylistInfo{}, nil, err
-	}
-
-	tracks := make([]adapters.TrackInfo, 0, len(parsed.Tracks))
-	for _, t := range parsed.Tracks {
-		tracks = append(tracks, adapters.TrackInfo{Title: t.Title, Artist: t.Artist})
-	}
-
-	playlistID := "unknown"
-	if m := tidalPlaylistIDPattern.FindStringSubmatch(playlistURLOrID); m != nil {
-		playlistID = m[1]
-	}
-
-	return adapters.PlaylistInfo{
-		ID:         "tidal-" + playlistID,
-		Name:       parsed.Name,
-		TrackCount: len(tracks),
-	}, tracks, nil
 }

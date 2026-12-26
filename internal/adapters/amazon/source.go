@@ -2,12 +2,9 @@ package amazon
 
 import (
 	"context"
-	"encoding/json"
 	"regexp"
-	"time"
 
 	"github.com/drevilish/playlist-lab/internal/adapters"
-	"github.com/drevilish/playlist-lab/internal/services/browser"
 )
 
 // Source reads a public Amazon Music playlist page. Amazon Music has no
@@ -23,14 +20,6 @@ func (s *Source) Meta() adapters.ServiceMeta {
 }
 
 var amazonPlaylistIDPattern = regexp.MustCompile(`playlists/([A-Z0-9]+)`)
-
-type amazonScrapedPlaylist struct {
-	Name   string `json:"name"`
-	Tracks []struct {
-		Title  string `json:"title"`
-		Artist string `json:"artist"`
-	} `json:"tracks"`
-}
 
 // amazonScrapeJS runs in the rendered page and returns the playlist name
 // and tracks.
@@ -56,40 +45,14 @@ const amazonScrapeJS = `(() => {
 })()`
 
 func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID int64) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
-	var raw string
-	err := browser.Scrape(ctx, "Amazon Music Browser", browser.DefaultTimeout, playlistURLOrID, []string{"amazon.com", "amazon.co.uk", "amazon.de", "amazon.fr", "amazon.ca", "amazon.com.au", "media-amazon.com", "ssl-images-amazon.com"},
-		func(ctx context.Context, p *browser.Page) error {
-			if err := p.WaitSelector(ctx, `[data-testid="tracklist-row"], .trackListRow, tr[class*="track"], music-image-row`, 20*time.Second); err != nil {
-				return err
-			}
-			return p.Eval(ctx, amazonScrapeJS, &raw)
-		},
+	return adapters.ScrapePlaylist(
+		ctx,
+		"Amazon Music Browser",
+		playlistURLOrID,
+		[]string{"amazon.com", "amazon.co.uk", "amazon.de", "amazon.fr", "amazon.ca", "amazon.com.au", "media-amazon.com", "ssl-images-amazon.com"},
+		`[data-testid="tracklist-row"], .trackListRow, tr[class*="track"], music-image-row`,
+		amazonScrapeJS,
+		"amazon-",
+		amazonPlaylistIDPattern,
 	)
-	if err != nil {
-		return adapters.PlaylistInfo{}, nil, err
-	}
-
-	var parsed amazonScrapedPlaylist
-	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
-		return adapters.PlaylistInfo{}, nil, err
-	}
-	if err := browser.AssertTracksScraped(len(parsed.Tracks), "[Amazon Music Browser]"); err != nil {
-		return adapters.PlaylistInfo{}, nil, err
-	}
-
-	tracks := make([]adapters.TrackInfo, 0, len(parsed.Tracks))
-	for _, t := range parsed.Tracks {
-		tracks = append(tracks, adapters.TrackInfo{Title: t.Title, Artist: t.Artist})
-	}
-
-	playlistID := "unknown"
-	if m := amazonPlaylistIDPattern.FindStringSubmatch(playlistURLOrID); m != nil {
-		playlistID = m[1]
-	}
-
-	return adapters.PlaylistInfo{
-		ID:         "amazon-" + playlistID,
-		Name:       parsed.Name,
-		TrackCount: len(tracks),
-	}, tracks, nil
 }

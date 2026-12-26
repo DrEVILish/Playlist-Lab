@@ -135,6 +135,7 @@ func (t Track) IsLossless() bool {
 
 type Track struct {
 	RatingKey string `json:"ratingKey"`
+	Type      string `json:"type"`
 	// Plex returns this as a JSON number for a real playlist item, and omits
 	// it entirely for a smart (dynamically-generated) playlist's items -
 	// int rather than string because a plain string field fails to

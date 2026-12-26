@@ -378,31 +378,12 @@ func (h *AdminLogsHandler) setLevel(w http.ResponseWriter, r *http.Request) {
 	h.render(w, r.FormValue("filter"), r.FormValue("q"), logLimit(r.FormValue("limit")), "Log level set to "+requested+".")
 }
 
-// clear truncates the log files in place rather than deleting them: the
-// running process holds them open through lumberjack, so unlinking would
-// leave it writing to a file nobody can read any more.
+// clear closes active lumberjack writers before truncating/removing files so
+// the next log write reopens at byte 0 instead of padding with NUL bytes.
 func (h *AdminLogsHandler) clear(w http.ResponseWriter, r *http.Request) {
 	user := auth.CurrentUser(r)
 	logging.Check(r.ParseForm())
-	failed := 0
-	for _, base := range []string{"combined", "error"} {
-		livePath := filepath.Join(h.LogDir, base+".log")
-		matches, _ := filepath.Glob(filepath.Join(h.LogDir, base+"*.log"))
-		for _, path := range matches {
-			if path == livePath {
-				if err := os.Truncate(path, 0); err != nil {
-					slog.Error("failed to clear log file", "component", "admin", "error", err, "path", path)
-					failed++
-				}
-				continue
-			}
-			// Rotations are not held open, so they can just go.
-			if err := os.Remove(path); err != nil {
-				slog.Error("failed to remove rotated log file", "component", "admin", "error", err, "path", path)
-				failed++
-			}
-		}
-	}
+	failed := logging.Clear(h.LogDir)
 	slog.Info("Logs cleared by admin", "component", "admin", "adminId", user.ID)
 	if failed > 0 {
 		h.Notifications.Add(user.ID, notifications.TypeAction, "Clear logs", fmt.Sprintf("%d file(s) failed to clear - see server logs", failed), notifications.StatusError, nil)

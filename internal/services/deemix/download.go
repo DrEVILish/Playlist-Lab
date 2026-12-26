@@ -84,9 +84,13 @@ func (s *Service) buildTrackMeta(track gwTrack, settings Settings, album albumAs
 	featuring := track.SNG_CONTRIBUTORS["featuring"]
 	artists := []string{track.ART_NAME}
 	artists = append(artists, featuring...)
+	albumArtist := strings.TrimSpace(album.private.ART_NAME)
+	if albumArtist == "" {
+		albumArtist = track.ART_NAME
+	}
 
 	meta := trackMeta{
-		Title: track.SNG_TITLE, Artists: artists, Album: track.ALB_TITLE, AlbumArtist: track.ART_NAME,
+		Title: track.SNG_TITLE, Artists: artists, Album: track.ALB_TITLE, AlbumArtist: albumArtist,
 		TrackNumber: int(trackNum), DiscNumber: int(discNum), Year: year, Date: date,
 		ISRC: track.ISRC, DurationSec: int(durationSec), Explicit: explicitCode == 1,
 		SourceID: track.SNG_ID.String(), InvolvedPeople: track.SNG_CONTRIBUTORS,
@@ -154,8 +158,12 @@ type albumAssets struct {
 }
 
 // Album-level data is shared for one download job, including both artwork sizes.
-func (s *Service) albumAssetsFor(settings Settings) func(gwTrack) albumAssets {
+func (s *Service) albumAssetsFor(settings Settings, albumTrack bool) func(gwTrack) albumAssets {
 	var byAlbum sync.Map
+	needPrivateAlbum := albumTrack || settings.Tags.AlbumArtist ||
+		settings.CreateArtistFolder || settings.CreateAlbumFolder ||
+		settings.Tags.Label || settings.Tags.Copyright ||
+		settings.Tags.TrackTotal || settings.Tags.DiscTotal
 	return func(track gwTrack) albumAssets {
 		key := [2]string{track.ALB_ID.String(), track.ALB_PICTURE}
 		load := sync.OnceValue(func() albumAssets {
@@ -163,7 +171,7 @@ func (s *Service) albumAssetsFor(settings Settings) func(gwTrack) albumAssets {
 			if settings.Tags.Genre || settings.Tags.Barcode {
 				album.public = fetchPublicAlbumInfo(key[0])
 			}
-			if settings.Tags.Label || settings.Tags.Copyright || settings.Tags.TrackTotal || settings.Tags.DiscTotal {
+			if key[0] != "" && needPrivateAlbum {
 				if data, err := s.dz.getAlbum(key[0]); err == nil {
 					album.private = *data
 				} else {
@@ -530,7 +538,7 @@ func (s *Service) runTrackDownload(uuid string, track gwTrack, bitrate string) {
 	}()
 	settings := s.Settings()
 	lastPct := -1
-	path, err := s.downloadOneTrack(ctx, track, bitrate, settings, false, s.albumAssetsFor(settings), func(read, total int64) {
+	path, err := s.downloadOneTrack(ctx, track, bitrate, settings, false, s.albumAssetsFor(settings, false), func(read, total int64) {
 		pct := 0
 		if total > 0 {
 			pct = int(read * 100 / total)
@@ -614,7 +622,7 @@ func (s *Service) runAlbumDownload(uuid string, tracks []gwTrack, bitrate string
 	report()
 
 	settings := s.Settings()
-	loadAlbum := s.albumAssetsFor(settings)
+	loadAlbum := s.albumAssetsFor(settings, true)
 	concurrency := settings.QueueConcurrency
 	if concurrency < 1 {
 		concurrency = 1

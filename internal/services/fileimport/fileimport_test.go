@@ -58,6 +58,27 @@ func TestParse(t *testing.T) {
 			want:     []Track{{Title: "Title", Artist: "Artist"}},
 		},
 		{
+			name:     "txt keeps titles with ellipsis and strips utf-8 bom",
+			filename: "playlist.txt",
+			content:  "\xef\xbb\xbfMetallica - ...And Justice for All\nPink Floyd - Shine On...\n../etc/passwd - bad\n",
+			want: []Track{
+				{Title: "...And Justice for All", Artist: "Metallica"},
+				{Title: "Shine On...", Artist: "Pink Floyd"},
+			},
+		},
+		{
+			name:     "m3u8 with utf-8 bom keeps first extinf track",
+			filename: "playlist.m3u8",
+			content:  "\xef\xbb\xbf#EXTINF:200,Radiohead - Karma Police\ntrack1.mp3\n",
+			want:     []Track{{Title: "Karma Police", Artist: "Radiohead"}},
+		},
+		{
+			name:     "pls with utf-8 bom keeps first entry",
+			filename: "playlist.pls",
+			content:  "\xef\xbb\xbfTitle1=Radiohead - Karma Police\nNumberOfEntries=1\n",
+			want:     []Track{{Title: "Karma Police", Artist: "Radiohead"}},
+		},
+		{
 			name:     "csv with header",
 			filename: "playlist.csv",
 			content:  "Track,Artist,Album,Duration,File Path\nKarma Police,Radiohead,OK Computer,4:21,\n",

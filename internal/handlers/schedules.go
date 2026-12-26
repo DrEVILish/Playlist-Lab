@@ -290,6 +290,10 @@ func (h *SchedulesHandler) create(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "schedule target not found", http.StatusNotFound)
 			return
 		}
+		if errors.Is(err, db.ErrScheduleExists) {
+			http.Error(w, "a schedule already exists for this target", http.StatusConflict)
+			return
+		}
 		slog.Error("failed to create schedule", "error", err)
 		h.Notifications.Add(user.ID, notifications.TypeAction, "Create schedule", err.Error(), notifications.StatusError, nil)
 		http.Error(w, "Failed to create schedule", http.StatusInternalServerError)

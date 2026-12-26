@@ -121,12 +121,10 @@
           </div>
         </div>
         <div class="field">
-          <label class="label" for="min-genres">Minimum Genres Per Track</label>
-          <div class="row is-items-center">
-            <input id="min-genres" type="range" class="slider" name="minGenres" min="2" max="5" value="2">
-            <output class="readout readout-sm" for="min-genres">2</output>
-          </div>
-          <p class="field-hint">Tracks must have at least this many of the selected genres</p>
+          <label class="check">
+            <input class="checkbox" type="checkbox" name="requireAllGenres" value="true">
+            <span>Require all selected genres (unchecked matches any selected genre)</span>
+          </label>
         </div>
         {{end}}
       </div>

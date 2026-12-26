@@ -11,6 +11,7 @@
     </div>
 
     <form {{if .Schedule}}hx-put="/schedules/{{.Schedule.ID}}"{{else}}hx-post="/schedules"{{end}} hx-swap="none"
+      hx-disable="find button[type='submit']"
       hx-on::after:request="if(event.detail.ctx.response.status < 400) closeTopModal()">
       <div class="stack advanced-mix-content">
         {{if .CollectionID}}<input type="hidden" name="collectionId" value="{{.CollectionID}}">

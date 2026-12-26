@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/drevilish/playlist-lab/internal/logging"
@@ -79,7 +80,10 @@ func scheduleFields(s *Schedule) []any {
 	return []any{&s.ID, &s.UserID, &s.PlaylistID, &s.CollectionID, &s.ScheduleType, &s.Frequency, &s.StartDate, &s.LastRun, &s.LastAttempt, &s.Config, &s.CreatedAt}
 }
 
-var ErrScheduleTargetNotFound = errors.New("schedule target not found")
+var (
+	ErrScheduleTargetNotFound = errors.New("schedule target not found")
+	ErrScheduleExists         = errors.New("schedule already exists")
+)
 
 // CreateSchedule inserts a schedule row. playlistID/collectionID of 0 store
 // NULL. Only schedules linked to an already-imported playlist or
@@ -97,6 +101,9 @@ func CreateSchedule(sqlDB *sql.DB, userID, playlistID, collectionID int64, sched
 		playlistID, playlistID, userID, collectionID, collectionID, userID,
 	)
 	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			return nil, ErrScheduleExists
+		}
 		return nil, err
 	}
 	if n, err := res.RowsAffected(); err != nil {
@@ -192,6 +199,7 @@ func GetDueSchedules(sqlDB *sql.DB) ([]Schedule, error) {
 		FROM schedules
 		JOIN users ON users.id = schedules.user_id
 		WHERE users.is_enabled = 1
+		   OR EXISTS (SELECT 1 FROM admin_users WHERE admin_users.user_id = users.id)
 	`)
 	if err != nil {
 		return nil, err
@@ -253,7 +261,11 @@ func UpdateScheduleLastRun(sqlDB *sql.DB, id int64) error {
 func ClaimScheduleAttempt(sqlDB *sql.DB, schedule Schedule, at time.Time) (bool, error) {
 	res, err := sqlDB.Exec(`UPDATE schedules SET last_attempt = ?
 		WHERE id = ? AND user_id = ? AND last_attempt IS ?
-		AND EXISTS (SELECT 1 FROM users WHERE id = schedules.user_id AND is_enabled = 1)`,
+		AND EXISTS (
+			SELECT 1 FROM users
+			WHERE id = schedules.user_id
+			  AND (is_enabled = 1 OR EXISTS (SELECT 1 FROM admin_users WHERE admin_users.user_id = users.id))
+		)`,
 		at.Unix(), schedule.ID, schedule.UserID, schedule.LastAttempt)
 	if err != nil {
 		return false, err

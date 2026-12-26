@@ -55,6 +55,7 @@ func nameWithoutExt(filename string) string {
 
 // Parse dispatches on filename's extension.
 func Parse(content, filename string) (Result, error) {
+	content = strings.TrimPrefix(content, "\xef\xbb\xbf")
 	switch extOf(filename) {
 	case ".csv":
 		return parseCSV(content, filename)
@@ -78,14 +79,18 @@ var audioExtensions = map[string]bool{
 	".aif": true, ".ape": true, ".wv": true, ".mp4": true, ".m4b": true,
 }
 
-func isValidM3UPathEntry(trimmed string) bool {
-	if strings.Contains(trimmed, "://") || strings.ContainsRune(trimmed, '\x00') {
-		return false
-	}
-	for _, seg := range strings.FieldsFunc(trimmed, func(r rune) bool { return r == '/' || r == '\\' }) {
+func hasParentPathSegment(s string) bool {
+	for _, seg := range strings.FieldsFunc(s, func(r rune) bool { return r == '/' || r == '\\' }) {
 		if seg == ".." {
-			return false
+			return true
 		}
+	}
+	return false
+}
+
+func isValidM3UPathEntry(trimmed string) bool {
+	if strings.Contains(trimmed, "://") || strings.ContainsRune(trimmed, '\x00') || hasParentPathSegment(trimmed) {
+		return false
 	}
 	return audioExtensions[extOf(trimmed)]
 }
@@ -201,7 +206,7 @@ func parseM3U(content, filename string) (Result, error) {
 			// Plain-text .txt exports often list "Artist - Title" lines without
 			// audio file extensions. Accept those pairs while rejecting URLs/paths.
 			if strings.HasSuffix(strings.ToLower(filename), ".txt") &&
-				!strings.Contains(trimmed, "://") && !strings.Contains(trimmed, "\x00") && !strings.Contains(trimmed, "..") {
+				!strings.Contains(trimmed, "://") && !strings.ContainsRune(trimmed, '\x00') && !hasParentPathSegment(trimmed) {
 				if before, after, ok := splitPair(trimmed); ok {
 					title, artist := resolvePair(before, after)
 					tracks = append(tracks, Track{Title: title, Artist: artist})
@@ -243,7 +248,6 @@ func orUnknown(s string) string {
 // own CSV export - falling back to column position 0/1 for a headerless or
 // unrecognized-header file.
 func parseCSV(content, filename string) (Result, error) {
-	content = strings.TrimPrefix(content, "\xef\xbb\xbf")
 	r := csv.NewReader(strings.NewReader(content))
 	r.FieldsPerRecord = -1
 	rows, err := r.ReadAll()

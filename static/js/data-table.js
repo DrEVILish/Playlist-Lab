@@ -15,12 +15,7 @@
     if (pop && pop.showPopover) {
       e.preventDefault();
       try { pop.showPopover({ source: trigger }); } catch (err) { pop.showPopover(); }
-      return;
     }
-    var menu = row.querySelector("details.row-menu");
-    if (!menu) return;
-    e.preventDefault();
-    menu.open = true;
   });
 
   // Sortable headers: the th[aria-sort] itself is the click target

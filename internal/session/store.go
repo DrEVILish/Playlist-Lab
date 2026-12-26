@@ -156,17 +156,21 @@ const touchLastSeenInterval = 5 * time.Minute
 // auth.Middleware.currentSessionData on every authenticated request, so it
 // has to be cheap to skip. Mutates data in place so the caller's
 // already-loaded copy stays consistent with what was (or wasn't) saved.
-func (s *Store) TouchLastSeen(sid string, data *Data) {
+// Returns true when the DB expiry was extended so the caller can refresh the
+// browser cookie to match.
+func (s *Store) TouchLastSeen(sid string, data *Data) bool {
 	now := time.Now()
 	if now.Unix()-data.LastSeenAt < int64(touchLastSeenInterval.Seconds()) {
-		return
+		return false
 	}
 	if err := requireSessionUpdate(s.db.Exec(`
 		UPDATE sessions SET sess = json_set(sess, '$.lastSeenAt', ?), expired = ?
 		WHERE sid = ? AND user_id = ? AND expired >= ?`,
 		now.Unix(), now.Add(maxAge).UnixMilli(), sid, data.UserID, now.UnixMilli())); err == nil {
 		data.LastSeenAt = now.Unix()
+		return true
 	}
+	return false
 }
 
 // Session is one row of Settings > Sessions' device list -

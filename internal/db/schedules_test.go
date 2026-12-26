@@ -1,6 +1,10 @@
 package db
 
-import "testing"
+import (
+	"errors"
+	"testing"
+	"time"
+)
 
 func TestScheduleCRUD(t *testing.T) {
 	sqlDB := newTestDB(t)
@@ -163,5 +167,53 @@ func TestGetAllSchedules(t *testing.T) {
 	}
 	if got2.PlaylistName.Valid {
 		t.Errorf("playlist name = %+v, want NULL for a playlist-less mix_generation schedule", got2.PlaylistName)
+	}
+}
+
+func TestCreateScheduleUniquenessOwnershipAndDisabledAdminClaim(t *testing.T) {
+	sqlDB := newTestDB(t)
+	alice, _ := CreateUser(sqlDB, "p1", "alice", "tok1", "")
+	bob, _ := CreateUser(sqlDB, "p2", "bob", "tok2", "")
+	pl, err := CreatePlaylistRowForServer(sqlDB, alice.ID, "", "plex-1", "Alice List", "spotify", "https://open.spotify.com/playlist/1")
+	if err != nil {
+		t.Fatalf("CreatePlaylistRowForServer: %v", err)
+	}
+
+	// Cross-user target is rejected.
+	if _, err := CreateSchedule(sqlDB, bob.ID, pl.ID, 0, "playlist_refresh", "daily", "2026-01-01", ""); !errors.Is(err, ErrScheduleTargetNotFound) {
+		t.Fatalf("cross-user CreateSchedule err = %v, want ErrScheduleTargetNotFound", err)
+	}
+
+	// First schedule succeeds; duplicate on same playlist returns ErrScheduleExists.
+	sched, err := CreateSchedule(sqlDB, alice.ID, pl.ID, 0, "playlist_refresh", "daily", "2026-01-01", "")
+	if err != nil {
+		t.Fatalf("first CreateSchedule: %v", err)
+	}
+	if _, err := CreateSchedule(sqlDB, alice.ID, pl.ID, 0, "playlist_refresh", "weekly", "2026-01-01", ""); !errors.Is(err, ErrScheduleExists) {
+		t.Fatalf("duplicate CreateSchedule err = %v, want ErrScheduleExists", err)
+	}
+
+	// Disabled non-admin is excluded from GetDueSchedules and rejected by ClaimScheduleAttempt.
+	if err := DisableUser(sqlDB, alice.ID); err != nil {
+		t.Fatalf("DisableUser: %v", err)
+	}
+	due, err := GetDueSchedules(sqlDB)
+	if err != nil || len(due) != 0 {
+		t.Fatalf("disabled non-admin due = %+v, err=%v, want 0", due, err)
+	}
+	if claimed, err := ClaimScheduleAttempt(sqlDB, *sched, time.Now()); err != nil || claimed {
+		t.Fatalf("disabled non-admin ClaimScheduleAttempt = (%v, %v), want (false, nil)", claimed, err)
+	}
+
+	// Promoting the disabled user to admin restores schedule eligibility (matching auth.canAccess).
+	if err := AddAdmin(sqlDB, alice.ID); err != nil {
+		t.Fatalf("AddAdmin: %v", err)
+	}
+	due, err = GetDueSchedules(sqlDB)
+	if err != nil || len(due) != 1 || due[0].ID != sched.ID {
+		t.Fatalf("disabled admin due = %+v, err=%v, want [sched]", due, err)
+	}
+	if claimed, err := ClaimScheduleAttempt(sqlDB, *sched, time.Now()); err != nil || !claimed {
+		t.Fatalf("disabled admin ClaimScheduleAttempt = (%v, %v), want (true, nil)", claimed, err)
 	}
 }

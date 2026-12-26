@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strconv"
 	"sync"
 
 	"github.com/drevilish/playlist-lab/internal/services/limiter"
@@ -231,11 +232,18 @@ func matchOneTrack(track Track, client *plex.Client, libraryID string, settings 
 				slog.Warn("remembered-match lookup failed, falling back to fresh search", "ratingKey", ratingKey, "error", err)
 			}
 			if details != nil {
-				return MatchedTrack{
-					Title: track.Title, Artist: track.Artist, Album: track.Album, Matched: true,
-					PlexRatingKey: ratingKey, PlexTitle: details.Title, PlexArtist: details.DisplayArtist(),
-					PlexAlbum: details.ParentTitle, PlexCodec: details.Codec(), PlexBitrate: firstBitrate(*details), Score: 100,
-				}, nil
+				wrongType := details.Type != "" && details.Type != "track"
+				wrongLib := libraryID != "" && details.LibrarySectionID != 0 && strconv.Itoa(details.LibrarySectionID) != libraryID
+				if wrongType || wrongLib {
+					slog.Warn("ignoring remembered match from wrong library or media type",
+						"ratingKey", ratingKey, "type", details.Type, "librarySectionId", details.LibrarySectionID, "wantLibraryId", libraryID)
+				} else {
+					return MatchedTrack{
+						Title: track.Title, Artist: track.Artist, Album: track.Album, Matched: true,
+						PlexRatingKey: ratingKey, PlexTitle: details.Title, PlexArtist: details.DisplayArtist(),
+						PlexAlbum: details.ParentTitle, PlexCodec: details.Codec(), PlexBitrate: firstBitrate(*details), Score: 100,
+					}, nil
+				}
 			}
 			// Remembered match no longer exists in Plex - fall through to a
 			// normal search instead.

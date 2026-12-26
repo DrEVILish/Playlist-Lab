@@ -38,11 +38,19 @@ type MixResult struct {
 
 func result(keys []string) MixResult { return MixResult{TrackKeys: keys, TrackCount: len(keys)} }
 
+func capSlice[T any](s []T, limit int) []T {
+	if limit < 0 {
+		limit = 0
+	}
+	if len(s) > limit {
+		return s[:limit]
+	}
+	return s
+}
+
 // trackResult caps tracks to limit and returns their rating keys.
 func trackResult(tracks []plex.Track, limit int) MixResult {
-	if len(tracks) > limit {
-		tracks = tracks[:limit]
-	}
+	tracks = capSlice(tracks, limit)
 	keys := make([]string, len(tracks))
 	for i, t := range tracks {
 		keys[i] = t.RatingKey
@@ -125,6 +133,7 @@ func (s *Service) GenerateWeeklyMix(serverURL, plexToken, libraryID string, sett
 	}
 
 	artistCounts := map[string]int{}
+	artistKeys := map[string]string{}
 	var artistOrder []string
 	for _, t := range recentTracks {
 		artist := t.GrandparentTitle
@@ -138,12 +147,13 @@ func (s *Service) GenerateWeeklyMix(serverURL, plexToken, libraryID string, sett
 			artistOrder = append(artistOrder, artist)
 		}
 		artistCounts[artist]++
+		if t.GrandparentRatingKey != "" && artistKeys[artist] == "" {
+			artistKeys[artist] = t.GrandparentRatingKey
+		}
 	}
 
 	sort.SliceStable(artistOrder, func(i, j int) bool { return artistCounts[artistOrder[i]] > artistCounts[artistOrder[j]] })
-	if len(artistOrder) > settings.TopArtists {
-		artistOrder = artistOrder[:settings.TopArtists]
-	}
+	artistOrder = capSlice(artistOrder, settings.TopArtists)
 	if len(artistOrder) == 0 {
 		return result(nil), nil
 	}
@@ -153,11 +163,15 @@ func (s *Service) GenerateWeeklyMix(serverURL, plexToken, libraryID string, sett
 		err    error
 	}
 	perArtist := mapBatched(artistOrder, plexLookupBatchSize, func(name string) lookup {
-		artist, err := p.SearchArtist(libraryID, name)
-		if err != nil || artist == nil {
-			return lookup{nil, err}
+		artistKey := artistKeys[name]
+		if artistKey == "" {
+			artist, err := p.SearchArtist(libraryID, name)
+			if err != nil || artist == nil {
+				return lookup{nil, err}
+			}
+			artistKey = artist.RatingKey
 		}
-		tracks, err := p.GetArtistPopularTracks(libraryID, artist.RatingKey, settings.TracksPerArtist)
+		tracks, err := p.GetArtistPopularTracks(libraryID, artistKey, settings.TracksPerArtist)
 		return lookup{tracks, err}
 	})
 
@@ -209,10 +223,7 @@ func (s *Service) GenerateDailyMix(serverURL, plexToken, libraryID string, setti
 	if err != nil {
 		return MixResult{}, err
 	}
-	seedTracks := recentTracks
-	if len(seedTracks) > settings.RecentTracks {
-		seedTracks = seedTracks[:settings.RecentTracks]
-	}
+	seedTracks := capSlice(recentTracks, settings.RecentTracks)
 	for _, t := range seedTracks {
 		if !seen[t.RatingKey] {
 			mixTracks = append(mixTracks, t.RatingKey)
@@ -220,38 +231,39 @@ func (s *Service) GenerateDailyMix(serverURL, plexToken, libraryID string, setti
 		}
 	}
 
-	relatedPerSeed := settings.RelatedTracks
-	if len(seedTracks) > 0 {
-		relatedPerSeed = ceilDiv(settings.RelatedTracks, len(seedTracks))
-	}
-	target := settings.RecentTracks + settings.RelatedTracks
-	for i := 0; i < len(seedTracks) && len(mixTracks) < target; i += plexLookupBatchSize {
-		end := i + plexLookupBatchSize
-		if end > len(seedTracks) {
-			end = len(seedTracks)
-		}
-		batch := seedTracks[i:end]
-		related := mapBatched(batch, plexLookupBatchSize, func(seed plex.Track) []plex.Track {
-			return logging.Value(p.GetSimilarTracks(seed.RatingKey, relatedPerSeed))
-		})
-		for _, rs := range related {
-			for _, t := range rs {
-				if !seen[t.RatingKey] {
-					mixTracks = append(mixTracks, t.RatingKey)
-					seen[t.RatingKey] = true
+	if settings.RelatedTracks > 0 && len(seedTracks) > 0 {
+		relatedPerSeed := ceilDiv(settings.RelatedTracks, len(seedTracks))
+		target := len(mixTracks) + settings.RelatedTracks
+		for i := 0; i < len(seedTracks) && len(mixTracks) < target; i += plexLookupBatchSize {
+			end := i + plexLookupBatchSize
+			if end > len(seedTracks) {
+				end = len(seedTracks)
+			}
+			batch := seedTracks[i:end]
+			related := mapBatched(batch, plexLookupBatchSize, func(seed plex.Track) []plex.Track {
+				return logging.Value(p.GetSimilarTracks(seed.RatingKey, relatedPerSeed))
+			})
+			for _, rs := range related {
+				for _, t := range rs {
+					if !seen[t.RatingKey] {
+						mixTracks = append(mixTracks, t.RatingKey)
+						seen[t.RatingKey] = true
+					}
 				}
 			}
 		}
 	}
 
-	staleTracks, err := p.GetStalePlayedTracks(libraryID, settings.RediscoveryDays, settings.RediscoveryTracks, false)
-	if err != nil {
-		return MixResult{}, err
-	}
-	for _, t := range staleTracks {
-		if !seen[t.RatingKey] {
-			mixTracks = append(mixTracks, t.RatingKey)
-			seen[t.RatingKey] = true
+	if settings.RediscoveryTracks > 0 {
+		staleTracks, err := p.GetStalePlayedTracks(libraryID, settings.RediscoveryDays, settings.RediscoveryTracks, false)
+		if err != nil {
+			return MixResult{}, err
+		}
+		for _, t := range staleTracks {
+			if !seen[t.RatingKey] {
+				mixTracks = append(mixTracks, t.RatingKey)
+				seen[t.RatingKey] = true
+			}
 		}
 	}
 
@@ -353,10 +365,7 @@ func (s *Service) GenerateNewMusicMix(serverURL, plexToken, libraryID string, se
 			logging.Check(err)
 			continue
 		}
-		shuffled := shuffle(tracks)
-		if len(shuffled) > settings.TracksPerAlbum {
-			shuffled = shuffled[:settings.TracksPerAlbum]
-		}
+		shuffled := capSlice(shuffle(tracks), settings.TracksPerAlbum)
 		for _, t := range shuffled {
 			if !seen[t.RatingKey] {
 				keys = append(keys, t.RatingKey)
@@ -802,21 +811,99 @@ func dedupeTracks(tracks []plex.Track) []plex.Track {
 	return out
 }
 
-// keepMatching drops the tracks that don't pass the custom mix filters. Plex
-// evaluates them, the same way as for a mix without popular/sonic selection,
-// because genres and moods live on the artist or album, not on the track.
+// keepMatching drops tracks that don't pass custom mix filters. Track-level
+// fields are checked in memory against the already-fetched candidates; Plex is
+// only queried when artist/album-level tags (genres, moods, styles,
+// collections) are set.
 func keepMatching(p *plex.Client, libraryID string, tracks []plex.Track, settings CustomMixSettings) ([]plex.Track, error) {
 	opts := toAdvancedFilterOptions(settings)
 	// The candidates already come from the chosen artists, in the right order.
 	opts.ArtistNames, opts.SortBy, opts.SortDirection, opts.Limit = nil, "", "", 0
-	// Checked here, because Plex leaves never-played tracks out of "at most"
-	// comparisons on these fields.
-	cutoff := time.Now().AddDate(0, 0, -opts.NotPlayedInLastDays).Unix()
+	now := time.Now()
+	playedAfter := now.AddDate(0, 0, -opts.PlayedInLastDays).Unix()
+	notPlayedCutoff := now.AddDate(0, 0, -opts.NotPlayedInLastDays).Unix()
+	addedAfter := now.AddDate(0, 0, -opts.AddedInLastDays).Unix()
+	codecs := lowerSet(opts.AudioCodec)
+	labels := lowerSlice(opts.Labels)
+	albums := lowerSlice(opts.AlbumTitles)
+
 	tracks = filterTracks(tracks, func(t plex.Track) bool {
-		return (opts.MaxPlayCount == nil || t.ViewCount <= *opts.MaxPlayCount) &&
-			(opts.NotPlayedInLastDays == 0 || t.LastViewedAt < cutoff)
+		if opts.PlayedInLastDays > 0 && t.LastViewedAt < playedAfter {
+			return false
+		}
+		if opts.NotPlayedInLastDays > 0 && t.LastViewedAt >= notPlayedCutoff {
+			return false
+		}
+		if opts.AddedInLastDays > 0 && t.AddedAt < addedAfter {
+			return false
+		}
+		year := t.Year
+		if year == 0 {
+			year = t.ParentYear
+		}
+		if opts.ReleasedAfterYear > 0 && year < opts.ReleasedAfterYear {
+			return false
+		}
+		if opts.ReleasedBeforeYear > 0 && (year == 0 || year > opts.ReleasedBeforeYear) {
+			return false
+		}
+		if opts.MinRating > 0 && int(t.UserRating) < opts.MinRating {
+			return false
+		}
+		if opts.MaxRating > 0 && (t.UserRating == 0 || int(t.UserRating) > opts.MaxRating) {
+			return false
+		}
+		if opts.MinPlayCount != nil && t.ViewCount < *opts.MinPlayCount {
+			return false
+		}
+		if opts.MaxPlayCount != nil && t.ViewCount > *opts.MaxPlayCount {
+			return false
+		}
+		if opts.MinDuration > 0 && t.Duration < int64(opts.MinDuration)*1000 {
+			return false
+		}
+		if opts.MaxDuration > 0 && (t.Duration == 0 || t.Duration > int64(opts.MaxDuration)*1000) {
+			return false
+		}
+		if opts.MinTrackNumber > 0 && t.Index < opts.MinTrackNumber {
+			return false
+		}
+		if opts.MaxTrackNumber > 0 && (t.Index == 0 || t.Index > opts.MaxTrackNumber) {
+			return false
+		}
+		if opts.DiscNumber > 0 && t.ParentIndex != opts.DiscNumber {
+			return false
+		}
+		if opts.MinBitrate > 0 && (len(t.Media) == 0 || t.Media[0].Bitrate < opts.MinBitrate) {
+			return false
+		}
+		if opts.MinSampleRate > 0 && (len(t.Media) == 0 || t.Media[0].AudioSampleRate < opts.MinSampleRate) {
+			return false
+		}
+		if opts.LosslessOnly && !t.IsLossless() {
+			return false
+		}
+		if len(codecs) > 0 && !codecs[strings.ToLower(t.Codec())] {
+			return false
+		}
+		if len(labels) > 0 && !containsSubstr(labels, strings.ToLower(t.ParentStudio)) {
+			return false
+		}
+		if len(albums) > 0 && !containsSubstr(albums, strings.ToLower(t.ParentTitle)) {
+			return false
+		}
+		return true
 	})
-	opts.MaxPlayCount, opts.NotPlayedInLastDays = nil, 0
+
+	opts.PlayedInLastDays, opts.NotPlayedInLastDays, opts.AddedInLastDays = 0, 0, 0
+	opts.ReleasedAfterYear, opts.ReleasedBeforeYear = 0, 0
+	opts.MinRating, opts.MaxRating = 0, 0
+	opts.MinPlayCount, opts.MaxPlayCount = nil, nil
+	opts.MinDuration, opts.MaxDuration = 0, 0
+	opts.MinTrackNumber, opts.MaxTrackNumber, opts.DiscNumber = 0, 0, 0
+	opts.MinBitrate, opts.AudioCodec, opts.MinSampleRate, opts.LosslessOnly = 0, nil, 0, false
+	opts.Labels, opts.AlbumTitles = nil, nil
+
 	if len(tracks) == 0 || !hasAdvancedFilters(opts) {
 		return tracks, nil
 	}
@@ -831,6 +918,28 @@ func keepMatching(p *plex.Client, libraryID string, tracks []plex.Track, setting
 	return filterTracks(tracks, func(t plex.Track) bool { return allowed[t.RatingKey] }), nil
 }
 
+func lowerSlice(vals []string) []string {
+	if len(vals) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(vals))
+	for _, v := range vals {
+		if s := strings.ToLower(strings.TrimSpace(v)); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func containsSubstr(needles []string, haystack string) bool {
+	for _, n := range needles {
+		if strings.Contains(haystack, n) {
+			return true
+		}
+	}
+	return false
+}
+
 // hasAdvancedFilters reports whether any filter field in opts is active,
 // treating empty non-nil slices the same as nil so no-filter calls never scan
 // the whole library.
@@ -842,7 +951,7 @@ func hasAdvancedFilters(o plex.AdvancedFilterOptions) bool {
 		o.MinDuration != 0 || o.MaxDuration != 0 ||
 		o.MinTrackNumber != 0 || o.MaxTrackNumber != 0 || o.DiscNumber != 0 ||
 		o.MinBitrate != 0 || len(o.AudioCodec) > 0 || o.MinSampleRate != 0 || o.LosslessOnly ||
-		len(o.Genres) > 0 || len(o.ExcludeGenres) > 0 ||
+		len(o.Genres) > 0 || len(o.RequiredGenres) > 0 || len(o.ExcludeGenres) > 0 ||
 		len(o.Moods) > 0 || len(o.ExcludeMoods) > 0 ||
 		len(o.Styles) > 0 || len(o.ExcludeStyles) > 0 ||
 		len(o.Collections) > 0 || len(o.Labels) > 0 ||
@@ -933,26 +1042,21 @@ func (s *Service) GenerateAllMixes(serverURL, plexToken, libraryID string, setti
 
 type DeepCutsSettings struct {
 	TrackCount   int
-	MaxPlayCount int
+	MaxPlayCount *int
 	MinRating    int
 }
 
 func (s *Service) GenerateDeepCutsMix(serverURL, plexToken, libraryID string, settings DeepCutsSettings) (MixResult, error) {
 	p := s.client(serverURL, plexToken)
-	var maxPlays *int
-	if settings.MaxPlayCount != 0 {
-		v := settings.MaxPlayCount
-		maxPlays = &v
-	}
 	allTracks, err := p.GetTracksWithAdvancedFilters(libraryID, plex.AdvancedFilterOptions{
-		MaxPlayCount: maxPlays, MinRating: settings.MinRating,
-		SortBy: "playCount", SortDirection: "asc", Limit: settings.TrackCount * 3,
+		MaxPlayCount: settings.MaxPlayCount, MinRating: settings.MinRating,
+		SortBy: "playCount", SortDirection: "asc", Limit: max(0, settings.TrackCount) * 3,
 	})
 	if err != nil {
 		return MixResult{}, err
 	}
 	deepCuts := filterTracks(allTracks, func(t plex.Track) bool {
-		if settings.MaxPlayCount != 0 && t.ViewCount > settings.MaxPlayCount {
+		if settings.MaxPlayCount != nil && t.ViewCount > *settings.MaxPlayCount {
 			return false
 		}
 		if settings.MinRating != 0 && int(t.UserRating) < settings.MinRating {
@@ -997,9 +1101,7 @@ func (s *Service) GenerateArtistDiscoveryMix(serverURL, plexToken, libraryID str
 			logging.Check(err)
 			return nil
 		}
-		if len(similarArtists) > settings.MaxSimilarArtists {
-			similarArtists = similarArtists[:settings.MaxSimilarArtists]
-		}
+		similarArtists = capSlice(similarArtists, settings.MaxSimilarArtists)
 		perArtist := mapBatched(similarArtists, plexLookupBatchSize, func(artist plex.Track) []plex.Track {
 			ts, err := p.GetArtistPopularTracks(libraryID, artist.RatingKey, settings.TracksPerArtist)
 			if err != nil {
@@ -1130,10 +1232,7 @@ func (s *Service) GenerateGenreEvolutionMix(serverURL, plexToken, libraryID stri
 
 	var selected []plex.Track
 	for _, decade := range decades {
-		decadeTracks := shuffle(byDecade[decade])
-		if len(decadeTracks) > tracksPerDecade {
-			decadeTracks = decadeTracks[:tracksPerDecade]
-		}
+		decadeTracks := capSlice(shuffle(byDecade[decade]), tracksPerDecade)
 		selected = append(selected, decadeTracks...)
 	}
 	return trackResult(selected, settings.TrackCount), nil
@@ -1165,9 +1264,7 @@ func (s *Service) GenerateArtistJourneyMix(serverURL, plexToken, _libraryID stri
 		if settings.UsePopularTracks {
 			sort.SliceStable(albumTracks, func(i, j int) bool { return albumTracks[i].ViewCount > albumTracks[j].ViewCount })
 		}
-		if len(albumTracks) > settings.TracksPerAlbum {
-			albumTracks = albumTracks[:settings.TracksPerAlbum]
-		}
+		albumTracks = capSlice(albumTracks, settings.TracksPerAlbum)
 		allTracks = append(allTracks, albumTracks...)
 	}
 
@@ -1221,7 +1318,7 @@ func (s *Service) GenerateWorkoutMix(serverURL, plexToken, libraryID string, set
 	add(sliceUpTo(med, buildTracks, buildTracks*2))
 	add(sliceUpTo(low, settings.WarmupTracks, settings.WarmupTracks+settings.CooldownTracks))
 
-	return trackResult(workout, len(workout)), nil
+	return trackResult(workout, settings.TrackCount), nil
 }
 
 func sliceUpTo(tracks []plex.Track, from, to int) []plex.Track {
@@ -1272,23 +1369,15 @@ type GenreBlendSettings struct {
 
 func (s *Service) GenerateGenreBlendMix(serverURL, plexToken, libraryID string, settings GenreBlendSettings) (MixResult, error) {
 	p := s.client(serverURL, plexToken)
-	limit := settings.TrackCount * 3
+	opts := plex.AdvancedFilterOptions{Limit: max(0, settings.TrackCount) * 3}
 	if settings.RequireAllGenres {
-		limit = 0
+		opts.RequiredGenres = settings.Genres
+	} else {
+		opts.Genres = settings.Genres
 	}
-	tracks, err := p.GetTracksWithAdvancedFilters(libraryID, plex.AdvancedFilterOptions{
-		Genres: settings.Genres, Limit: limit,
-	})
+	tracks, err := p.GetTracksWithAdvancedFilters(libraryID, opts)
 	if err != nil {
 		return MixResult{}, err
-	}
-
-	if settings.RequireAllGenres {
-		for _, genre := range settings.Genres {
-			if tracks, err = keepMatching(p, libraryID, tracks, CustomMixSettings{Genres: []string{genre}}); err != nil {
-				return MixResult{}, err
-			}
-		}
 	}
 
 	return trackResult(shuffle(tracks), settings.TrackCount), nil

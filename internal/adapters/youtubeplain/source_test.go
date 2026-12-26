@@ -123,4 +123,14 @@ func TestFetchTracksContinuationEdgeCases(t *testing.T) {
 			t.Fatalf("got %+v, %v, want 2 tracks across newer continuation shape", tracks, err)
 		}
 	})
+
+	t.Run("private or deleted playlist with empty contents errors instead of empty success", func(t *testing.T) {
+		const alertPage = `<script>var ytInitialData = {"alerts":[{"alertRenderer":{"type":"ERROR","text":{"simpleText":"This playlist does not exist."}}}]};</script>`
+		s := &Source{httpClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(alertPage))}, nil
+		})}}
+		if _, tracks, err := s.FetchTracks(context.Background(), "https://www.youtube.com/playlist?list=PLdeleted", 1); err == nil {
+			t.Fatalf("expected error on private/deleted playlist, got %d tracks", len(tracks))
+		}
+	})
 }
