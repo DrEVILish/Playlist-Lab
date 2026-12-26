@@ -1,38 +1,67 @@
 package importsvc
 
 import (
-	"database/sql"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/drevilish/playlist-lab/internal/db"
+	"github.com/drevilish/playlist-lab/internal/services/matching"
+	"github.com/drevilish/playlist-lab/internal/services/plex"
 )
 
-// toRememberedMatches has to unwrap db.ManualMatch's sql.NullString Album
-// into RememberedMatch's plain string - a NULL album (never manually
-// re-matched with one) must become "" rather than panicking or leaking the
-// sql.NullString's zero value, since RememberedMatchKey directly
-// string-joins the field.
-func TestToRememberedMatches(t *testing.T) {
-	cases := []struct {
-		name string
-		in   db.ManualMatch
-		want string
-	}{
-		{"valid album", db.ManualMatch{Title: "T", Artist: "A", Album: sql.NullString{String: "B", Valid: true}, PlexRatingKey: "k1"}, "B"},
-		{"null album", db.ManualMatch{Title: "T", Artist: "A", Album: sql.NullString{Valid: false}, PlexRatingKey: "k2"}, ""},
+func TestFinalizeImportResultRollsBackPlexPlaylistOnDBError(t *testing.T) {
+	var deleted atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/playlists":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"pl-999","title":"Test"}]}}`))
+		case r.Method == http.MethodDelete && r.URL.Path == "/playlists/pl-999":
+			deleted.Store(true)
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	sqlDB, err := db.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			out := toRememberedMatches([]db.ManualMatch{c.in})
-			if len(out) != 1 {
-				t.Fatalf("expected 1 result, got %d", len(out))
-			}
-			if out[0].Album != c.want {
-				t.Errorf("Album = %q, want %q", out[0].Album, c.want)
-			}
-			if out[0].Title != c.in.Title || out[0].PlexRatingKey != c.in.PlexRatingKey {
-				t.Errorf("fields not preserved: got %+v", out[0])
-			}
-		})
+	defer sqlDB.Close()
+
+	client := plex.NewClient(srv.URL, "tok", "", "Test")
+	res := &Result{
+		PlaylistName: "Test",
+		Matched: []matching.MatchedTrack{
+			{Matched: true, PlexRatingKey: "101"},
+		},
+	}
+
+	// Non-existent userID violates playlists.user_id foreign key, triggering rollback.
+	_, _, err = FinalizeImportResult(sqlDB, client, "spotify", "sp-1", 999999, "srv-1", "1", res, FinalizeOpts{})
+	if err == nil {
+		t.Fatal("expected DB foreign-key error, got nil")
+	}
+	if !deleted.Load() {
+		t.Fatal("expected Plex playlist pl-999 to be deleted on rollback")
+	}
+}
+
+func TestFinalizeImportResultRejectsZeroMatches(t *testing.T) {
+	sqlDB, err := db.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	defer sqlDB.Close()
+
+	client := plex.NewClient("http://127.0.0.1:1", "tok", "", "Test")
+	_, _, err = FinalizeImportResult(sqlDB, client, "spotify", "sp-1", 1, "srv-1", "1", &Result{PlaylistName: "Empty"}, FinalizeOpts{})
+	if err == nil {
+		t.Fatal("expected error for zero matched tracks")
 	}
 }

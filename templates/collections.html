@@ -26,9 +26,15 @@
   </div>
 </div>
 <script>
-  document.addEventListener('collections-changed', function () {
-    var list = document.getElementById('collections-list');
-    if (list) htmx.ajax('GET', '/collections' + location.search, { source: list, target: list, swap: 'innerHTML' });
-  });
+  (function () {
+    var refreshTimer = null;
+    document.addEventListener('collections-changed', function () {
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(function () {
+        var list = document.getElementById('collections-list');
+        if (list) htmx.ajax('GET', '/collections' + location.search, { source: list, target: list, swap: 'innerHTML' });
+      }, 500);
+    });
+  })();
 </script>
 {{end}}

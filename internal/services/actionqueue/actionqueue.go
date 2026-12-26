@@ -43,11 +43,11 @@ func New(store *notifications.Store) *Queue {
 	return &Queue{notifications: store}
 }
 
-// Enqueue queues an action and returns immediately with the caller's own
-// position (0 = about to run). handler does the real work and is
-// responsible for updating its own notification to report progress and
-// the final outcome, the same way every other background job does.
-func (q *Queue) Enqueue(userID int64, title string, notifType notifications.Type, handler func(notificationID string) error) (jobID string, position int) {
+// Enqueue queues an action and returns its notification/job ID immediately.
+// handler does the real work and is responsible for updating its own
+// notification to report progress and the final outcome, the same way every
+// other background job does.
+func (q *Queue) Enqueue(userID int64, title string, notifType notifications.Type, handler func(notificationID string) error) string {
 	n := q.notifications.Add(userID, notifType, title, "Queued", notifications.StatusInProgress, nil)
 	j := job{id: n.ID, userID: userID, title: title, notifType: notifType, handler: handler}
 
@@ -56,13 +56,13 @@ func (q *Queue) Enqueue(userID int64, title string, notifType notifications.Type
 		q.idle = make(chan struct{})
 	}
 	q.queued = append(q.queued, j)
-	position = len(q.queued) - 1
+	position := len(q.queued) - 1
 	q.refreshQueuedPositionsLocked()
 	q.mu.Unlock()
 
 	slog.Debug("action queued", "component", "actionqueue", "jobId", j.id, "userId", userID, "title", title, "type", notifType, "position", position)
 	q.processQueue()
-	return j.id, position
+	return j.id
 }
 
 // refreshQueuedPositionsLocked must be called with q.mu held.

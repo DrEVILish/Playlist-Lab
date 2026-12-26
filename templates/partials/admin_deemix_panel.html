@@ -7,6 +7,7 @@
     </div>
   </div>
   {{if .Notice}}<div class="alert alert-success">{{.Notice}}</div>{{end}}
+  {{if .Error}}<div class="alert alert-danger">{{.Error}}</div>{{end}}
   {{if .ArlStatus}}
   <div class="alert{{if .ArlStatus.OK}} alert-success{{else}} alert-danger{{end}}">
     {{if .ArlStatus.OK}}ARL working - last checked {{relativeTime .ArlStatus.At}}.{{else}}ARL not working: {{.ArlStatus.Error}} (checked {{relativeTime .ArlStatus.At}}){{end}}

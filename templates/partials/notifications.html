@@ -21,7 +21,7 @@
 {{else}}
 <ul class="list scroll">
   {{range .Notifications}}
-  <li class="list-item" data-id="{{.ID}}" data-status="{{.Status}}">
+  <li class="list-item" data-id="{{.ID}}" data-status="{{.Status}}" data-type="{{.Type}}">
     <div class="row is-items-start is-gap-s flex-1">
       {{if eq (printf "%v" .Status) "in-progress"}}<span class="lamp is-active" aria-label="In progress"></span>
       {{else if eq (printf "%v" .Status) "success"}}<span class="lamp is-on" aria-label="Done"></span>

@@ -236,7 +236,7 @@ func (h *MixesHandler) generate(w http.ResponseWriter, r *http.Request) {
 	if mixType == "all" {
 		title = "All Mixes"
 	}
-	_, _ = h.Queue.Enqueue(user.ID, "Generating "+title, notifications.TypeMix, func(notificationID string) error {
+	h.Queue.Enqueue(user.ID, "Generating "+title, notifications.TypeMix, func(notificationID string) error {
 		return h.run(user.ID, userServer, mixType, form, notificationID)
 	})
 

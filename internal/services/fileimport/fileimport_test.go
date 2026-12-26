@@ -70,6 +70,12 @@ func TestParse(t *testing.T) {
 			want:     []Track{{Title: "Karma Police", Artist: "Radiohead"}},
 		},
 		{
+			name:     "csv with artist in col 0 and no title header uses col 1 for title",
+			filename: "playlist.csv",
+			content:  "Artist,UnknownCol\nRadiohead,Karma Police\n",
+			want:     []Track{{Title: "Karma Police", Artist: "Radiohead"}},
+		},
+		{
 			name:     "pls ordered by index",
 			filename: "playlist.pls",
 			content:  "[playlist]\nTitle2=Radiohead - Paranoid Android\nTitle1=Radiohead - Karma Police\nNumberOfEntries=2\n",

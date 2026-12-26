@@ -39,9 +39,9 @@ const amazonScrapeJS = `(() => {
   let playlistName = (document.querySelector('h1, [data-testid="playlistHeaderTitle"], .playlistHeaderTitle') || {}).textContent;
   playlistName = (playlistName || '').trim() || 'Amazon Music Playlist';
 
-  document.querySelectorAll('[data-testid="tracklist-row"], .trackListRow, tr[class*="track"]').forEach(row => {
-    const titleEl = row.querySelector('[data-testid="track-title"], .trackTitle, td:nth-child(2)');
-    const artistEl = row.querySelector('[data-testid="track-artist"], .trackArtist, td:nth-child(3)');
+  document.querySelectorAll('[data-testid="tracklist-row"], .trackListRow, tr[class*="track"], music-image-row').forEach(row => {
+    const titleEl = row.querySelector('[data-testid="track-title"], .trackTitle, td:nth-child(2), .col1 a, .col1');
+    const artistEl = row.querySelector('[data-testid="track-artist"], .trackArtist, td:nth-child(3), .col2 a, .col2');
 
     if (titleEl) {
       const title = titleEl.textContent.trim();

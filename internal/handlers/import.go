@@ -161,7 +161,7 @@ func (h *ImportHandler) startImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, _ = h.Queue.Enqueue(user.ID, "Importing from "+source, notifications.TypeImport, func(notificationID string) error {
+	h.Queue.Enqueue(user.ID, "Importing from "+source, notifications.TypeImport, func(notificationID string) error {
 		return h.run(context.Background(), user.ID, userServer, source, identifier, customName, notificationID)
 	})
 

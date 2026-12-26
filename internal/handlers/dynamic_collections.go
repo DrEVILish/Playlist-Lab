@@ -414,7 +414,7 @@ func (h *DynamicCollectionsHandler) run(w http.ResponseWriter, r *http.Request) 
 // per facet key), same reasoning collections.go's own run handler already
 // applies to a single collection's refresh.
 func (h *DynamicCollectionsHandler) enqueueGenerate(user *db.User, server *db.UserServer, dyn *db.DynamicCollection, deleteStaleFromPlex bool) {
-	_, _ = h.Queue.Enqueue(user.ID, "Generating "+dyn.Name, notifications.TypeSchedule, func(notificationID string) error {
+	h.Queue.Enqueue(user.ID, "Generating "+dyn.Name, notifications.TypeSchedule, func(notificationID string) error {
 		client := plexClient(h.PlexAuth.ClientID, user, server)
 		created, refreshed, removed, errs := scheduler.GenerateDynamicCollections(h.DB, client, dyn, server, deleteStaleFromPlex)
 		status, detail := notifications.StatusSuccess, ""

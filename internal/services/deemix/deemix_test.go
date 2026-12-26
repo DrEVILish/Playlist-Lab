@@ -79,6 +79,28 @@ func TestDownloadQueueDeduplicatesActiveWorkAndAllowsRetry(t *testing.T) {
 	}
 }
 
+func TestClearCompletedQueueSkipsLidarrItemsAndRegisterCancelHonorsRemoved(t *testing.T) {
+	svc := New(Config{}, nil, nil)
+	svc.setQueueItem("u1", QueueItem{Status: "completed", UserID: 1, Source: "manual"})
+	svc.setQueueItem("l1", QueueItem{Status: "completed", UserID: 0, Source: "lidarr"})
+
+	if cleared := svc.ClearCompletedQueue(1, true); cleared != 1 {
+		t.Fatalf("ClearCompletedQueue = %d, want 1", cleared)
+	}
+	if item, _ := svc.GetQueueItem("l1"); item == nil {
+		t.Fatal("expected lidarr completed item to remain in queue after ClearCompletedQueue")
+	}
+
+	svc.queueMu.Lock()
+	svc.removed = map[string]bool{"pre-removed": true}
+	svc.queueMu.Unlock()
+	ctx, done := svc.registerCancel("pre-removed")
+	defer done()
+	if ctx.Err() == nil {
+		t.Fatal("expected registerCancel to return already-canceled context for pre-removed uuid")
+	}
+}
+
 // TestParseTrackOrAlbumURL covers QueueDownload's URL parsing: the uuid it
 // assigns a queued download is derived from the URL's own track/album id
 // (deezer's own `${type}_${id}_${bitrate}` scheme), so getting this parse

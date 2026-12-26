@@ -67,6 +67,7 @@ var additiveColumns = []columnSpec{
 	// "Theme tint") - see GetThemeVariant/GetThemeTints.
 	{"user_settings", "theme_variant", "ALTER TABLE user_settings ADD COLUMN theme_variant TEXT"},
 	{"user_settings", "theme_tints", "ALTER TABLE user_settings ADD COLUMN theme_tints TEXT"},
+	{"manual_matches", "norm_key", "ALTER TABLE manual_matches ADD COLUMN norm_key TEXT NOT NULL DEFAULT ''"},
 }
 
 // runMigrations applies any additive columns missing from an existing
@@ -126,6 +127,29 @@ func runMigrations(sqlDB *sql.DB) error {
 		ON playlist_sources(playlist_id, source, source_url)
 	`); err != nil {
 		return fmt.Errorf("creating playlist_sources unique index: %w", err)
+	}
+	// Backfill manual_matches.norm_key and deduplicate before enforcing
+	// uniqueness on (user_id, norm_key) so RecordManualMatches can upsert.
+	if _, err := sqlDB.Exec(`
+		UPDATE manual_matches
+		SET norm_key = LOWER(TRIM(title)) || char(0) || LOWER(TRIM(artist)) || char(0) || LOWER(TRIM(COALESCE(album, '')))
+		WHERE norm_key = ''
+	`); err != nil {
+		return fmt.Errorf("backfilling manual_matches.norm_key: %w", err)
+	}
+	if _, err := sqlDB.Exec(`
+		DELETE FROM manual_matches
+		WHERE id NOT IN (
+			SELECT MAX(id) FROM manual_matches GROUP BY user_id, norm_key
+		)
+	`); err != nil {
+		return fmt.Errorf("deduplicating manual_matches: %w", err)
+	}
+	if _, err := sqlDB.Exec(`
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_manual_matches_user_norm_key
+		ON manual_matches(user_id, norm_key)
+	`); err != nil {
+		return fmt.Errorf("creating manual_matches unique index: %w", err)
 	}
 	return nil
 }

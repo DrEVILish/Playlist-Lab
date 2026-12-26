@@ -1,9 +1,9 @@
-package shared
+package youtubeplain
 
-func DigMap(v any, path ...any) (map[string]any, bool) {
+func digMap(v any, path ...any) (map[string]any, bool) {
 	cur := v
 	for _, p := range path {
-		cur = index(cur, p)
+		cur = digIndex(cur, p)
 		if cur == nil {
 			return nil, false
 		}
@@ -12,10 +12,10 @@ func DigMap(v any, path ...any) (map[string]any, bool) {
 	return m, ok
 }
 
-func DigArray(v any, path ...any) []any {
+func digArray(v any, path ...any) []any {
 	cur := v
 	for _, p := range path {
-		cur = index(cur, p)
+		cur = digIndex(cur, p)
 		if cur == nil {
 			return nil
 		}
@@ -24,10 +24,10 @@ func DigArray(v any, path ...any) []any {
 	return arr
 }
 
-func DigString(v any, path ...any) (string, bool) {
+func digString(v any, path ...any) (string, bool) {
 	cur := v
 	for _, p := range path {
-		cur = index(cur, p)
+		cur = digIndex(cur, p)
 		if cur == nil {
 			return "", false
 		}
@@ -36,14 +36,14 @@ func DigString(v any, path ...any) (string, bool) {
 	return s, ok
 }
 
-func DigStringFrom(arr []any, idx int, path ...any) (string, bool) {
+func digStringFrom(arr []any, idx int, path ...any) (string, bool) {
 	if idx < 0 || idx >= len(arr) {
 		return "", false
 	}
-	return DigString(arr[idx], path...)
+	return digString(arr[idx], path...)
 }
 
-func index(v any, key any) any {
+func digIndex(v any, key any) any {
 	if v == nil {
 		return nil
 	}

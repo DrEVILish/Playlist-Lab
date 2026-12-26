@@ -41,6 +41,11 @@ type ManualMatchInput struct {
 	Title, Artist, Album, PlexRatingKey string
 }
 
+func manualMatchNormKey(title, artist, album string) string {
+	norm := func(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+	return norm(title) + "\x00" + norm(artist) + "\x00" + norm(album)
+}
+
 // RecordManualMatches is RecordManualMatch batched into a single
 // transaction - matching.RememberMatches calls this once per matching run
 // instead of calling RecordManualMatch once per track, so remembering a
@@ -56,63 +61,24 @@ func RecordManualMatches(sqlDB *sql.DB, userID int64, matches []ManualMatchInput
 	}
 	defer tx.Rollback()
 
-	type matchKey struct{ title, artist, album string }
-	type existingMatch struct {
-		id        int64
-		ratingKey string
-	}
-	norm := func(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
-
-	existing := make(map[matchKey]existingMatch)
-	rows, err := tx.Query(
-		`SELECT id, title, artist, COALESCE(album, ''), plex_rating_key
-		 FROM manual_matches WHERE user_id = ?`,
-		userID,
-	)
+	stmt, err := tx.Prepare(`
+		INSERT INTO manual_matches (user_id, title, artist, album, plex_rating_key, created_at, updated_at, norm_key)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(user_id, norm_key) DO UPDATE SET
+			plex_rating_key = excluded.plex_rating_key,
+			updated_at = excluded.updated_at
+		WHERE manual_matches.plex_rating_key != excluded.plex_rating_key
+	`)
 	if err != nil {
 		return err
 	}
-	for rows.Next() {
-		var id int64
-		var title, artist, album, ratingKey string
-		if err := rows.Scan(&id, &title, &artist, &album, &ratingKey); err != nil {
-			rows.Close()
-			return err
-		}
-		existing[matchKey{title: norm(title), artist: norm(artist), album: norm(album)}] = existingMatch{
-			id:        id,
-			ratingKey: ratingKey,
-		}
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
+	defer stmt.Close()
 
 	now := time.Now().Unix()
 	for _, m := range matches {
-		k := matchKey{title: norm(m.Title), artist: norm(m.Artist), album: norm(m.Album)}
-		if rec, ok := existing[k]; ok {
-			if rec.ratingKey == m.PlexRatingKey {
-				continue
-			}
-			if _, err := tx.Exec("UPDATE manual_matches SET plex_rating_key = ?, updated_at = ? WHERE id = ?", m.PlexRatingKey, now, rec.id); err != nil {
-				return err
-			}
-			existing[k] = existingMatch{id: rec.id, ratingKey: m.PlexRatingKey}
-			continue
-		}
-		res, err := tx.Exec(
-			`INSERT INTO manual_matches (user_id, title, artist, album, plex_rating_key, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			userID, m.Title, m.Artist, nullIfEmpty(m.Album), m.PlexRatingKey, now, now,
-		)
-		if err != nil {
+		normKey := manualMatchNormKey(m.Title, m.Artist, m.Album)
+		if _, err := stmt.Exec(userID, m.Title, m.Artist, nullIfEmpty(m.Album), m.PlexRatingKey, now, now, normKey); err != nil {
 			return err
-		}
-		if id, err := res.LastInsertId(); err == nil {
-			existing[k] = existingMatch{id: id, ratingKey: m.PlexRatingKey}
 		}
 	}
 	return tx.Commit()

@@ -58,7 +58,7 @@ func (c *Client) get(path string) ([]byte, int, error) {
 		return nil, 0, fmt.Errorf("Trakt request failed: %w", err)
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(resp.Body)
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
 	if err != nil {
 		return nil, resp.StatusCode, err
 	}

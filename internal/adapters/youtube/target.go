@@ -504,10 +504,12 @@ func (t *Target) CreatePlaylist(ctx context.Context, name string, matches []adap
 	}
 
 	addedCount := 0
+	attempted := 0
 	for _, m := range matches {
 		if !m.Matched || m.Skipped || m.TargetTrackID == "" {
 			continue
 		}
+		attempted++
 		itemBody, _ := json.Marshal(map[string]any{
 			"snippet": map[string]any{
 				"playlistId": created.ID,
@@ -537,11 +539,17 @@ func (t *Target) CreatePlaylist(ctx context.Context, name string, matches []adap
 		switch {
 		case err != nil:
 			slog.Warn("failed to add track to YouTube playlist", "videoId", m.TargetTrackID, "playlistId", created.ID, "error", err)
+		case status == http.StatusUnauthorized || status == http.StatusForbidden:
+			return created.ID, name, addedCount, fmt.Errorf("YouTube rejected adding tracks (HTTP %d): check quota or re-authorize YouTube", status)
 		case status >= 400:
 			slog.Warn("failed to add track to YouTube playlist", "videoId", m.TargetTrackID, "playlistId", created.ID, "status", status)
 		default:
 			addedCount++
 		}
+	}
+
+	if attempted > 0 && addedCount == 0 {
+		return created.ID, name, 0, fmt.Errorf("failed to add any of %d matched tracks to YouTube playlist", attempted)
 	}
 
 	return created.ID, name, addedCount, nil

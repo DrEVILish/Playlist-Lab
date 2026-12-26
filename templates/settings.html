@@ -512,7 +512,7 @@
         <div class="stack stack-sm">
           <p class="field-hint">If you're running Playlist Lab behind a reverse proxy (Nginx, Apache, Caddy, etc.):</p>
           <ol class="field-hint">
-            <li>Set <code>TRUST_PROXY=true</code> in your <code>.env</code> file</li>
+            <li>Set <code>TRUST_PROXY=&lt;proxy-ip-or-cidr&gt;</code> (e.g. <code>127.0.0.1</code> or <code>192.168.10.120</code>) in your <code>.env</code> file</li>
             <li>Configure your reverse proxy to forward the <code>Host</code> and <code>X-Forwarded-Proto</code> headers</li>
             <li>Update OAuth app redirect URIs to match your public URL</li>
             <li>Restart the server</li>

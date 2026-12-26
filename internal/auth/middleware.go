@@ -19,6 +19,7 @@ type contextKey int
 const (
 	userContextKey contextKey = iota
 	sessionIDContextKey
+	sessionCheckedContextKey
 )
 
 // CurrentUser returns the authenticated user attached by RequireAuth or
@@ -67,7 +68,9 @@ func (m *Middleware) currentSessionData(r *http.Request) *session.Data {
 	}
 	data, err := m.Store.Get(sid)
 	if err != nil {
-		logging.Check(err)
+		if !errors.Is(err, session.ErrNotFound) {
+			logging.Check(err)
+		}
 		return nil
 	}
 	if data.UserID != 0 {
@@ -87,7 +90,10 @@ func (m *Middleware) RequireAuth(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		data := m.currentSessionData(r)
+		var data *session.Data
+		if checked, _ := r.Context().Value(sessionCheckedContextKey).(bool); !checked {
+			data = m.currentSessionData(r)
+		}
 
 		if (data == nil || data.UserID == 0) && m.DevAuto && m.DevMode {
 			if first, err := db.GetFirstUser(m.DB); err == nil {
@@ -189,13 +195,13 @@ func (m *Middleware) OptionalAuth(next http.Handler) http.Handler {
 			return
 		}
 		data := m.currentSessionData(r)
+		r = r.WithContext(context.WithValue(r.Context(), sessionCheckedContextKey, true))
 		if data == nil || data.UserID == 0 {
 			next.ServeHTTP(w, r)
 			return
 		}
 		if user, err := db.GetUserByID(m.DB, data.UserID); err == nil && m.canAccess(user) {
-			ctx := context.WithValue(r.Context(), userContextKey, user)
-			r = r.WithContext(ctx)
+			r = r.WithContext(context.WithValue(r.Context(), userContextKey, user))
 		}
 		next.ServeHTTP(w, r)
 	})

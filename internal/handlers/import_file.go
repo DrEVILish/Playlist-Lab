@@ -218,7 +218,7 @@ func (h *ImportHandler) confirmFileImport(w http.ResponseWriter, r *http.Request
 		http.Error(w, "upload expired or already submitted", http.StatusConflict)
 		return
 	}
-	_, _ = h.Queue.Enqueue(user.ID, "Importing "+pending.Filename, notifications.TypeImport, func(notificationID string) error {
+	h.Queue.Enqueue(user.ID, "Importing "+pending.Filename, notifications.TypeImport, func(notificationID string) error {
 		return h.runPendingFile(context.Background(), user.ID, userServer, pending, playlistName, notificationID)
 	})
 

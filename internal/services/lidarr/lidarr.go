@@ -346,7 +346,7 @@ func (s *Service) TrackSearch(req TrackRequest) {
 		select {
 		case importedFiles := <-wake:
 			slog.Info("[Lidarr] Import webhook arrived during search", "component", "lidarr", "missingTrackId", req.Reconcile.MissingTrackID)
-			s.reconcileAfterWebhook(req.UserID, req.NotificationID, req.Reconcile, importedFiles)
+			s.reconcileAfterWebhook(req.UserID, req.NotificationID, req.TrackTitle, req.Reconcile, importedFiles)
 			return
 		case <-time.After(pollInterval):
 		}
@@ -416,18 +416,25 @@ func (s *Service) hasWaiter(missingTrackID int64) bool {
 	return ok
 }
 
-func (s *Service) wakeWaiter(missingTrackID int64, importedFiles []string) bool {
+func (s *Service) claimOrWakeWaiter(missingTrackID int64, importedFiles []string) chan []string {
+	if missingTrackID == 0 {
+		return nil
+	}
 	s.waitersMu.Lock()
-	ch, ok := s.waiters[missingTrackID]
-	s.waitersMu.Unlock()
-	if !ok {
-		return false
+	defer s.waitersMu.Unlock()
+	if s.waiters == nil {
+		s.waiters = map[int64]chan []string{}
 	}
-	select {
-	case ch <- importedFiles:
-	default:
+	if ch, ok := s.waiters[missingTrackID]; ok {
+		select {
+		case ch <- importedFiles:
+		default:
+		}
+		return nil
 	}
-	return true
+	ch := make(chan []string, 1)
+	s.waiters[missingTrackID] = ch
+	return ch
 }
 
 func (s *Service) updateNotif(userID int64, notificationID string, patch notifications.Patch) {
@@ -452,7 +459,7 @@ func (s *Service) reconcileInitialWindow(userID int64, notificationID string, ta
 
 		select {
 		case importedFiles := <-wake:
-			s.reconcileAfterWebhook(userID, notificationID, target, importedFiles)
+			s.reconcileAfterWebhook(userID, notificationID, "", target, importedFiles)
 			return
 		case <-time.After(wait):
 		}
@@ -477,7 +484,7 @@ func (s *Service) reconcileInitialWindow(userID int64, notificationID string, ta
 	s.updateNotif(userID, notificationID, notifications.Patch{Status: &status, Progress: &progress, Detail: &detail})
 }
 
-func (s *Service) reconcileAfterWebhook(userID int64, notificationID string, target matching.ReconcileTarget, importedFiles []string) {
+func (s *Service) reconcileAfterWebhook(userID int64, notificationID, trackTitle string, target matching.ReconcileTarget, importedFiles []string) {
 	s.queuePlexScan(target)
 	maxAttempts := s.webhookMaxAttempts
 	if maxAttempts <= 0 {
@@ -500,7 +507,11 @@ func (s *Service) reconcileAfterWebhook(userID int64, notificationID string, tar
 				status, done, progress := notifications.StatusSuccess, "Downloaded and matched via Lidarr", 100
 				s.updateNotif(userID, notificationID, notifications.Patch{Status: &status, Progress: &progress, Detail: &done})
 			} else if s.notifications != nil {
-				s.notifications.Add(userID, notifications.TypeLidarr, s.trackLabel(userID, target.MissingTrackID), "Downloaded and matched via Lidarr", notifications.StatusSuccess, nil)
+				title := trackTitle
+				if title == "" {
+					title = "Lidarr import"
+				}
+				s.notifications.Add(userID, notifications.TypeLidarr, title, "Downloaded and matched via Lidarr", notifications.StatusSuccess, nil)
 			}
 			return
 		case matchAlreadyGone:
@@ -516,19 +527,6 @@ func (s *Service) reconcileAfterWebhook(userID int64, notificationID string, tar
 		detail := "Lidarr imported — Plex has not indexed it yet (will keep checking for 24h)"
 		s.updateNotif(userID, notificationID, notifications.Patch{Status: &status, Progress: &progress, Detail: &detail})
 	}
-}
-
-func (s *Service) trackLabel(userID, missingTrackID int64) string {
-	if s.db != nil {
-		if tracks, err := db.GetUserMissingTracks(s.db, userID); err == nil {
-			for _, t := range tracks {
-				if t.ID == missingTrackID {
-					return t.Title
-				}
-			}
-		}
-	}
-	return "Lidarr import"
 }
 
 type matchOutcome int
@@ -578,20 +576,16 @@ func (s *Service) tryMatchOnce(userID int64, target matching.ReconcileTarget, im
 	ratingKey := ""
 	if len(matched) > 0 && matched[0].Matched {
 		ratingKey = matched[0].PlexRatingKey
-	} else {
-		for _, relPath := range importedFiles {
-			if found, ferr := client.FindTrackByFile(target.LibraryID, track.Title, relPath); ferr != nil {
-				slog.Warn("[Lidarr] Lookup by imported file failed", "error", ferr, "missingTrackId", target.MissingTrackID)
-				break
-			} else if found != nil {
-				ratingKey = found.RatingKey
-				slog.Info("[Lidarr] Matched import by file path", "missingTrackId", target.MissingTrackID, "ratingKey", ratingKey, "file", relPath)
-				if err := db.RecordManualMatches(s.db, userID, []db.ManualMatchInput{{
-					Title: track.Title, Artist: track.Artist, Album: track.Album.String, PlexRatingKey: ratingKey,
-				}}); err != nil {
-					slog.Warn("[Lidarr] Failed to remember file-path match", "error", err, "missingTrackId", target.MissingTrackID)
-				}
-				break
+	} else if len(importedFiles) > 0 {
+		if found, matchedPath, ferr := client.FindTrackByFiles(target.LibraryID, track.Title, importedFiles); ferr != nil {
+			slog.Warn("[Lidarr] Lookup by imported file failed", "error", ferr, "missingTrackId", target.MissingTrackID)
+		} else if found != nil {
+			ratingKey = found.RatingKey
+			slog.Info("[Lidarr] Matched import by file path", "missingTrackId", target.MissingTrackID, "ratingKey", ratingKey, "file", matchedPath)
+			if err := db.RecordManualMatches(s.db, userID, []db.ManualMatchInput{{
+				Title: track.Title, Artist: track.Artist, Album: track.Album.String, PlexRatingKey: ratingKey,
+			}}); err != nil {
+				slog.Warn("[Lidarr] Failed to remember file-path match", "error", err, "missingTrackId", target.MissingTrackID)
 			}
 		}
 	}
@@ -720,13 +714,15 @@ func (s *Service) HandleImportWebhook(payload WebhookPayload) int {
 		}
 		files := importedFileSuffixes(payload)
 		for _, req := range reqs {
-			if s.wakeWaiter(req.MissingTrackID, files) {
+			ch := s.claimOrWakeWaiter(req.MissingTrackID, files)
+			if ch == nil {
 				continue
 			}
 			reqCopy := req
 			s.pendingWG.Add(1)
 			go func() {
 				defer s.pendingWG.Done()
+				defer s.unregisterWaiter(reqCopy.MissingTrackID, ch)
 				defer func() {
 					if r := recover(); r != nil {
 						slog.Error("[Lidarr] Webhook reconcile panicked", "panic", r, "stack", string(debug.Stack()))
@@ -736,7 +732,7 @@ func (s *Service) HandleImportWebhook(payload WebhookPayload) int {
 				if !ok {
 					return
 				}
-				s.reconcileAfterWebhook(reqCopy.UserID, "", target, files)
+				s.reconcileAfterWebhook(reqCopy.UserID, "", reqCopy.TrackTitle, target, files)
 			}()
 		}
 		slog.Info("[Lidarr] Processed import webhook", "component", "lidarr", "artistId", artistID, "albumId", albumID, "matchedRequests", len(reqs))

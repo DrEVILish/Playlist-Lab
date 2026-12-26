@@ -37,9 +37,9 @@ const qobuzScrapeJS = `(() => {
   let playlistName = (document.querySelector('h1, .playlist-title, [class*="PlaylistTitle"]') || {}).textContent;
   playlistName = (playlistName || '').trim() || 'Qobuz Playlist';
 
-  document.querySelectorAll('.track-row, [class*="TrackRow"], tr[class*="track"]').forEach(row => {
-    const titleEl = row.querySelector('.track-title, [class*="TrackTitle"], td:nth-child(2)');
-    const artistEl = row.querySelector('.track-artist, [class*="ArtistName"], td:nth-child(3)');
+  document.querySelectorAll('.track-row, [class*="TrackRow"], tr[class*="track"], .track__item').forEach(row => {
+    const titleEl = row.querySelector('.track-title, [class*="TrackTitle"], .track__name, td:nth-child(2)');
+    const artistEl = row.querySelector('.track-artist, [class*="ArtistName"], .track__artist, td:nth-child(3)');
 
     if (titleEl) {
       const title = titleEl.textContent.trim();

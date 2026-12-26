@@ -290,6 +290,7 @@ CREATE TABLE IF NOT EXISTS manual_matches (
   plex_rating_key TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
+  norm_key TEXT NOT NULL DEFAULT '',
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 

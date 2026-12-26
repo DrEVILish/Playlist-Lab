@@ -455,6 +455,12 @@ func (s *Service) registerCancel(uuid string) (context.Context, func()) {
 	if s.cancels == nil {
 		s.cancels = map[string]context.CancelFunc{}
 	}
+	if s.removed[uuid] {
+		delete(s.removed, uuid)
+		s.queueMu.Unlock()
+		cancel()
+		return ctx, func() {}
+	}
 	if cur, ok := s.queue[uuid]; ok && cur.Status == "cancelled" {
 		s.queueMu.Unlock()
 		cancel()
@@ -516,7 +522,7 @@ func (s *Service) ClearCompletedQueue(userID int64, isAdmin bool) int {
 	defer s.queueMu.Unlock()
 	cleared := 0
 	for uuid, item := range s.queue {
-		if !item.active() && (isAdmin || item.UserID == userID) {
+		if !item.active() && item.Source != "lidarr" && (isAdmin || item.UserID == userID) {
 			delete(s.queue, uuid)
 			delete(s.cancels, uuid)
 			cleared++

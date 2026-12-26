@@ -156,19 +156,22 @@ func GetListItems(ctx context.Context, listURL string, limit int) ([]medialist.I
 	if len(slugs) < workers {
 		workers = len(slugs)
 	}
+	filmCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	var wg sync.WaitGroup
 	wg.Add(workers)
 	for w := 0; w < workers; w++ {
 		go func() {
 			defer wg.Done()
 			for idx := range jobs {
-				if err := ctx.Err(); err != nil {
+				if err := filmCtx.Err(); err != nil {
 					results[idx] = filmResult{err: err}
 					continue
 				}
 				slug := slugs[idx]
 				var href string
-				err := scrapePage(ctx, "Letterboxd film", browser.DefaultTimeout, "https://letterboxd.com/film/"+slug+"/", []string{"letterboxd.com", "ltrbxd.com", "letterboxdusercontent.com"},
+				err := scrapePage(filmCtx, "Letterboxd film", browser.DefaultTimeout, "https://letterboxd.com/film/"+slug+"/", []string{"letterboxd.com", "ltrbxd.com", "letterboxdusercontent.com"},
 					func(ctx context.Context, p *browser.Page) error {
 						if err := p.Sleep(ctx, 1*time.Second); err != nil {
 							return err
@@ -178,10 +181,12 @@ func GetListItems(ctx context.Context, listURL string, limit int) ([]medialist.I
 				)
 				if err != nil {
 					results[idx] = filmResult{err: err}
+					cancel()
 					continue
 				}
 				if href == "" {
 					results[idx] = filmResult{err: errors.New("no TMDb link on the page")}
+					cancel()
 					continue
 				}
 				if m := tmdbLinkPattern.FindStringSubmatch(href); m != nil {

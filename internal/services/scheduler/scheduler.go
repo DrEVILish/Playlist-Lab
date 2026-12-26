@@ -848,6 +848,25 @@ func refreshCollectionWithTargetsLocked(sqlDB *sql.DB, client *plex.Client, coll
 	}
 
 	added, removed, err = reconcileCollectionMembership(client, plexCollectionID, targetKeys, coll.SyncMode, server.ServerClientID)
+	if errors.Is(err, plex.ErrNotFound) && !isNewlyCreated {
+		slog.Info("collection refresh: Plex collection missing, recreating", "collectionId", coll.ID, "stalePlexId", plexCollectionID)
+		coll.PlexCollectionID = sql.NullString{}
+		plexCollectionID, err = resolveOrCreateCollection(client, coll, targetKeys, server)
+		if err != nil {
+			return 0, 0, err
+		}
+		if err := db.UpdateCollectionPlexID(sqlDB, coll.ID, plexCollectionID); err != nil {
+			return 0, 0, err
+		}
+		coll.PlexCollectionID = sql.NullString{String: plexCollectionID, Valid: true}
+		isNewlyCreated = true
+		if coll.SortTitle.Valid && coll.SortTitle.String != "" {
+			if serr := client.SetCollectionSortTitle(plexCollectionID, coll.SortTitle.String); serr != nil {
+				slog.Warn("collection refresh: failed to set sort title", "collectionId", coll.ID, "error", serr)
+			}
+		}
+		added, removed, err = reconcileCollectionMembership(client, plexCollectionID, targetKeys, coll.SyncMode, server.ServerClientID)
+	}
 	if err != nil {
 		return added, removed, err
 	}

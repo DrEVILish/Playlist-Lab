@@ -641,7 +641,33 @@ func (s *Service) GenerateCustomMix(serverURL, plexToken, libraryID string, sett
 
 	default:
 		emit(progress, "fetching_tracks", "Fetching tracks from library...", 30)
-		ts, err := p.GetTracksWithAdvancedFilters(libraryID, toAdvancedFilterOptions(settings))
+		opts := toAdvancedFilterOptions(settings)
+		if len(settings.YearRanges) > 0 || settings.PopularArtistsOnly {
+			opts.Limit = 0
+		}
+		if len(settings.YearRanges) > 0 {
+			var minYear, maxYear int
+			allHaveMin, allHaveMax := true, true
+			for _, r := range settings.YearRanges {
+				if r.Min == nil {
+					allHaveMin = false
+				} else if minYear == 0 || *r.Min < minYear {
+					minYear = *r.Min
+				}
+				if r.Max == nil {
+					allHaveMax = false
+				} else if *r.Max > maxYear {
+					maxYear = *r.Max
+				}
+			}
+			if allHaveMin && minYear > 0 && opts.ReleasedAfterYear == 0 {
+				opts.ReleasedAfterYear = minYear
+			}
+			if allHaveMax && maxYear > 0 && opts.ReleasedBeforeYear == 0 {
+				opts.ReleasedBeforeYear = maxYear
+			}
+		}
+		ts, err := p.GetTracksWithAdvancedFilters(libraryID, opts)
 		if err != nil {
 			return MixResult{}, err
 		}

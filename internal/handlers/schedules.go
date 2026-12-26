@@ -38,6 +38,7 @@ type SchedulesHandler struct {
 
 	runAllMu     sync.Mutex
 	runAllActive map[int64]bool
+	runOneActive map[int64]bool
 }
 
 // scheduleDisplayName is a best-effort notification title for a schedule.
@@ -409,7 +410,24 @@ func (h *SchedulesHandler) runOne(w http.ResponseWriter, r *http.Request) {
 		httpError(w, r, err, "schedule not found", http.StatusNotFound)
 		return
 	}
+	h.runAllMu.Lock()
+	if h.runOneActive == nil {
+		h.runOneActive = map[int64]bool{}
+	}
+	if h.runOneActive[sched.ID] {
+		h.runAllMu.Unlock()
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	h.runOneActive[sched.ID] = true
+	h.runAllMu.Unlock()
+
 	goRecover("run schedule", func() {
+		defer func() {
+			h.runAllMu.Lock()
+			delete(h.runOneActive, sched.ID)
+			h.runAllMu.Unlock()
+		}()
 		h.runScheduleWithNotification(*sched)
 	})
 	w.WriteHeader(http.StatusAccepted)

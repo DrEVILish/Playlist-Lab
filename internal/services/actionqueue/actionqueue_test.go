@@ -56,7 +56,7 @@ func TestQueue_FailedJobReportsError(t *testing.T) {
 	q := New(store)
 
 	done := make(chan struct{})
-	jobID, _ := q.Enqueue(1, "job", notifications.TypeAction, func(notificationID string) error {
+	jobID := q.Enqueue(1, "job", notifications.TypeAction, func(notificationID string) error {
 		defer close(done)
 		return errFailed
 	})

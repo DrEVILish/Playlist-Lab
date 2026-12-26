@@ -208,21 +208,33 @@ func (c *Client) searchByTitleOnly(libraryID, title string) ([]Track, error) {
 // by where it was written, for tracks whose tags don't pass the match gate
 // (a renamed band Plex files under its old name, say).
 func (c *Client) FindTrackByFile(libraryID, title, relPath string) (*Track, error) {
+	found, _, err := c.FindTrackByFiles(libraryID, title, []string{relPath})
+	return found, err
+}
+
+// FindTrackByFiles searches Plex once by title and returns the first track
+// whose file path ends in "/"+relPath for any path in relPaths.
+func (c *Client) FindTrackByFiles(libraryID, title string, relPaths []string) (*Track, string, error) {
+	if len(relPaths) == 0 {
+		return nil, "", nil
+	}
 	tracks, err := c.searchByTitleOnly(libraryID, title)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	suffix := "/" + relPath
-	for i := range tracks {
-		for _, m := range tracks[i].Media {
-			for _, p := range m.Part {
-				if strings.HasSuffix(strings.ReplaceAll(p.File, "\\", "/"), suffix) {
-					return &tracks[i], nil
+	for _, relPath := range relPaths {
+		suffix := "/" + relPath
+		for i := range tracks {
+			for _, m := range tracks[i].Media {
+				for _, p := range m.Part {
+					if strings.HasSuffix(strings.ReplaceAll(p.File, "\\", "/"), suffix) {
+						return &tracks[i], relPath, nil
+					}
 				}
 			}
 		}
 	}
-	return nil, nil
+	return nil, "", nil
 }
 
 func (c *Client) searchHub(query, libraryID string, strict bool) ([]Track, error) {

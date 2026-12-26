@@ -62,7 +62,7 @@ func (c *Client) get(path string, query url.Values) ([]byte, error) {
 		return nil, fmt.Errorf("TMDb request failed: %w", scrubURLError(err))
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(resp.Body)
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
 	if err != nil {
 		return nil, err
 	}
@@ -92,7 +92,7 @@ func (c *Client) ValidateKey() error {
 		return fmt.Errorf("could not reach TMDb: %w", scrubURLError(err))
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(resp.Body)
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return err
 	}

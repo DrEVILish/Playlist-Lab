@@ -159,7 +159,7 @@ func (h *CrossImportHandler) startMatch(w http.ResponseWriter, r *http.Request) 
 	// The background job outlives this request (the handler returns well
 	// before matching finishes), so it must not inherit r.Context() - that
 	// gets cancelled the moment this response is written.
-	notificationID, _ := h.Queue.Enqueue(user.ID, "Cross-import: "+playlistID, notifications.TypeImport, func(notificationID string) error {
+	notificationID := h.Queue.Enqueue(user.ID, "Cross-import: "+playlistID, notifications.TypeImport, func(notificationID string) error {
 		return h.runMatch(context.Background(), user.ID, jobID, playlistID, source, target, sess, notificationID)
 	})
 	sess.SetMatchNotification(notificationID)

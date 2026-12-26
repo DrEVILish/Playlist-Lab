@@ -19,7 +19,6 @@ import (
 	"unicode"
 
 	"github.com/drevilish/playlist-lab/internal/adapters"
-	"github.com/drevilish/playlist-lab/internal/adapters/shared"
 	"github.com/drevilish/playlist-lab/internal/logging"
 )
 
@@ -84,7 +83,7 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 		return adapters.PlaylistInfo{}, nil, fmt.Errorf("could not parse YouTube playlist page")
 	}
 
-	itemSection := shared.DigArray(data, "contents", "twoColumnBrowseResultsRenderer", "tabs", 0,
+	itemSection := digArray(data, "contents", "twoColumnBrowseResultsRenderer", "tabs", 0,
 		"tabRenderer", "content", "sectionListRenderer", "contents", 0, "itemSectionRenderer", "contents")
 
 	// Classic pages wrap the actual video items one level deeper inside a
@@ -92,7 +91,7 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 	// serving playlist pages where itemSection's entries (lockupViewModel
 	// items, see extractVideoTrack) sit directly at this level with no such
 	// wrapper - try the classic wrapper first, fall back to the flat shape.
-	contents := shared.DigArray(itemSection, 0, "playlistVideoListRenderer", "contents")
+	contents := digArray(itemSection, 0, "playlistVideoListRenderer", "contents")
 	if len(contents) == 0 {
 		contents = itemSection
 	}
@@ -102,12 +101,12 @@ func (s *Source) FetchTracks(ctx context.Context, playlistURLOrID string, userID
 	// found live to use neither of those header renderers (a
 	// "pageHeaderRenderer" instead, not handled here), so the microformat fallback carries the actual name in
 	// practice.
-	name, _ := shared.DigString(data, "microformat", "microformatDataRenderer", "title")
+	name, _ := digString(data, "microformat", "microformatDataRenderer", "title")
 	if name == "" {
-		header, _ := shared.DigMap(data, "header", "playlistHeaderRenderer")
-		name, _ = shared.DigString(header, "title", "simpleText")
+		header, _ := digMap(data, "header", "playlistHeaderRenderer")
+		name, _ = digString(header, "title", "simpleText")
 		if name == "" {
-			name, _ = shared.DigStringFrom(shared.DigArray(header, "title", "runs"), 0, "text")
+			name, _ = digStringFrom(digArray(header, "title", "runs"), 0, "text")
 		}
 	}
 	if name == "" {
@@ -169,11 +168,11 @@ func extractInnertubeAPIKey(body []byte) string {
 }
 
 func extractContinuationToken(item any) string {
-	if tok, ok := shared.DigString(item, "continuationItemRenderer", "continuationEndpoint", "continuationCommand", "token"); ok {
+	if tok, ok := digString(item, "continuationItemRenderer", "continuationEndpoint", "continuationCommand", "token"); ok {
 		return tok
 	}
 	// The newer shape, served alongside lockupViewModel items.
-	tok, _ := shared.DigString(item, "continuationItemViewModel", "continuationCommand", "innertubeCommand", "continuationCommand", "token")
+	tok, _ := digString(item, "continuationItemViewModel", "continuationCommand", "innertubeCommand", "continuationCommand", "token")
 	return tok
 }
 
@@ -209,9 +208,9 @@ func (s *Source) fetchContinuation(ctx context.Context, apiKey, token string) ([
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 10<<20)).Decode(&data); err != nil {
 		return nil, err
 	}
-	actions := shared.DigArray(data, "onResponseReceivedActions")
+	actions := digArray(data, "onResponseReceivedActions")
 	for _, act := range actions {
-		if items := shared.DigArray(act, "appendContinuationItemsAction", "continuationItems"); len(items) > 0 {
+		if items := digArray(act, "appendContinuationItemsAction", "continuationItems"); len(items) > 0 {
 			return items, nil
 		}
 	}
@@ -223,20 +222,20 @@ func (s *Source) fetchContinuation(ctx context.Context, apiKey, token string) ([
 // "lockupViewModel" item shape (a real playlist returned zero tracks without
 // it), so both shapes are handled.
 func extractVideoTrack(item any) (adapters.TrackInfo, bool) {
-	if video, ok := shared.DigMap(item, "playlistVideoRenderer"); ok {
-		title, _ := shared.DigStringFrom(shared.DigArray(video, "title", "runs"), 0, "text")
+	if video, ok := digMap(item, "playlistVideoRenderer"); ok {
+		title, _ := digStringFrom(digArray(video, "title", "runs"), 0, "text")
 		if title == "" {
-			title, _ = shared.DigString(video, "title", "simpleText")
+			title, _ = digString(video, "title", "simpleText")
 		}
-		artist, _ := shared.DigStringFrom(shared.DigArray(video, "shortBylineText", "runs"), 0, "text")
+		artist, _ := digStringFrom(digArray(video, "shortBylineText", "runs"), 0, "text")
 		title, artist = splitVideoTitle(title, artist)
 		return adapters.TrackInfo{Title: orUnknown(title), Artist: orUnknown(artist)}, true
 	}
 
-	if lvm, ok := shared.DigMap(item, "lockupViewModel"); ok {
-		title, _ := shared.DigString(lvm, "metadata", "lockupMetadataViewModel", "title", "content")
-		artist, _ := shared.DigStringFrom(
-			shared.DigArray(lvm, "metadata", "lockupMetadataViewModel", "metadata", "contentMetadataViewModel", "metadataRows", 0, "metadataParts"),
+	if lvm, ok := digMap(item, "lockupViewModel"); ok {
+		title, _ := digString(lvm, "metadata", "lockupMetadataViewModel", "title", "content")
+		artist, _ := digStringFrom(
+			digArray(lvm, "metadata", "lockupMetadataViewModel", "metadata", "contentMetadataViewModel", "metadataRows", 0, "metadataParts"),
 			0, "text", "content")
 		if title == "" {
 			return adapters.TrackInfo{}, false

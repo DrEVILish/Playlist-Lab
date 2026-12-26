@@ -1252,7 +1252,7 @@ func (h *CollectionsHandler) run(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, _ = h.Queue.Enqueue(user.ID, "Refreshing "+coll.Name, notifications.TypeSchedule, func(notificationID string) error {
+	h.Queue.Enqueue(user.ID, "Refreshing "+coll.Name, notifications.TypeSchedule, func(notificationID string) error {
 		client := plexClient(h.PlexAuth.ClientID, user, server)
 		_, _, err := scheduler.RefreshCollection(h.DB, client, coll, server)
 		status, detail := notifications.StatusSuccess, "Refreshed"

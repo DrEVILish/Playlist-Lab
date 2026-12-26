@@ -281,7 +281,11 @@ func parseCSV(content, filename string) (Result, error) {
 	for _, row := range dataRows {
 		title := cell(row, titleIdx)
 		if titleIdx < 0 {
-			title = cell(row, 0)
+			fallbackIdx := 0
+			if artistIdx == 0 {
+				fallbackIdx = 1
+			}
+			title = cell(row, fallbackIdx)
 		}
 		artist := cell(row, artistIdx)
 		if artistIdx < 0 {

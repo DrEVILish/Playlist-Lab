@@ -432,7 +432,7 @@ func (h *MixTemplatesHandler) generate(w http.ResponseWriter, r *http.Request) {
 		playlistName = tpl.Name
 	}
 
-	_, _ = h.Queue.Enqueue(user.ID, "Generating "+tpl.Name, notifications.TypeMix, func(notificationID string) error {
+	h.Queue.Enqueue(user.ID, "Generating "+tpl.Name, notifications.TypeMix, func(notificationID string) error {
 		return h.runTemplate(user.ID, userServer, tpl, cfg, playlistName, notificationID)
 	})
 
