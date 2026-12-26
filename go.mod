@@ -1,6 +1,6 @@
 module github.com/drevilish/playlist-lab
 
-go 1.26.12
+go 1.27.5
 
 require (
 	github.com/bogem/id3v2/v2 v2.1.4

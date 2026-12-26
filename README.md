@@ -13,7 +13,7 @@ A self-hosted Go + htmx web app for managing Plex music playlists, smart mixes, 
 
 ## Requirements
 
-- **Go 1.26+** (to build from source)
+- **Go 1.27+** (to build from source)
 - **Plex Media Server**
 - **[Obscura](https://github.com/h4ckf0r0day/obscura)** *(optional — only needed for browser-backed Spotify, Apple Music, Letterboxd, or IMDb imports)*
 
