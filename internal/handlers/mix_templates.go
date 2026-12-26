@@ -360,6 +360,8 @@ func (h *MixTemplatesHandler) update(w http.ResponseWriter, r *http.Request) {
 				if f, err := strconv.ParseFloat(v, 64); err == nil {
 					rules["minRating"] = f
 				}
+			} else if r.Form.Has("minRating") {
+				delete(rules, "minRating")
 			}
 			cfg["customRules"] = rules
 		}
@@ -441,26 +443,49 @@ func (h *MixTemplatesHandler) generate(w http.ResponseWriter, r *http.Request) {
 
 // collectTrackKeys gathers fetch(id)'s rating keys for each id in order,
 // skipping duplicates and failed fetches, up to limit keys.
-func collectTrackKeys(ids []string, limit int, fetch func(id string) ([]plex.Track, error)) []string {
-	var keys []string
+func collectTrackKeys(ids []string, limit, maxPerArtist, maxPerAlbum int, fetch func(id string) ([]plex.Track, error)) []string {
+	var collected []plex.Track
 	seen := map[string]bool{}
 	for _, id := range ids {
+		if maxPerArtist <= 0 && maxPerAlbum <= 0 && len(collected) >= limit {
+			break
+		}
 		tracks, err := fetch(id)
 		if err != nil {
 			logging.Check(err)
 			continue
 		}
 		for _, t := range tracks {
-			if len(keys) >= limit {
-				break
-			}
 			if !seen[t.RatingKey] {
-				keys = append(keys, t.RatingKey)
+				collected = append(collected, t)
 				seen[t.RatingKey] = true
+			}
+			if maxPerArtist <= 0 && maxPerAlbum <= 0 && len(collected) >= limit {
+				break
 			}
 		}
 	}
+	collected = mixes.LimitPerArtistAlbum(collected, maxPerArtist, maxPerAlbum)
+	if len(collected) > limit {
+		collected = collected[:limit]
+	}
+	keys := make([]string, len(collected))
+	for i, t := range collected {
+		keys[i] = t.RatingKey
+	}
 	return keys
+}
+
+func templateTrackLimits(cfg map[string]any) (maxPerArtist, maxPerAlbum int) {
+	maxPerArtist = int(cfgFloat(cfg, "maxTracksPerArtist", 0))
+	if allow, ok := cfg["allowDuplicateArtists"].(bool); ok && !allow {
+		maxPerArtist = 1
+	}
+	maxPerAlbum = int(cfgFloat(cfg, "maxTracksPerAlbum", 0))
+	if allow, ok := cfg["allowDuplicateAlbums"].(bool); ok && !allow {
+		maxPerAlbum = 1
+	}
+	return maxPerArtist, maxPerAlbum
 }
 
 func (h *MixTemplatesHandler) runTemplate(userID int64, userServer *db.UserServer, tpl *db.MixTemplate, cfg map[string]any, playlistName, notificationID string) error {
@@ -474,6 +499,7 @@ func (h *MixTemplatesHandler) runTemplate(userID int64, userServer *db.UserServe
 	client := plex.NewClient(serverURL, token, h.PlexAuth.ClientID, "Playlist Lab")
 
 	trackCount := int(cfgFloat(cfg, "trackCount", 50))
+	maxPerArtist, maxPerAlbum := templateTrackLimits(cfg)
 	var trackKeys []string
 
 	switch tpl.MixType {
@@ -481,6 +507,8 @@ func (h *MixTemplatesHandler) runTemplate(userID int64, userServer *db.UserServe
 		rules, _ := cfg["customRules"].(map[string]any)
 		result, err := h.Mixes.GenerateCustomMix(serverURL, token, libraryID, mixes.CustomMixSettings{
 			TrackCount:          trackCount,
+			MaxTracksPerArtist:  maxPerArtist,
+			MaxTracksPerAlbum:   maxPerAlbum,
 			PlayedInLastDays:    int(cfgFloat(rules, "playedInLastDays", 0)),
 			NotPlayedInLastDays: int(cfgFloat(rules, "notPlayedInLastDays", 0)),
 			AddedInLastDays:     int(cfgFloat(rules, "addedInLastDays", 0)),
@@ -504,7 +532,7 @@ func (h *MixTemplatesHandler) runTemplate(userID int64, userServer *db.UserServe
 			return &configError{"None of the artists in this template exist in your library"}
 		}
 		perArtistLimit := ceilDivInt(trackCount, len(artistIDs))
-		trackKeys = collectTrackKeys(artistIDs, trackCount, func(id string) ([]plex.Track, error) {
+		trackKeys = collectTrackKeys(artistIDs, trackCount, maxPerArtist, maxPerAlbum, func(id string) ([]plex.Track, error) {
 			return client.GetArtistPopularTracks(libraryID, id, perArtistLimit)
 		})
 
@@ -513,10 +541,16 @@ func (h *MixTemplatesHandler) runTemplate(userID int64, userServer *db.UserServe
 		if len(albumIDs) == 0 {
 			return &configError{"None of the albums in this template exist in your library"}
 		}
-		trackKeys = collectTrackKeys(albumIDs, trackCount, client.GetAlbumTracks)
+		trackKeys = collectTrackKeys(albumIDs, trackCount, maxPerArtist, maxPerAlbum, client.GetAlbumTracks)
 
 	case "genre", "mood", "decade":
-		settings := mixes.CustomMixSettings{TrackCount: trackCount, SortBy: cfgString(cfg, "sortBy", "random"), SortDirection: cfgString(cfg, "sortDirection", "desc")}
+		settings := mixes.CustomMixSettings{
+			TrackCount:         trackCount,
+			MaxTracksPerArtist: maxPerArtist,
+			MaxTracksPerAlbum:  maxPerAlbum,
+			SortBy:             cfgString(cfg, "sortBy", "random"),
+			SortDirection:      cfgString(cfg, "sortDirection", "desc"),
+		}
 		switch tpl.MixType {
 		case "genre":
 			settings.Genres = cfgStrings(cfg, "genres")

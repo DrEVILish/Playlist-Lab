@@ -376,7 +376,9 @@ type YearRange struct{ Min, Max *int }
 
 // CustomMixSettings is GenerateCustomMix's settings.
 type CustomMixSettings struct {
-	TrackCount int
+	TrackCount         int
+	MaxTracksPerArtist int
+	MaxTracksPerAlbum  int
 
 	PlayedInLastDays    int
 	NotPlayedInLastDays int
@@ -642,7 +644,7 @@ func (s *Service) GenerateCustomMix(serverURL, plexToken, libraryID string, sett
 	default:
 		emit(progress, "fetching_tracks", "Fetching tracks from library...", 30)
 		opts := toAdvancedFilterOptions(settings)
-		if len(settings.YearRanges) > 0 || settings.PopularArtistsOnly {
+		if len(settings.YearRanges) > 0 || settings.PopularArtistsOnly || settings.MaxTracksPerArtist > 0 || settings.MaxTracksPerAlbum > 0 {
 			opts.Limit = 0
 		}
 		if len(settings.YearRanges) > 0 {
@@ -739,7 +741,43 @@ func (s *Service) GenerateCustomMix(serverURL, plexToken, libraryID string, sett
 	if settings.SortBy == "random" {
 		tracks = shuffle(tracks)
 	}
+	tracks = LimitPerArtistAlbum(tracks, settings.MaxTracksPerArtist, settings.MaxTracksPerAlbum)
 	return trackResult(tracks, settings.TrackCount), nil
+}
+
+// LimitPerArtistAlbum enforces optional per-artist and per-album caps while
+// preserving track order. Zero or negative values mean no cap.
+func LimitPerArtistAlbum(tracks []plex.Track, maxPerArtist, maxPerAlbum int) []plex.Track {
+	if maxPerArtist <= 0 && maxPerAlbum <= 0 {
+		return tracks
+	}
+	artistCounts := map[string]int{}
+	albumCounts := map[string]int{}
+	out := make([]plex.Track, 0, len(tracks))
+	for _, t := range tracks {
+		artistKey := t.GrandparentRatingKey
+		if artistKey == "" {
+			artistKey = strings.ToLower(strings.TrimSpace(t.DisplayArtist()))
+		}
+		albumKey := strings.ToLower(strings.TrimSpace(t.ParentTitle))
+		if albumKey != "" && artistKey != "" {
+			albumKey = artistKey + "\x00" + albumKey
+		}
+		if maxPerArtist > 0 && artistKey != "" && artistCounts[artistKey] >= maxPerArtist {
+			continue
+		}
+		if maxPerAlbum > 0 && albumKey != "" && albumCounts[albumKey] >= maxPerAlbum {
+			continue
+		}
+		if artistKey != "" {
+			artistCounts[artistKey]++
+		}
+		if albumKey != "" {
+			albumCounts[albumKey]++
+		}
+		out = append(out, t)
+	}
+	return out
 }
 
 func filterTracks(tracks []plex.Track, keep func(plex.Track) bool) []plex.Track {

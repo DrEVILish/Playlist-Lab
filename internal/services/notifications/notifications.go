@@ -26,7 +26,6 @@ const (
 	TypeRetryMatch Type = "retry-match"
 	TypeSchedule   Type = "schedule"
 	TypeImport     Type = "import"
-	TypeVanished   Type = "track-vanished"
 	TypeAction     Type = "action"
 	TypeMix        Type = "mix"
 )

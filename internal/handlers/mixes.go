@@ -102,22 +102,35 @@ func fetchGenresAndMoods(client *plex.Client, libraryID string) ([]string, []str
 	}
 	genreMoodCache.Unlock()
 
-	type result struct{ genres, moods []string }
+	type result struct {
+		genres, moods       []string
+		genresErr, moodsErr error
+	}
 	ch := make(chan result, 1)
 	go func() {
 		var res result
 		var wg sync.WaitGroup
 		wg.Add(2)
-		go func() { defer wg.Done(); res.genres = logging.Value(client.GetLibraryFacet(libraryID, "genre")) }()
-		go func() { defer wg.Done(); res.moods = logging.Value(client.GetLibraryFacet(libraryID, "mood")) }()
+		go func() {
+			defer wg.Done()
+			res.genres, res.genresErr = client.GetLibraryFacet(libraryID, "genre")
+			logging.Check(res.genresErr)
+		}()
+		go func() {
+			defer wg.Done()
+			res.moods, res.moodsErr = client.GetLibraryFacet(libraryID, "mood")
+			logging.Check(res.moodsErr)
+		}()
 		wg.Wait()
 		ch <- res
 	}()
 	select {
 	case res := <-ch:
-		genreMoodCache.Lock()
-		genreMoodCache.entries[cacheKey] = genreMoodCacheEntry{genres: res.genres, moods: res.moods, expires: time.Now().Add(genreMoodCacheTTL)}
-		genreMoodCache.Unlock()
+		if res.genresErr == nil && res.moodsErr == nil {
+			genreMoodCache.Lock()
+			genreMoodCache.entries[cacheKey] = genreMoodCacheEntry{genres: res.genres, moods: res.moods, expires: time.Now().Add(genreMoodCacheTTL)}
+			genreMoodCache.Unlock()
+		}
 		return res.genres, res.moods
 	case <-time.After(5 * time.Second):
 		return nil, nil

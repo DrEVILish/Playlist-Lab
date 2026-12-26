@@ -22,14 +22,13 @@ import (
 // footer's copyright year - the only place a template needs the current
 // time - so a full FuncMap-per-caller isn't needed.
 var notificationTypeLabels = map[string]string{
-	"deemix":         "Deemix download",
-	"lidarr":         "Lidarr search",
-	"retry-match":    "Matching missing tracks",
-	"schedule":       "Scheduled refresh",
-	"import":         "Import",
-	"track-vanished": "Tracks vanished",
-	"action":         "Action",
-	"mix":            "Mix generation",
+	"deemix":      "Deemix download",
+	"lidarr":      "Lidarr search",
+	"retry-match": "Matching missing tracks",
+	"schedule":    "Scheduled refresh",
+	"import":      "Import",
+	"action":      "Action",
+	"mix":         "Mix generation",
 }
 
 var sourceLabels = map[string]string{

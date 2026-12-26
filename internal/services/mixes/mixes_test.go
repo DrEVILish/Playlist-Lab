@@ -150,3 +150,16 @@ func TestGenreBlendRequiresEveryGenreFromPlex(t *testing.T) {
 		t.Fatalf("got %+v, %v, want only the track Plex lists under both genres", res.TrackKeys, err)
 	}
 }
+
+func TestLimitPerArtistAlbum(t *testing.T) {
+	tracks := []plex.Track{
+		{RatingKey: "1", GrandparentRatingKey: "a1", ParentTitle: "Album 1"},
+		{RatingKey: "2", GrandparentRatingKey: "a1", ParentTitle: "Album 1"},
+		{RatingKey: "3", GrandparentRatingKey: "a1", ParentTitle: "Album 2"},
+		{RatingKey: "4", GrandparentRatingKey: "a2", ParentTitle: "Album 1"},
+	}
+	got := LimitPerArtistAlbum(tracks, 2, 1)
+	if len(got) != 3 || got[0].RatingKey != "1" || got[1].RatingKey != "3" || got[2].RatingKey != "4" {
+		t.Fatalf("LimitPerArtistAlbum(2, 1) = %+v, want [1, 3, 4]", got)
+	}
+}

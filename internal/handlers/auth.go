@@ -218,6 +218,7 @@ func (h *AuthHandler) handleLogin(userInfo *auth.PlexUser, token string) (*db.Us
 	} else {
 		logging.Check(db.UpdateUserLogin(h.DB, user.ID))
 		logging.Check(db.UpdateUserToken(h.DB, user.ID, token))
+		user.PlexToken = token
 		logging.Check(db.UpdateUserProfile(h.DB, user.ID, username, userInfo.Thumb))
 		slog.Info("user logged in", "plexUserId", plexUserID, "username", username)
 	}
