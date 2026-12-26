@@ -81,3 +81,12 @@ func TestDecrypt_BoundaryAndTamperCases(t *testing.T) {
 		t.Fatal("expected error for 1-bit tampered payload")
 	}
 }
+
+// Encrypted with dummy data by the earlier golang.org/x/crypto/pbkdf2 build:
+// credentials already in users' databases must stay readable.
+func TestDecrypt_ReadsValuesFromEarlierBuilds(t *testing.T) {
+	got, err := Decrypt("TDGVbBknK2qNjYcQlUjwrqyl9USwldpKKskjo8LAslwAagy3gklr10MsA3290ubvpqA2U1fENaiUmO8goKmSET5KThNgGswnJwdQIxZlOkpGw0beg58g38haxm/At5zeIlfdnSSr0qREqiU=", "dummy-secret")
+	if err != nil || got != "dummy-token" {
+		t.Fatalf("Decrypt = %q, %v", got, err)
+	}
+}

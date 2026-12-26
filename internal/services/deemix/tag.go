@@ -268,20 +268,23 @@ func tagMP3File(path string, meta trackMeta, tags TagSettings) error {
 	return nil
 }
 
-// appendID3v1 appends a minimal 128-byte ID3v1 trailer (title/artist/album/
-// year only - genre is always written as 0xFF/"unknown" rather than
-// reimplementing ID3v1's fixed 191-entry genre table for a legacy format
-// modern players fall back to only when no ID3v2 tag is present at all).
 // latin1Bytes encodes s one byte per character, as ID3v1's fixed Latin-1
-// fields expect (not UTF-8).
+// fields expect (not UTF-8). Characters Latin-1 cannot hold become "?".
 func latin1Bytes(s string) []byte {
 	out := make([]byte, 0, len(s))
 	for _, r := range s {
+		if r > 0xFF {
+			r = '?'
+		}
 		out = append(out, byte(r))
 	}
 	return out
 }
 
+// appendID3v1 appends a minimal 128-byte ID3v1 trailer (title/artist/album/
+// year only - genre is always written as 0xFF/"unknown" rather than
+// reimplementing ID3v1's fixed 191-entry genre table for a legacy format
+// modern players fall back to only when no ID3v2 tag is present at all).
 func appendID3v1(path string, meta trackMeta, tags TagSettings) error {
 	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {

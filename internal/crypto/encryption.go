@@ -11,12 +11,11 @@ package crypto
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
-
-	"golang.org/x/crypto/pbkdf2"
 )
 
 const (
@@ -27,8 +26,8 @@ const (
 	pbkdf2Iters   = 100000
 )
 
-func deriveKey(secret string, salt []byte) []byte {
-	return pbkdf2.Key([]byte(secret), salt, pbkdf2Iters, keyLength, sha256.New)
+func deriveKey(secret string, salt []byte) ([]byte, error) {
+	return pbkdf2.Key(sha256.New, secret, salt, pbkdf2Iters, keyLength)
 }
 
 // Encrypt encrypts plaintext in the package's wire format.
@@ -92,7 +91,10 @@ func Decrypt(encrypted, secret string) (string, error) {
 }
 
 func newGCM(secret string, salt []byte, nonceSize int) (cipher.AEAD, error) {
-	key := deriveKey(secret, salt)
+	key, err := deriveKey(secret, salt)
+	if err != nil {
+		return nil, err
+	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
