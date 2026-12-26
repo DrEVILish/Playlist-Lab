@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/drevilish/playlist-lab/internal/adapters"
 )
 
 func TestParseSpotifyEmbedHTML(t *testing.T) {
@@ -71,16 +73,27 @@ func TestFetchTracksByScraping_EmbedShortCircuitsUnder100(t *testing.T) {
 	embedBaseURL = srv.URL + "/"
 	defer func() { embedBaseURL = prev }()
 
+	browserCalled := false
+	prevBrowser := browserScrapeFn
+	browserScrapeFn = func(ctx context.Context, playlistID string) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
+		browserCalled = true
+		return adapters.PlaylistInfo{}, nil, fmt.Errorf("should not be called")
+	}
+	defer func() { browserScrapeFn = prevBrowser }()
+
 	info, tracks, err := fetchTracksByScraping(context.Background(), "6xwQdKQNLzVq91Bv4AKAVW")
 	if err != nil {
 		t.Fatalf("fetchTracksByScraping failed: %v", err)
+	}
+	if browserCalled {
+		t.Fatal("browserScrapeFn should not be called when embed returns < 100 tracks")
 	}
 	if info.Name != "XLP" || len(tracks) != 2 {
 		t.Fatalf("unexpected result: info=%+v tracks=%+v", info, tracks)
 	}
 }
 
-func TestFetchTracksByScraping_EmbedShortCircuitsAt100(t *testing.T) {
+func TestFetchTracksByScraping_EscalatesToBrowserAt100(t *testing.T) {
 	trackList := make([]map[string]string, 100)
 	for i := range trackList {
 		trackList[i] = map[string]string{
@@ -94,7 +107,8 @@ func TestFetchTracksByScraping_EmbedShortCircuitsAt100(t *testing.T) {
 				"state": map[string]any{
 					"data": map[string]any{
 						"entity": map[string]any{
-							"name":      "100 Tracks",
+							"name":      "137 Tracks",
+							"coverArt":  map[string]any{"sources": []map[string]string{{"url": "https://mosaic.scdn.co/640/cover.jpg"}}},
 							"trackList": trackList,
 						},
 					},
@@ -116,11 +130,34 @@ func TestFetchTracksByScraping_EmbedShortCircuitsAt100(t *testing.T) {
 	embedBaseURL = srv.URL + "/"
 	defer func() { embedBaseURL = prev }()
 
+	// Case 1: Browser scrape succeeds with >100 tracks and preserves embed cover art.
+	fullTracks := make([]adapters.TrackInfo, 137)
+	for i := range fullTracks {
+		fullTracks[i] = adapters.TrackInfo{Title: fmt.Sprintf("Track %d", i+1), Artist: "Artist"}
+	}
+	prevBrowser := browserScrapeFn
+	browserScrapeFn = func(ctx context.Context, playlistID string) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
+		return adapters.PlaylistInfo{ID: "spotify-" + playlistID, Name: "137 Tracks", TrackCount: len(fullTracks)}, fullTracks, nil
+	}
+	defer func() { browserScrapeFn = prevBrowser }()
+
 	info, tracks, err := fetchTracksByScraping(context.Background(), "5jTkE0z8RM5ijInIHTOixF")
 	if err != nil {
 		t.Fatalf("fetchTracksByScraping failed: %v", err)
 	}
-	if info.Name != "100 Tracks" || len(tracks) != 100 {
+	if info.Name != "137 Tracks" || len(tracks) != 137 || info.CoverURL != "https://mosaic.scdn.co/640/cover.jpg" {
 		t.Fatalf("unexpected result: info=%+v len=%d", info, len(tracks))
+	}
+
+	// Case 2: Browser scrape fails -> gracefully falls back to the 100 embed tracks.
+	browserScrapeFn = func(ctx context.Context, playlistID string) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
+		return adapters.PlaylistInfo{}, nil, fmt.Errorf("browser timeout")
+	}
+	info, tracks, err = fetchTracksByScraping(context.Background(), "5jTkE0z8RM5ijInIHTOixF")
+	if err != nil {
+		t.Fatalf("expected fallback to embed tracks on browser failure, got err: %v", err)
+	}
+	if len(tracks) != 100 || info.Name != "137 Tracks" {
+		t.Fatalf("unexpected fallback result: info=%+v len=%d", info, len(tracks))
 	}
 }

@@ -19,21 +19,41 @@ var (
 	embedBaseURL     = "https://open.spotify.com/embed/playlist/"
 	scrapeHTTPClient = &http.Client{Timeout: 20 * time.Second}
 	nextDataPattern  = regexp.MustCompile(`(?s)<script[^>]*\bid=["']__NEXT_DATA__["'][^>]*>(.*?)</script>`)
+	browserScrapeFn  = scrapeWithBrowser
 )
 
+const embedTrackCap = 100
+
 // fetchTracksByScraping reads Spotify's public /embed/playlist/ SSR JSON first
-// (fast, no browser, returns up to 100 tracks over plain HTTPS; connect Spotify
-// OAuth for full >100-track API pagination), falling back to the headless
-// browser only when embed fails or returns 0 tracks.
+// (fast, no browser, returns up to 100 tracks over plain HTTPS). When embed
+// returns fewer than 100 tracks, we already have the full playlist and return
+// immediately. When embed hits its 100-track ceiling (or fails/returns 0), we
+// scroll the full playlist in the headless browser so playlists with >100
+// tracks aren't truncated, falling back to the 100 embed tracks if the browser
+// scrape fails or yields fewer tracks.
 func fetchTracksByScraping(ctx context.Context, playlistID string) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
-	if embedInfo, embedTracks, embedErr := fetchTracksFromEmbed(ctx, playlistID); embedErr == nil && len(embedTracks) > 0 {
+	embedInfo, embedTracks, embedErr := fetchTracksFromEmbed(ctx, playlistID)
+	if embedErr == nil && len(embedTracks) > 0 && len(embedTracks) < embedTrackCap {
 		return embedInfo, embedTracks, nil
 	}
 	if err := ctx.Err(); err != nil {
 		return adapters.PlaylistInfo{}, nil, err
 	}
 
-	return scrapeWithBrowser(ctx, playlistID)
+	browserInfo, browserTracks, browserErr := browserScrapeFn(ctx, playlistID)
+	if browserErr == nil && len(browserTracks) >= len(embedTracks) {
+		if browserInfo.CoverURL == "" {
+			browserInfo.CoverURL = embedInfo.CoverURL
+		}
+		if (browserInfo.Name == "" || browserInfo.Name == "Spotify Playlist") && embedInfo.Name != "" {
+			browserInfo.Name = embedInfo.Name
+		}
+		return browserInfo, browserTracks, nil
+	}
+	if embedErr == nil && len(embedTracks) > 0 {
+		return embedInfo, embedTracks, nil
+	}
+	return adapters.PlaylistInfo{}, nil, browserErr
 }
 
 func fetchTracksFromEmbed(ctx context.Context, playlistID string) (adapters.PlaylistInfo, []adapters.TrackInfo, error) {
@@ -159,7 +179,7 @@ func collectPlaylist(ctx context.Context, p *browser.Page) error {
 	}
 	var prev scrollState
 	stable := 0
-	const maxIterations = 250
+	const maxIterations = 500
 	for i := 0; i < maxIterations && stable < 4; i++ {
 		var current scrollState
 		if err := p.Eval(ctx, collectTracksJS, &current); err != nil {
